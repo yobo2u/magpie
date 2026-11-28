@@ -646,10 +646,6 @@ type settingsJSON struct {
 	CodexUsers []string `json:"codexUsers,omitempty"`
 	// and the Claude accounts, which Warm up now picks from
 	ClaudeUsers []string `json:"claudeUsers,omitempty"`
-	// and the agy CLI's: when its warm-up last started a pool's window,
-	// and the accounts Warm up now picks from
-	AgyWarmed *time.Time `json:"agyWarmed,omitempty"`
-	AgyUsers  []string   `json:"agyUsers,omitempty"`
 	// the Codexes here that kept the background compaction's table (and
 	// its share) out of the config at the last sync: too old for it
 	// (before 0.163.0-alpha.8), or of no known version (codex_async.go)
@@ -968,7 +964,6 @@ func settingsState() settingsJSON {
 	}
 	s.CodexWarmed, s.ClaudeWarmed = latest(provider.CodexWarmed()), latest(provider.ClaudeWarmed())
 	s.CodexUsers, s.ClaudeUsers = loginUsers("codex"), loginUsers("claude")
-	s.AgyWarmed, s.AgyUsers = latest(provider.AgyWarmed()), loginUsers("agy-cli")
 	s.CodexAsyncHeld = agent.CodexAsyncHeld()
 	s.CodexCompactKeys = codexKeysText(agent.CodexCompactHeld(""))
 	s.ClaudeCache = claudeCacheState()
@@ -2551,6 +2546,20 @@ func Handler(w Windows, gw *gateway.Server) http.Handler {
 			return
 		}
 		if err := provider.SetCodexResetDays(in.Least, in.Most); err != nil {
+			fail(rw, err)
+			return
+		}
+		writeJSON(rw, settingsState())
+	})
+	// how many hours before a used-up week renews no Codex reset is spent
+	// by itself for it, 0 for never (the default; Steve055s on X)
+	mux.HandleFunc("POST /api/settings/codex-reset-wait", func(rw http.ResponseWriter, r *http.Request) {
+		var in struct{ Hours int }
+		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+			fail(rw, err)
+			return
+		}
+		if err := provider.SetCodexResetWait(in.Hours); err != nil {
 			fail(rw, err)
 			return
 		}
