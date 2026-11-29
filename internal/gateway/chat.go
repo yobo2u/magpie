@@ -44,6 +44,7 @@ type cRequest struct {
 		Content          json.RawMessage `json:"content"`
 		ReasoningContent json.RawMessage `json:"reasoning_content,omitempty"`
 		Reasoning        json.RawMessage `json:"reasoning,omitempty"`
+		ReasoningText    json.RawMessage `json:"reasoning_text,omitempty"`
 		ReasoningDetails json.RawMessage `json:"reasoning_details,omitempty"`
 		ToolCalls        []cToolCall     `json:"tool_calls,omitempty"`
 		ToolCallID       string          `json:"tool_call_id,omitempty"`
@@ -181,11 +182,28 @@ func readChat(body []byte, facts bool) (*Request, error) {
 			if think := reasoningText(map[string]json.RawMessage{
 				"reasoning_content": m.ReasoningContent,
 				"reasoning":         m.Reasoning,
+				"reasoning_text":    m.ReasoningText,
 				"reasoning_details": m.ReasoningDetails,
 			}); think != "" {
 				msg.Parts = append(msg.Parts, Part{Kind: Thinking, Text: think})
 			}
 			msg.Parts = append(msg.Parts, chatParts(m.Content)...)
+			if sig := textSignature(m.ReasoningDetails); sig != "" {
+				// Gemini's signature on the turn's text, given in
+				// reasoning_details (textSigDetail): on the text it signed,
+				// or a text of its own when the client kept none
+				at := -1
+				for j, p := range msg.Parts {
+					if p.Kind == Text {
+						at = j
+					}
+				}
+				if at >= 0 {
+					msg.Parts[at].Signature = sig
+				} else {
+					msg.Parts = append(msg.Parts, Part{Kind: Text, Signature: sig})
+				}
+			}
 			for _, tc := range m.ToolCalls {
 				msg.Parts = append(msg.Parts, Part{Kind: ToolCall, ID: tc.ID, Name: tc.Function.Name, Args: parseArgs(tc.Function.Arguments),
 					Signature: googleSignature(tc.ExtraContent)})
@@ -1572,6 +1590,7 @@ func (d *chatDecoder) decode(data string, emit func(Event)) error {
 				Content          json.RawMessage `json:"content"`
 				ReasoningContent string          `json:"reasoning_content"`
 				Reasoning        string          `json:"reasoning"`
+				ReasoningText    string          `json:"reasoning_text"`
 				ToolCalls        []cToolCall     `json:"tool_calls"`
 				// Vertex AI's OpenAI-compatible API marks a chunk of
 				// Gemini's thoughts here, the thought its content
@@ -1632,6 +1651,9 @@ func (d *chatDecoder) decode(data string, emit func(Event)) error {
 		t := c.Delta.ReasoningContent
 		if t == "" {
 			t = c.Delta.Reasoning
+		}
+		if t == "" {
+			t = c.Delta.ReasoningText
 		}
 		// Mistral's content may be typed parts, its thinking among them
 		// (#483): a chunk that couldn't be read as a string lost both
@@ -1820,6 +1842,7 @@ type chatEncoder struct {
 	created int64
 	started bool
 	tool    int
+	sigs    int // reasoning_details entries given
 	col     collector
 }
 
@@ -1867,6 +1890,13 @@ func (e *chatEncoder) event(ev Event) {
 	case KThink:
 		if ev.Text != "" {
 			e.chunk(map[string]any{"reasoning_content": ev.Text}, nil, nil)
+		}
+	case KTextSig:
+		// Gemini's signature on its text, in reasoning_details for the
+		// client to send back with the turn (textSigDetail)
+		if ev.Text != "" {
+			e.chunk(map[string]any{"reasoning_details": []any{textSigDetail(ev.Text, e.sigs)}}, nil, nil)
+			e.sigs++
 		}
 	case KToolStart:
 		e.tool++
@@ -1917,11 +1947,17 @@ func renderChat(res Result, model string) []byte {
 	msg := map[string]any{"role": "assistant", "content": nil}
 	var calls []map[string]any
 	var think string
+	var details []any
 	for _, p := range res.Parts {
 		switch p.Kind {
 		case Text:
+			if p.Signature != "" {
+				// Gemini's signature on its text, in reasoning_details for
+				// the client to send back with the turn (textSigDetail)
+				details = append(details, textSigDetail(p.Signature, len(details)))
+			}
 			if p.Text == "" && p.Signature != "" {
-				continue // only Gemini's signature on its text, which is Gemini's
+				continue // only the signature
 			}
 			if msg["content"] == nil {
 				msg["content"] = p.Text
@@ -1944,6 +1980,9 @@ func renderChat(res Result, model string) []byte {
 	}
 	if think != "" {
 		msg["reasoning_content"] = think
+	}
+	if len(details) > 0 {
+		msg["reasoning_details"] = details
 	}
 	id := res.ID
 	if id == "" {

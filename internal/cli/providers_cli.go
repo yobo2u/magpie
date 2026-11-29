@@ -22,6 +22,7 @@ import (
 	"github.com/yetone/magpie/internal/catalog"
 	"github.com/yetone/magpie/internal/daemon"
 	"github.com/yetone/magpie/internal/gateway"
+	"github.com/yetone/magpie/internal/gui"
 	"github.com/yetone/magpie/internal/library"
 	"github.com/yetone/magpie/internal/plugin"
 	"github.com/yetone/magpie/internal/provider"
@@ -239,6 +240,8 @@ const providerUsage = `usage:
                                     of its models; 0 or empty clears it)
        magpie provider add "My Relay" url=https://relay.example.com/v1 key=sk-… balance=https://relay.example.com/api/usage/token balance.path='$data.total_available / 500000'
        magpie provider set my-relay balance.path='(1 - credits.monthlyCredits / 70) %'
+       magpie provider set my-relay balance.path='剩余: $left; 重置: quota.resetsAt@'
+                                   (a part ending in "@" is a time, not an amount: Unix seconds or milliseconds, or a date, shown as its date)
        magpie provider set my-relay balance.method=POST
                                    (a balance endpoint that answers only a POST: asked with no body)
        magpie provider set my-relay balance=https://relay.example.com/api/user/self balance.path='$data.quota / 500000' balance.token=<access token> header.New-Api-User=<user id>
@@ -1901,6 +1904,10 @@ func serve() error {
 	// and the skills and prompts of a Remote magpie whose Library is
 	// used here, as the app's KeepLinked reads them (frankittee)
 	go library.KeepBorrowing(ctx, 30*time.Second)
+	// memory kept as the app's backend keeps it: conversations read and
+	// the nightly tidy through this gateway, retention, and memories read
+	// for search by meaning; Docker's default runs this (#7399)
+	serveMemory = gui.KeepMemory(ctx, s)
 	drained := make(chan struct{})
 	// a SIGTERM (Kubernetes', Docker's, a service manager's) finishes the
 	// requests in flight first (serve_drain.go)
@@ -1921,6 +1928,10 @@ func serve() error {
 	}
 	return err
 }
+
+// serveMemory is closed once the memory workers serve started have
+// returned, after it stops; a variable for tests.
+var serveMemory <-chan struct{}
 
 // importCmd adds the provider a magpie://import link describes, after
 // showing it: magpie import [-y] <link>.
