@@ -1492,7 +1492,7 @@ func (p Provider) fixV1(ctx context.Context, base, at string) string {
 // route that exists. A request that fails to connect says nothing, and is
 // taken as the URL being right.
 func (p Provider) servesAtBase(ctx context.Context, base string) bool {
-	for _, e := range []struct{ at, end string }{{p.Chat, "/chat/completions"}, {p.Responses, "/responses"}} {
+	for _, e := range []struct{ at, end string }{{p.Base(Chat), "/chat/completions"}, {p.Base(Responses), "/responses"}} {
 		if strings.TrimRight(strings.TrimSpace(e.at), "/") != base {
 			continue
 		}
@@ -3100,6 +3100,35 @@ func KimiCodeSessionPrice(s settings.Settings, model string) (catalog.Price, boo
 	return catalog.Price{}, false, nil
 }
 
+// MakerPeak is the hours a maker bills its own list price by, for pr,
+// the price MakerPrice gave model: DeepSeek's peak hours when pr is the
+// price DeepSeek's own API lists the model at (its off-peak one, as
+// models.dev gives it, catalog.Peak), else none. A model DeepSeek's API
+// doesn't list, or lists at another price than pr, is "". Usage asks it
+// of a call read from a session file (tariffOf), and the Sessions page of
+// a model a session names bare, which it prices at its maker's.
+func MakerPeak(model string, pr catalog.Price) catalog.Peak {
+	for _, m := range pricedNames(model) {
+		if ds, ok := catalog.PricedBy([]string{deepSeekCatalog}, m); ok {
+			if ds.Same(pr) {
+				return catalog.PeakDeepSeek
+			}
+			return ""
+		}
+	}
+	return ""
+}
+
+// deepSeekCatalog is DeepSeek's own API in models.dev, the deepseek
+// preset's catalog.
+const deepSeekCatalog = "deepseek"
+
+// SessionFileProvider is the provider of a call usage read from an agent's
+// own session file rather than the gateway's log (usage.UnknownProvider):
+// no provider of magpie's made it, and the file doesn't say whose API it
+// went to.
+const SessionFileProvider = "session-unknown"
+
 // makerListPrice is a model id's list price at its maker: the price of
 // the models.dev provider that lists it as its own model
 // (catalog.MakerPriced), else the first maker preset's that lists it. The
@@ -3278,7 +3307,17 @@ func tariffOf(s settings.Settings, p Provider, known bool, model string) (catalo
 			pr = atLeastOriginal(model, pr)
 		}
 		if ok {
-			if k := p.PeakOf(model); k != "" {
+			// billed by the hours of the vendor it went to; a call read
+			// from an agent's own session file, which names no vendor, at
+			// DeepSeek's off-peak list price doubles in DeepSeek's peak
+			// hours, as DeepSeek bills it (迎风渡 on Discord). A provider
+			// removed since (WorkBuddy's DeepSeek models) bills by its own
+			// hours, not DeepSeek's.
+			k := p.PeakOf(model)
+			if k == "" && id == SessionFileProvider {
+				k = MakerPeak(model, pr)
+			}
+			if k != "" {
 				pr.Peak = k
 			}
 		} else {

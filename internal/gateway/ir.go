@@ -431,6 +431,11 @@ type Request struct {
 	// (AI Studio's, or a proxy in front of it on this machine or the LAN),
 	// which gives the model's thoughts only when asked in thinking_config.
 	GeminiCompat bool
+	// googleRefused is a Gemini-looking Chat route (geminiCompat) whose
+	// backend said it takes no google field (googleFieldsRefused: Poe
+	// behind OmniRoute, #7821): its tool calls go without
+	// extra_content.google (#7935).
+	googleRefused bool
 	// OffLevel is the level such an API is asked to think at when the
 	// client turned reasoning off: Gemini 3 can't stop thinking, and thinks
 	// least at minimal, or at its lowest level where it has no minimal or
@@ -610,6 +615,10 @@ type Usage struct {
 	// conversation, which their own replies couldn't (cUsage's
 	// MagpieDeferred): billed with this one, never told as its prompt
 	Deferred *Usage `json:"deferred,omitempty"`
+	// Estimated is how much of Input and Output above is a plugin's
+	// estimate rather than its vendor's count (cUsage's MagpieEstimated,
+	// plugins#1615): told to the client, never booked (real, billed)
+	Estimated *Usage `json:"estimated,omitempty"`
 	// Credits is what the reply said the request cost in its plan's own
 	// credits, nil when it said none: WorkBuddy's usage.credit, the
 	// figure its app shows on each reply as "Credits Consumed" (#2512)
@@ -659,6 +668,7 @@ func (u Usage) cacheNotCounted() bool {
 }
 
 func (u Usage) billed() Usage {
+	u = u.real()
 	if d := u.Deferred; d != nil {
 		u.Input += d.Input
 		u.Output += d.Output
@@ -667,6 +677,18 @@ func (u Usage) billed() Usage {
 		u.CacheWrite1h += d.CacheWrite1h
 		u.Reasoning += d.Reasoning
 		u.Deferred = nil
+	}
+	return u
+}
+
+// real is u without what a plugin said it estimated (Estimated): only the
+// counts its vendor gave, which are what magpie books. The client was told
+// u as it was.
+func (u Usage) real() Usage {
+	if e := u.Estimated; e != nil {
+		u.Input = max(u.Input-e.Input, 0)
+		u.Output = max(u.Output-e.Output, 0)
+		u.Estimated = nil
 	}
 	return u
 }
@@ -755,6 +777,9 @@ func (u *Usage) add(v Usage) {
 	}
 	if v.Deferred != nil {
 		u.Deferred = v.Deferred
+	}
+	if v.Estimated != nil {
+		u.Estimated = v.Estimated
 	}
 	if v.Credits != nil {
 		u.Credits = v.Credits
