@@ -69,7 +69,7 @@
   </div>
   <h1 class="sr-only" id="pageTitle" data-t>Agents</h1>
   <!-- back to the page a link into a setting came from (app.js jumpFrom) -->
-  <button type="button" class="icon nav-back" id="navBack" hidden data-tt style="--wails-draggable:no-drag"><svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M10 3.25 5.25 8 10 12.75" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+  <button type="button" class="icon nav-back" id="navBack" hidden data-tt data-back style="--wails-draggable:no-drag"><svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M10 3.25 5.25 8 10 12.75" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
   <div class="crumb" id="crumb" aria-hidden="true" hidden></div>
   <nav class="seg" id="nav" aria-label="Main navigation" data-ta style="--wails-draggable:no-drag">
     <span class="nav-gl" data-t>Work</span>
@@ -147,6 +147,10 @@
   <section class="panel-quota" id="panelQuota" hidden></section>
   <section class="panel-routing" id="panelRouting" data-feature="routing" hidden></section>
   <section class="panel-usage" id="panelUsage" hidden></section>
+  <section class="panel-art" id="panelArt" data-feature="library" hidden>
+    <div class="row-head"><span class="label" data-t>Artifacts</span><button type="button" class="text pa-all" data-t>Open Artifacts</button></div>
+    <div class="list"></div>
+  </section>
   <div class="plugin-slot" data-slot="agents" hidden></div>
 </main>
 
@@ -745,6 +749,7 @@
 <script src="plugins/otel/page.js"></script>
 <script src="plugins/gateway/settings.js"></script>
 <script src="plugins/search/settings.js"></script>
+<script src="plugins/library/panelart.js"></script>
 <script src="plugins/routing/settings.js"></script>
 <script src="plugins/sessions/settings.js"></script>
 <script src="plugins/redact/settings.js"></script>

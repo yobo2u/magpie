@@ -150,6 +150,11 @@ const providerUsage = `usage:
                                           the access token (and new-api user ID) of the account an API key is of,
                                           where the provider's balance token is another account's: that key's balance
                                           is asked with them. - keeps the saved token; off asks it as the provider says
+  magpie provider key-access-key <id> <key> <access-key-id> <secret|-> | <id> <key> off
+                                          the Volcengine AccessKey ID and Secret of the account an API key is of,
+                                          where the provider's access key is another account's: that key's plan usage
+                                          is read with them, on a card of its own. - keeps the saved Secret; off reads
+                                          it with the provider's
   magpie provider account-weight <id> [account [n|default]]
                                           a subscription account's share of the requests with routing=weight:
                                           one weighing 3 takes three for each one weighing 1 takes (default 1)
@@ -158,6 +163,8 @@ const providerUsage = `usage:
                                           past either a request is turned away with a 429 (0: no bound)
   magpie provider rpm <id> [n|off]        how many requests each account or key sends the vendor in any minute;
                                           one more waits for room, up to 2 minutes, then is turned away with a 429
+  magpie provider sessions <id> [n|off]   how many conversations each account or key serves at once; a new one
+                                          past them goes to the next account, idle 30 minutes frees one
   magpie provider first-token <id> [seconds|off]
                                           how long a streamed reply may take to begin before the next account or key
                                           is asked; the last is waited for (off: the group's, or none)
@@ -742,6 +749,8 @@ func providerCmd(args []string) error {
 		return keyBalanceCmd(rest)
 	case "key-balance-token":
 		return keyBalanceTokenCmd(rest)
+	case "key-access-key":
+		return keyAccessKeyCmd(rest)
 	case "spend-cap", "spend-caps":
 		return spendCapCmd(rest)
 	case "key-rate", "key-rates":
@@ -756,6 +765,8 @@ func providerCmd(args []string) error {
 		return queueCmd(rest)
 	case "rpm":
 		return rpmCmd(rest)
+	case "sessions":
+		return sessionLimitCmd(rest)
 	case "first-token":
 		return firstTokenCmd(rest)
 	case "at-once", "accounts-at-once":
@@ -2436,6 +2447,41 @@ func rpmCmd(rest []string) error {
 		fmt.Printf("%s · each account or key: at most %d requests a minute\n", p.Name, n)
 	} else {
 		fmt.Printf("%s · each account or key: no limit on requests a minute\n", p.Name)
+	}
+	return nil
+}
+
+// sessionLimitCmd shows, or sets, how many conversations each of a provider's
+// accounts or keys serves at once (gakiclin1 on X); a new one past them
+// is sent to its next account.
+func sessionLimitCmd(rest []string) error {
+	if len(rest) < 1 || len(rest) > 2 {
+		return fmt.Errorf("magpie provider sessions <id> [n|off]")
+	}
+	p, err := provider.Find(rest[0])
+	if err != nil {
+		return err
+	}
+	if len(rest) > 1 {
+		n := 0
+		switch s := strings.ToLower(strings.TrimSpace(rest[1])); s {
+		case "off", "none", "no", "-":
+		default:
+			if n, err = strconv.Atoi(s); err != nil {
+				return fmt.Errorf("conversations at once is a whole number, or off, not %q", rest[1])
+			}
+		}
+		if err := provider.SetSessions(p.ID, n); err != nil {
+			return err
+		}
+		if p, err = provider.Find(p.ID); err != nil {
+			return err
+		}
+	}
+	if n := p.SessionLimit(); n > 0 {
+		fmt.Printf("%s · each account or key: at most %d conversations at once\n", p.Name, n)
+	} else {
+		fmt.Printf("%s · each account or key: no limit on conversations at once\n", p.Name)
 	}
 	return nil
 }
