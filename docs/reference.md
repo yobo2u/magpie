@@ -56,7 +56,7 @@ line; agents connected to magpie lose it when it quits.
   paste.
 - **Providers with one field.** Pick a preset (Anthropic, OpenAI, Gemini,
   Amazon Bedrock and its Mantle endpoint, DeepSeek, Kimi, GLM, MiniMax, StepFun, LongCat, Qwen, Baidu Qianfan, Tencent Cloud Token Plan,
-  Huawei Cloud MaaS, Volcengine Ark, Mistral, Groq, Nous Portal, xAI, OpenRouter, Synthetic, Together,
+  Huawei Cloud MaaS, Volcengine Ark, Mistral, Groq, Nous Portal, xAI, OpenRouter, Synthetic, ai&, Together,
   Fireworks, Fireworks Nexus, SiliconFlow, NVIDIA NIM, ModelScope, AiHubMix, PipeLLM, 302.AI, Ollama, LM Studio…),
   paste a key, done. Custom vendors need a name and a base URL. magpie never
   reads keys from your shell environment.
@@ -113,6 +113,7 @@ line; agents connected to magpie lose it when it quits.
 | OmO (omo-ai) | `~/.omo/agent/settings.json` (+ `models.json`; `$OMO_CODING_AGENT_DIR`, `$SENPI_CODING_AGENT_DIR`) | model |
 | Prime Agent  | `~/.prime/agent/settings.json` (+ `models.json`; `$PRIME_AGENT_CODING_AGENT_DIR`) | model, thinking (Pi's fields; its key `magpie-prime-agent` names it, since its requests carry no User-Agent; the global settings alone, `allowedModels` and `subagentDefaultModel` left as they are) |
 | mu           | `~/.mu/agent/settings.json` (+ `models.json`; `$MU_AGENT_DIR`, `$KYRN_AGENT_DIR`, `$MU_CODING_AGENT_DIR`, `$KYRN_CODING_AGENT_DIR`, or `~/.kyrn/agent` while there is no `~/.mu`) | model, thinking (Pi's fields; its key `magpie-mu` names it, since its requests say `pi/<version>`; the desktop app uses the same folder; its judge in `~/.mu/mu.json` left alone) |
+| Feynman      | `~/.feynman/agent/settings.json` (+ `models.json`; `$FEYNMAN_HOME/.feynman/agent`) | model, thinking (Pi's fields; its key `magpie-feynman` names it, since its requests say `pi/<version>`; `FEYNMAN_MODEL` or `--model` still overrides it for that run; its memory and sessions left alone) |
 | Goose        | `~/.config/goose/config.yaml`     | model           |
 | Cursor CLI   | `~/.cursor/cli-config.json`       | model           |
 | Zed          | `~/.config/zed/settings.json` (`$XDG_CONFIG_HOME` on Linux, `%APPDATA%\Zed` on Windows) | model (a `magpie` OpenAI-compatible provider; its catalog in Zed's picker) |
@@ -723,6 +724,7 @@ magpie gateway-key limit <id> list     # each limit, used, left and reset
 magpie gateway-key limit <id> 10d --tokens 5m   # every 10 days, from now
 magpie gateway-key limit <id> total --cost 300  # $300 in total, until reset
 magpie gateway-key limit <id> account --account codex/me@example.com --window 5h --tokens 2m   # with that account's 5 hours
+magpie gateway-key limit <id> account --account codex/me@example.com --window Weekly --stop-at 80   # stops once that week is 80% used
 magpie gateway-key limit <id> 5h --tokens 200k  # every 5 hours, from now
 magpie gateway-key limit <id> add week --cost 20   # one more limit; all must pass
 magpie gateway-key limit <id> add month --cost 20 --model openai/*   # a limit of only OpenAI's models
@@ -1656,8 +1658,9 @@ entry is an ordinary keyed one, and its `ctx` has no `getAuth`.
 A plugin can also be gateway middleware: `onRequest(body, ctx)` sees each
 request an agent sends before it is routed, `onProvider(body, ctx)` the
 body each provider it is tried on is sent (`ctx.provider` has its `id`,
-`name`, `account` and `model`; each try starts from what `onRequest`
-left), `onAccount(account, ctx)` each subscription account a try is
+`name`, `account`, `model` and `origin`, the `scheme://host[:port]` it is
+sent to, absent for a plugin's provider or one whose protocols go to
+different hosts; each try starts from what `onRequest` left), `onAccount(account, ctx)` each subscription account a try is
 about to go to (`account.ref` is an anonymous id, stable per install and
 per middleware; `{skip: true}` passes the account over for that request),
 `onEvent(event, ctx)` each
@@ -2013,6 +2016,51 @@ at start-up. A session already running therefore keeps the window it began with,
 while the gateway's own `/models` and every request from then on are right at
 once.
 
+#### Context window and compaction in a routing group
+
+A routing group's **Context** is the window its client is told for the
+group. Its members' windows still decide whether each member can take a
+request. For a group, those values are resolved in this order:
+
+1. The group's `context=`, when it is set: a size such as `200k`, or
+   `smallest`, the smallest known member window, worked out again as
+   members change.
+2. With no `context=`, the group is told its largest known member window.
+3. A member's effective window is its own `magpie model context`,
+   then its provider's `"*"` window, then the provider's list, then
+   models.dev.
+4. A window set for one agent with `magpie model window` is applied last
+   and wins for that agent, including for a `group/<id>` entry.
+
+For example, this tells clients that `group/work` holds 200K tokens:
+
+```sh
+magpie group set work context=200k
+```
+
+The group window changes the advertised entry, not what an upstream model
+can take. A request that no longer fits the member routing would choose is
+still moved to another member that can hold it when one is available. A
+group set to its largest member can therefore use a long member for a long
+conversation, while `context=smallest` asks the client to stay within every
+member's window.
+
+**Compact at** is separate. `compact=` tells Codex and Claude Code where
+they compact on the group. It comes before the smallest Compact at set on
+its members or their providers, and either of those comes before Long
+conversations. It does not change the group's advertised Context and is
+not an OpenCode compaction setting.
+
+OpenCode uses the effective group window from its magpie provider entry.
+For a group set to `context=200k`, OpenCode receives
+`limit.context: 200000` and applies its own automatic-compaction policy to
+that window.
+
+Choose `group/work` in the OpenCode row for a file magpie writes, or in
+the OpenCode configuration or plugin that selects its model. OpenCode
+reads a changed limit when it next starts. A lower Context is the
+supported way to make OpenCode compact earlier for a cost budget.
+
 #### All of a model at once: `magpie model spec`
 
 `magpie model spec` sets a model's window, reply limit, vision and reasoning
@@ -2225,6 +2273,11 @@ the vendor's cache of it is worth keeping), `session`, `turn`, `off` or
 its errors go to the agent).
 `models=` replaces the whole list, in order; a bare model id works when only
 one provider serves it.
+
+`context=` sets the window the group advertises and `compact=` sets where
+Codex and Claude Code compact on it. [Context window and compaction in a
+routing group](#context-window-and-compaction-in-a-routing-group) gives
+the precedence, mixed-window behavior and the OpenCode effect.
 
 `listed=no` (the group editor's **Model lists: The group alone**) keeps the
 models a group names, and those its patterns match, out of `magpie models`,
@@ -2680,6 +2733,18 @@ has it too: set a key under Settings › General › Quick panel shortcut, press
 it from any app, open Claude Code's (or Codex's) row and click its
 *account* line.
 
+**Switching WorkBuddy's own sign-in.** magpie keeps a copy of each
+account the WorkBuddy (or WorkBuddy AI) app has been signed in to on this
+computer, as the app wrote it, and sends no request for any of them. Sign
+in to another account in the app itself; magpie keeps that one too. The
+row of a WorkBuddy not connected on Agents then shows the account it is
+signed in to, and its *Switch accounts only* menu signs the app in to
+another of them, which the app picks up while it runs. *Forget an
+account…* drops one that isn't signed in now. From a terminal:
+`magpie accounts signin workbuddy` lists them, and `switch <name>` or
+`forget <name>` after it does the same. An account whose sign-in has
+lapsed says *Sign-in required*: sign in to it in the app again.
+
 **How often an allowance is read.** Routing uses what was read last and
 never waits for a reading, except the first one after magpie starts (3
 seconds at most). A reading over a minute old is read again in the
@@ -2962,7 +3027,12 @@ models are named `provider/model`.
   and `X-Magpie-Model` (`provider/model`), and so does the usage log. A
   caller with a gateway key, or from another computer, isn't told: its
   replies carry neither, nor a vendor's names for your organization or
-  account (`Openai-Organization`, `Anthropic-Organization-Id`).
+  account (`Openai-Organization`, `Anthropic-Organization-Id`). Its
+  `/v1/models` gives each model in the fields clients read alone (`id`,
+  `object`, `created`, `owned_by`, `display_name`, the window, reply
+  limit, reasoning levels, modalities, tools and `pricing`), without
+  magpie's own (`magpie_label`, `magpie_via`, `native_endpoints`,
+  `service_tiers` and the rest).
 
 Anything with a base-URL setting can use it:
 
@@ -3253,11 +3323,17 @@ read-only key is refused 403 `gateway_key_read_only` and a held key 403
 `gateway_key_held`.
 
 An app of your own can read the Usage page's numbers too.
-`GET /v1/magpie/usage?period=<today|week|month|all>` is the page's summary,
+`GET /v1/magpie/usage?period=<today|7d|30d|all>` is the gateway summary,
 the same JSON as the window's `/api/usage` (`path` is left out for another
 machine), with every session in `sessions` where the window's lists the
-top 100 by tokens; `sessionCount` is how many there are. `GET /v1/magpie/usage/requests` is its requests a page at a time
-(`offset`, `limit` up to 500), with the same filters as the Requests log:
+top 100 by tokens; `sessionCount` is how many there are. It counts calls
+that went through magpie alone, not the agents' own calls read from their
+session files. The complete request ledger is `GET
+/v1/magpie/usage/requests`. With `period=<period>&limit=1`, its `total`,
+`by.agent`, `through` and `direct` still cover every matching request,
+including the session-file calls, while `rows` holds one row. Without
+`limit=1`, the same route returns the rows a page at a time (`offset`,
+`limit` up to 500), with the same filters as the Requests log:
 `period`, `day`, `agent`, `provider`, `model`, `account`, `callerKey`,
 `purpose`, `failed`, `retried`, `q`, `via`, `computer`. `callerKey=none`
 keeps the calls no gateway key made, and `by.callerKey` splits the page's
@@ -4190,9 +4266,10 @@ through this gateway, never this machine's agents' session files
 model names) and the desktop's alerts and tray. Codex's and Claude Code's own
 settings (Codex subagents, long conversations, Codex thread titles and the
 rest) are on the Agents page, in the agent's opened row, so a gateway has
-none of them. `magpie web` is in it by itself when it finds
-no agents on its machine, as in the container, and with
-`magpie web --gateway`. *Settings › General › Gateway mode* picks Automatic,
+none of them. `magpie web` is in it by itself in a container
+(`gateway.InContainer`), even when it finds a CLI there that a
+subscription's sign-in installed (Cursor's, Devin's), when it finds no
+agents on its machine, and with `magpie web --gateway`. *Settings › General › Gateway mode* picks Automatic,
 On or Off for this machine (it wins over both); Off brings every page back.
 The app's own window is never in gateway mode.
 
@@ -4540,7 +4617,17 @@ magpie restore magpie.magpie-backup         # on the other machine
 magpie restore --no-agents b.magpie-backup  # providers, settings, profiles; agents left as they are
 magpie restore --no-library b.magpie-backup # the library here left as it is
 magpie backup --no-usage ~/b.magpie-backup  # no usage history in it
+magpie backup --no-skills --no-mcp ~/b.magpie-backup # the library without its skills and MCP servers
+magpie restore --no-mcp b.magpie-backup     # the MCP servers here left as they are
 ```
+
+`--no-skills` and `--no-mcp` leave the library's skills or MCP servers out
+of a backup, or out of a restore: the computer restoring keeps its own. A
+backup made so needs a magpie that knows it (v0.1.5446 or later); an older
+one says to update instead of reading it as every skill or server removed.
+Between a Mac or Linux and Windows a server's start written for the other
+system never replaces this computer's, and a path in the other computer's
+home is read in this one's when the file is there.
 
 A backup holds your providers (with their keys, unless `--no-keys`), the
 pictures picked for them, the settings, the profiles, every agent's model and
@@ -5052,6 +5139,14 @@ and models to look after first, by magpie's own ids only:
   A like on a shared group goes there too. The code is
   [internal/groupshare](../internal/groupshare/groupshare.go) and
   [site/groups.js](../site/groups.js).
+- to usemagpie.ai too, the same way, which of the rules and sets of
+  instructions shared there were imported here from the Rules and
+  Instructions markets and are still here, by their share ids only
+  (`POST /api/library/report`, at most 100). A rule or set of the user's
+  own and what one says here never go; a computer that never imported one
+  sends nothing. A like goes there too. The code is
+  [internal/libshare](../internal/libshare/libshare.go) and
+  [site/libshares.js](../site/libshares.js).
 
 No names, base URLs, accounts, keys, prompts or usage go. Turn that part off
 in Settings → Privacy → Share the agents, providers, models and plugins I use; the

@@ -51,7 +51,9 @@ func (p Provider) Available() []catalog.Model {
 }
 
 func (p Provider) available() []catalog.Model {
-	return p.withoutOpenCodeDeprecated(p.listed())
+	// an OpenCode Go key's list with Zen's free models, which OpenCode
+	// shows beside it (opencode_go_zen.go)
+	return p.withZenFree(p.withoutOpenCodeDeprecated(p.listed()))
 }
 
 // listed is available's list before what OpenCode retired leaves it.
@@ -370,8 +372,11 @@ var refreshEach = 8 * time.Second
 // for its model list, each for at most refreshEach, and answers those that
 // answered, in order: the Refresh of every list (the GUI's, `magpie
 // sync`). One switched off is asked nothing and keeps the list it had
-// (ChangQiu on Discord: Off means no request goes to it).
+// (ChangQiu on Discord: Off means no request goes to it). It is the
+// user's own refresh, so a plugin that keeps its list is told to ask its
+// vendor again (plugin.UserRefresh).
 func RefreshLists(ctx context.Context) []Listed {
+	ctx = plugin.UserRefresh(ctx)
 	var out []Listed
 	for _, p := range All() {
 		if !p.Ready() || p.Off || p.ListsOff() {
@@ -917,6 +922,11 @@ func newDue(ps []Provider) (due, skipped []newFetch) {
 		}
 		// a plugin's accounts were listed with the plugin's providers
 		if _, ok := p.Listed(); ok && !decide {
+			continue
+		}
+		// one that acts only when asked lists its models on its sign-in
+		// and the user's Fetch, never on magpie's start (AskedOnly)
+		if p.IsPlugin() && AskedOnly(p.PluginProvider()) && !decide {
 			continue
 		}
 		if t, ok := newFetches.m[p.ID]; ok && time.Since(t) < newFetchRetry {
@@ -4199,6 +4209,67 @@ func Unlisted() []Entry {
 		}
 	}
 	return out
+}
+
+// KeptToAgent are the models of the providers kept to their agent's own
+// sign-in (Provider.KeptToAgent), which Served leaves out: a model picker
+// whose filter finds one says why it isn't offered (Zaneyunlive on X:
+// Antigravity CLI's models were missing from a routing group's picker
+// without a word).
+func KeptToAgent() []Entry {
+	var out []Entry
+	for _, e := range heldOffEntries() {
+		if e.Provider.KeptToAgent() {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+// ShownNames are the names the Providers page shows models by, keyed
+// "provider/model": the name the provider's list gives one, or the one the
+// user gave it (SetModelName), for the models of every provider ready to
+// serve, switched off ones too. A model called by its id alone isn't in
+// it. The usage log keeps ids, and the Usage page names them by this when
+// it is read (lcy257 on X: Qoder's jmodel is Step-5 on the Providers
+// page). Under Model IDs as names the Providers page names a model by its
+// id, so only the names the user gave are in it (ShownName, #8645).
+// Shared, only for reading.
+func ShownNames() map[string]string {
+	names := listedNames()
+	s := HeldSettings()
+	if !s.IDNames {
+		return names
+	}
+	out := map[string]string{}
+	for ref := range names {
+		if pid, model, ok := strings.Cut(ref, "/"); ok {
+			if n, ok := modelNameIn(s.ModelNames, pid, model); ok {
+				out[ref] = n
+			}
+		}
+	}
+	return out
+}
+
+// listedNames is ShownNames with Model IDs as names off.
+func listedNames() map[string]string {
+	return heldOf("shown names", func() map[string]string {
+		return keptOf("shown names", func() map[string]string {
+			out := map[string]string{}
+			for _, es := range [][]Entry{Served(), heldOffEntries()} {
+				for _, e := range es {
+					if e.Group != "" || e.Provider == nil {
+						continue
+					}
+					if name := cmp.Or(e.Plain, e.Name); name != "" && name != e.Model {
+						out[e.ID] = name
+					}
+				}
+			}
+			return out
+		})
+	})
 }
 
 // providerEntries is the catalog without its groups.

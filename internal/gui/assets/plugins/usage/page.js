@@ -30,7 +30,7 @@ function wireHeadersView(h, open, toggle) {
   b.setAttribute("aria-expanded", String(open));
   const chev = el("span", "call-chev");
   chev.append(svg(CHEV_R, 11, 1.6));
-  b.append(chev, el("span", "", t("HTTP headers")));
+  b.append(el("span", "", t("HTTP headers")), chev);
   b.onclick = (ev) => { ev.stopPropagation(); toggle(); };
   box.append(b);
   if (!open) return box;
@@ -651,6 +651,40 @@ function sharedBalances(list) {
   }
   return out;
 }
+// balanceRepeated: q's balance is what one of these windows has left, the
+// same money told twice (FrankYa25198244 on X: a relay's balance beside
+// its monthly quota group's left, each with a curve; Copilot's premium
+// requests, a GCP promo's credits): a window's limit less its amount, or
+// a wallet window's own, at the balance's decimals and in its currency
+// when both name one. One told apart (a ChatGPT account's credits, a
+// ClinePass or Devin account's beside percentage limits) is no window's.
+const SIGN_UNIT = { $: "USD", "¥": "CNY", "€": "EUR", "£": "GBP" };
+function balanceRepeated(q, ws = q.windows) {
+  const m = !q.error && !q.balanceParts?.length && (q.balance || "").match(/^([^\d-]*)(-?\d[\d,]*)(?:\.(\d+))?(\D*)$/);
+  if (!m || /^\s*[kmb万亿]/i.test(m[4])) return false;
+  const n = Number(m[2].replace(/,/g, "") + "." + (m[3] || 0)), near = 0.5 / 10 ** (m[3]?.length || 0) + 1e-9;
+  const cur = SIGN_UNIT[(m[1] + m[4]).trim()], money = Object.values(SIGN_UNIT);
+  return (ws || []).some((w) => {
+    const left = w.balance ?? (w.limit > 0 && !w.text && !w.unlimited ? w.limit - (w.amount || 0) : NaN);
+    return Math.abs(left - n) <= near && (!cur || !money.includes(w.unit) || w.unit === cur);
+  });
+}
+// withoutRepeat: the card as drawn less such a balance, its row and its
+// curve, its windows saying it; the Overview's, the panel's and the
+// table's alike. Only what is shown: routing, keys' sums on Providers and
+// the balance's history keep it. repeats keeps the card's kind for its
+// hide menu (cardHideKind)
+const withoutRepeat = (q, ws) => balanceRepeated(q, ws)
+  ? { ...q, windows: q.windows || [], balance: "", balanceSplit: null, balanceTrend: null, repeats: q.balance } : q;
+// aqBalance: the Agents page's account line's balance (accountQuota),
+// none when one of its windows tells it as its left
+function aqBalance(q) {
+  if (!q.balance || balanceRepeated(q)) return [];
+  const balance = el("span", "aq-w aq-balance");
+  balance.title = t("What is left on the account besides its windows");
+  balance.append(el("span", "aq-n", t("Balance")), el("b", "", q.balance));
+  return [balance];
+}
 // keyCards (renderQuotas, the panel's and the table's) puts a key's balance on its plan's card (#1658); a failed one
 // keeps its own. balanceCard is its id, for the menu bar.
 function keyCards(list) {
@@ -667,7 +701,7 @@ function keyCards(list) {
     gone.add(b);
     merged.set(p, { ...p, balance: b.balance, balanceParts: b.balanceParts, balanceSplit: b.balanceSplit, balanceTrend: b.balanceTrend, balanceCard: trayCardID(b) });
   }
-  return gone.size ? list.filter((q) => !gone.has(q)).map((q) => merged.get(q) || q) : list;
+  return (gone.size ? list.filter((q) => !gone.has(q)).map((q) => merged.get(q) || q) : list).map((q) => withoutRepeat(q));
 }
 // beside such a card's key, how many more keys its balance is for, and on
 // hover which
@@ -866,7 +900,7 @@ function mountUsageFolds() {
   const toSet = $("#usageToSet");
   if (toSet) toSet.onclick = (e) => openSettingsAt(e, "usage", "#quotaLeftRow");
   for (const b of $$("#usagePane .row-head .fold[data-fold]")) {
-    b.prepend(svg(CHEV_R, 11, 1.6));
+    b.append(svg(CHEV_R, 11, 1.6));
     b.after(el("span", "grow us-sort-gap"), usageSortPick(b.dataset.fold));
     b.onclick = () => {
       const id = b.dataset.fold;
@@ -994,13 +1028,16 @@ function holdsCostText(h, prov) {
 function holdsLine(h, prov) {
   const cost = (c) => wholeCost(c, prov);
   const line = el("span", "quota-holds");
+  // its API price, unless Settings' card details leave it off (cardHide);
+  // the tooltip still says it
+  const priced = h.priced && !cardHide.includes("cost");
   const r = h.routed || {};
   // with the tokens tiles' "with cache" pick, the cache's tokens, read and
   // written, scaled by the same share used (Anotiaww on X)
   const cache = usageWithCache && h.used > 0 ? Math.round(((r.cacheRead || 0) + (r.cacheWrite || 0)) * 100 / h.used) : 0;
   const tokens = fmtN(h.tokens + cache);
-  line.append(el("span", "", t(usageWithCache ? "Whole ≈ {n} tokens with cache" : "Whole ≈ {n} tokens", { n: tokens }) + (h.priced ? " ·" : "")));
-  const two = h.priced && h.baseCost > 0;
+  line.append(el("span", "", t(usageWithCache ? "Whole ≈ {n} tokens with cache" : "Whole ≈ {n} tokens", { n: tokens }) + (priced ? " ·" : "")));
+  const two = priced && h.baseCost > 0;
   if (two) {
     const b = el("button", "quota-holds-cost", holdsCostText(h, prov));
     b.type = "button";
@@ -1014,7 +1051,7 @@ function holdsLine(h, prov) {
       for (const o of document.querySelectorAll(".quota-holds-cost")) if (o._holds) o.textContent = holdsCostText(o._holds, o._prov);
     };
     line.append(" ", b);
-  } else if (h.priced) line.append(" ", el("span", "", "≈ " + cost(h.cost)));
+  } else if (priced) line.append(" ", el("span", "", "≈ " + cost(h.cost)));
   line.title = [
     usageWithCache ? (h.priced ? t("The whole window ≈ {tokens} tokens, cache read and written included, ≈ {cost} at API list prices", { tokens, cost: cost(h.cost) })
       : t("The whole window ≈ {tokens} tokens, cache read and written included; some of its models have no API price", { tokens }))
@@ -1337,7 +1374,10 @@ function renderUsage() {
       const again = agentMenu?.anchor === b;
       closeAgentMenu();
       if (again) return;
-      openRowMenu(b, [{ name: "Set price…", icon: PRICE_TAG, run: () => setModelPrice(g.model) }, { name: "Clear usage…", icon: USAGE_CLEAR, run: () => clearUsage(g) }]);
+      // a router's row (auto → the model it picked) prices and clears
+      // the router's calls: they were made, and are priced, under it
+      const asked = g.asked ? { ...g, model: g.asked, name: g.asked } : g;
+      openRowMenu(b, [{ name: "Set price…", icon: PRICE_TAG, run: () => setModelPrice(asked.model) }, { name: "Clear usage…", icon: USAGE_CLEAR, run: () => clearUsage(asked) }]);
     };
     b.onclick = (e) => { e.stopPropagation(); menu(); };
     r.oncontextmenu = (e) => { e.preventDefault(); menu(); };
@@ -1531,7 +1571,7 @@ async function hideUsageAgent(id, hide) {
 let quotaHidOpen = false; // the hidden cards listed under their line
 let usagePeek = ""; // a card a menu bar cell asked for, shown though hidden
 new MutationObserver(() => { if ($("#view-usage").hidden) usagePeek = ""; }).observe($("#view-usage"), { attributes: true, attributeFilter: ["hidden"] });
-const cardHideKind = (q) => q.spend ? "spend" : q.balance && !q.windows?.length && !q.plan ? "balance" : "plan";
+const cardHideKind = (q) => q.spend ? "spend" : (q.balance || q.repeats) && !q.windows?.length && !q.plan ? "balance" : "plan";
 const cardHideKey = (q) => trayCardID(q) + "|" + cardHideKind(q);
 // the keys a card as drawn stands for: a plan's card carrying its key's
 // balance (keyCards) hides both
@@ -1622,7 +1662,15 @@ function boundCards(list, all) {
       const p = knownProviders()?.find((x) => x.id === to) || quotas?.find((x) => x.provider === to) || {};
       host = { provider: to, name: p.name || to, icon: p.icon || "generic", windows: [], made: true };
     } else to = !done.has(q.provider) && by.has(q.provider) && q.provider;
-    if (to) { done.add(to); host = { ...host, bound: [...by.get(to).values()] }; }
+    if (to) {
+      done.add(to);
+      const bound = [...by.get(to).values()];
+      host = { ...host, bound };
+      // a provider's balance one bound into it tells as a group's left: the
+      // groups say it, the card not again (one of several keys keeps it,
+      // for their sum)
+      if (list.filter((x) => x.provider === to).length < 2) host = withoutRepeat(host, bound.flat().flatMap((s) => s.windows || []));
+    }
     out.push(host);
   }
   return out;
@@ -1673,14 +1721,17 @@ function withoutHiddenRows(q) {
 // Discord), on the Overview and in the tray panel alone. Unlike a row the
 // user hid, these go even when none is left, and a card left with no row
 // and no balance goes with them (modelsAllOff): the account serves none of
-// what they count.
+// what they count. Never a provider's every card: the server leaves those
+// unmarked (keepEachProvider). The windows gone stay with it
+// (modelsOffWindows), for a provider's accounts together to know who else
+// has them (mergeQuotas).
 const modelsAllOff = (q) => !q.error && !q.balance && q.windows?.length > 0 && q.windows.every((w) => w.modelsOff);
 function withoutModelsOff(q) {
   if (!q.windows?.some((w) => w.modelsOff)) return q;
   const ws = q.windows.filter((w) => !w.modelsOff);
   // a window's credits a day go with it, as with a row hidden
   const pools = [q.daily, ...(q.moreDaily || [])].filter((d) => d && (ws.some((w) => w.name === d.window) || !q.windows.some((w) => w.name === d.window)));
-  return { ...q, windows: ws, daily: pools[0], moreDaily: pools.slice(1) };
+  return { ...q, windows: ws, modelsOffWindows: q.windows.filter((w) => w.modelsOff), daily: pools[0], moreDaily: pools.slice(1) };
 }
 // hiddenRowList: the rows the Overview leaves out, one a provider and group,
 // those of a card with every row named showing again excepted
@@ -1709,7 +1760,7 @@ function quotaRowMenuItems(card, target, of) {
   // "Pool · 5 hours", a family's and a model's by their own
   const row = target?.closest?.(".quota");
   const name = row && card.contains(row) && row.querySelector(".quota-name")?.textContent;
-  const own = name && [...familyWindows(q.windows), ...q.windows].find((w) => t(w.name) === name);
+  const own = name && [...familyWindows(q.windows), ...q.windows].find((w) => winName(w) === name);
   const pick = own ? [windowGroup(own)] : groups;
   return pick.map((g, i) => ({ name: t("Hide {name} from Overview", { name: t(g) }), literal: true, icon: EYE_OFF, sep: i === 0, run: () => hideQuotaRows([windowHideKey(q, g)], true) }));
 }
@@ -2302,9 +2353,13 @@ function ledTime(when) {
   if (d.toDateString() !== now.toDateString()) Object.assign(opts, { month: "short", day: "numeric" });
   return d.toLocaleString(intlLang(), opts);
 }
+// a model id of the row as the Providers page names the model (its
+// model_name), when it is the row's model; the id itself otherwise
+const ledNamed = (r, id) => (r.model_name && id && String(id).toLowerCase() === String(r.model || "").toLowerCase() ? r.model_name : id);
 // the model the reply named: amber, as the Routing page's tag, when it is
 // another than the one sent; plain when it is that one under a dated name,
-// or the member a remote magpie's routing group sent it to, said in its title
+// or the member a remote magpie's routing group sent it to, said in its title,
+// by the name the Providers page shows when it is the model sent, its id on hover
 function ledServed(r) {
   if (!r.served) return el("span", "faint", "—");
   if (r.routed && !r.swapped) {
@@ -2312,9 +2367,13 @@ function ledServed(r) {
     k.title = window.routedWhy ? window.routedWhy({ model: r.model, served: r.served }) : "";
     return k;
   }
-  if (!r.swapped) return el("span", "model-value", r.served);
+  if (!r.swapped) {
+    const k = el("span", "model-value", ledNamed(r, r.served));
+    if (k.textContent !== r.served) k.title = r.served;
+    return k;
+  }
   const k = el("span", "swap", r.served);
-  k.title = window.swapWhy ? window.swapWhy({ model: r.model, served: r.served, upstream: r.upstream }, { pinUnknown: true }) : "";
+  k.title = window.swapWhy ? window.swapWhy({ model: r.model, served: r.served }) : "";
   return k;
 }
 
@@ -2419,7 +2478,7 @@ function renderLedReq() {
   back.forward = () => (e) => ledReqOpen(r, e);
   bar.append(back);
   const head = el("div", "led-req-head");
-  const title = el("h2", "led-req-title", r.served || r.model || r.req || t(r.agentName || r.agent || "—"));
+  const title = el("h2", "led-req-title", ledNamed(r, r.served || r.model) || r.req_name || r.req || t(r.agentName || r.agent || "—"));
   const bad = ledFailed_(r);
   head.classList.toggle("bad", bad);
   head.classList.toggle("gone", !bad && !!r.canceled);
@@ -2471,7 +2530,7 @@ function ledDetail(r) {
   if (r.client_fwd && r.client_ip) add("Source IP", t("{client} via {proxy}", { client: r.client_fwd, proxy: ledSource(r.client_ip) }), "led-ip", t("{client}, as the proxy at {proxy} reported it", { client: r.client_fwd, proxy: r.client_ip }));
   else if (r.client_ip) add("Source IP", ledSource(r.client_ip), "led-ip");
   else if (!r.source && !r.computer && !r.via && r.agent !== "magpie") add("Source IP", t("Not recorded"), "muted led-ip");
-  add("Requested", r.req);
+  add("Requested", r.req_name || r.req, "", r.req_name ? r.req : "");
   {
     const local = r.source === "log";
     // agy's own call on the sign-in magpie switched it to: the account
@@ -2486,7 +2545,7 @@ function ledDetail(r) {
   else if (r.signed_in) add("Account", r.session_account);
   // the id it went out under, when another than the model's (a variant a
   // plugin picked for the effort, a name set upstream): the model's on hover
-  add("Sent", r.wire || r.model, r.wire ? "led-wire" : "", r.wire ? r.model + " → " + r.wire : "");
+  add("Sent", r.wire || ledNamed(r, r.model), r.wire ? "led-wire" : "", r.wire ? r.model + " → " + r.wire : r.model_name ? r.model : "");
   if (r.served) add("Served", ledServed(r));
   // the model the vendor's usage said it was counted against (WorkBuddy's
   // usage.quota.model), which only its route keeps: told when another
@@ -4028,7 +4087,7 @@ function renderLedger() {
   ledProviderMore(providers.find((p) => p.id === ledProvider));
   // a model beside the provider (OHHHHHH05 on X): the models the other filters keep, by tokens;
   // the page's totals, cells and chart are then that model's, gateway and session-log calls alike
-  sessPick($("#ledModel"), "All models", ledModel, (l.by?.model || []).filter((s) => s.id).map((s) => ({ v: s.id, name: s.id, note: t("{n} tokens", { n: fmtN(allTokens(s)) }) })), "Model", (v) => { ledModel = v; ledQuery = ""; $("#ledQ").value = ""; ledOwn("model"); ledOffset = 0; loadLedger().catch((e) => status(e.message, "err")); });
+  sessPick($("#ledModel"), "All models", ledModel, (l.by?.model || []).filter((s) => s.id).map((s) => ({ v: s.id, name: s.name || s.id, note: t("{n} tokens", { n: fmtN(allTokens(s)) }) })), "Model", (v) => { ledModel = v; ledQuery = ""; $("#ledQ").value = ""; ledOwn("model"); ledOffset = 0; loadLedger().catch((e) => status(e.message, "err")); });
   sessPick($("#ledAccount"), "All accounts", ledAccount, accounts.map((a) => ({ v: a.id, name: a.name || a.id, note: [a.name && a.id, ...(a.providers || []).map((p) => t(p))].filter(Boolean).join(" · ") })), "Account", (v) => { ledAccount = v; ledOffset = 0; loadLedger().catch((e) => status(e.message, "err")); });
   sessPick($("#ledKey"), "All gateway keys", ledCallerKey, callers.map((k) => ({
     v: k.id, name: k.name, note: "",
@@ -4208,7 +4267,7 @@ function renderLedger() {
       who.append(own);
     }
     td(who, "", [r.kind, r.session && t("session {id}", { id: r.session })].filter(Boolean).join(" · "));
-    td(r.req || "—", "model" + (r.req ? "" : " faint"), r.req || (probe ? "" : t("Not kept for requests before this version")));
+    td(r.req_name || r.req || "—", "model" + (r.req ? "" : " faint"), r.req || (probe ? "" : t("Not kept for requests before this version")));
     const local = r.source === "log";
     // A session file names the provider it was set up to call, which is
     // where a call that went straight to a vendor went: nothing stood
@@ -4293,7 +4352,7 @@ function renderLedger() {
     if (badges.childElementCount) wc.append(badges);
     // the model sent is what the gateway sent the vendor: a session file has none
     // The log names a model, but does not capture the outbound HTTP request.
-    td(r.wire || r.model || "—", "model " + (r.model ? "model-value" : "faint"), r.source === "log" && r.model ? t("Model recorded in the local session log; the outbound HTTP request was not captured.") : r.wire ? r.model + " → " + r.wire : r.model);
+    td(r.wire || ledNamed(r, r.model) || "—", "model " + (r.model ? "model-value" : "faint"), r.source === "log" && r.model ? t("Model recorded in the local session log; the outbound HTTP request was not captured.") : r.wire ? r.model + " → " + r.wire : r.model);
     td(ledServed(r), "model");
     td(r.effort || "—", r.effort ? "" : "faint");
     // Claude Code's in is what its prompt cache didn't hold, often 2 or 4
@@ -6115,16 +6174,20 @@ if (mode === "window" && params.get("view") === "usage") {
 // a plan hidden leaves its balance and a balance hidden leaves its plan's
 // card without it, and their hidden rows gone, but for what peek asks for;
 // gone says whether this page hides a vendor's every card, which the
-// panel's Arrange calls hidden, for list as read or as keyCards puts it;
+// panel's Arrange calls hidden, for list as read or as keyCards puts it
+// (never one it has no card of);
 // away is the vendors the panel leaves out, those and the ones its own
 // Arrange hid (hidden). Here, not in the core, as page.js is in every
 // window.
 function panelPageCut(list, peek = () => false, hidden = new Set()) {
   const hid = hiddenCards();
   list = sharedBalances((list || []).filter((q) => !modelsAllOff(q))).filter((q) => q.balance || q.error || q.windows?.length);
-  const gone = (p) => list.every((q) => q.provider !== p || cardHideKeys(q).every((k) => hid.has(k)));
+  // only what this page hid: a vendor left with no card for another reason
+  // isn't, as Show could bring nothing back (FakeshadowzZ on X)
+  const gone = (p) => list.some((q) => q.provider === p) && list.every((q) => q.provider !== p || cardHideKeys(q).every((k) => hid.has(k)));
   const kept = list.filter((q) => !hid.has(cardHideKey(q)) || peek(q));
-  const cards = byUsageOrder(keyCards(kept)).map(withoutHiddenRows);
+  // a row hidden first: a balance it repeated is the card's to tell then
+  const cards = byUsageOrder(keyCards(kept.map(withoutHiddenRows)));
   const peeked = (p) => list.some((q) => q.provider === p && peek(q));
   const away = new Set(list.map((q) => q.provider).filter((p) => (hidden.has(p) || gone(p)) && !peeked(p)));
   return { gone, away, cards };

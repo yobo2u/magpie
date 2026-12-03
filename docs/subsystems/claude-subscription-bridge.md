@@ -626,14 +626,25 @@ Code whole (`whole.go`, from 3leg0ocat's patch). It took one as sent once
 a row of it reached the transcript, whatever the row held, so a cut
 message's tail was answered as the message. Now, while a message just sent
 waits for its row, the rows' words (a user row's text, a queued message's)
-are compared with the words pasted, white space, Claude Code's
-`<pasted_content>` tags, `[Image #N]` marks and format characters aside,
-in place with no copy; the paths of images Claude Code says it took
-(`[Image: source: <path>]` meta rows) are left out, and the images are
-counted. What Claude Code answers meanwhile is held (`hold`) for up to
-`wholeWait`. A message that isn't whole ends the turn as `Unpastable`
-before any of its reply, so the bridge asks it again as `-p`, as an image
-not taken; on Windows 10's own ConPTY the error says a `conpty` folder
+are compared with the words pasted, white space, the `<pasted_content>`
+wrapper Claude Code puts round a paste of its own, `[Image #N]` marks and
+format characters aside, in place with no copy; the paths of images Claude
+Code says it took (`[Image: source: <path>]` meta rows) are left out, and
+the images are counted. Only the wrapper is left out (`pasteWrappers`): an
+opening tag that ends a line paired by its id with a closing tag that
+starts one, the outer pair alone. A paste tag in the message's own words,
+a conversation from a client that is Claude Code itself among them, is
+compared as its words, id and all, so one lost or changed is a cut
+message. Claude Code 2.1.334 escapes such a tag, typed or pasted, by
+writing `<\` in place of its opening angle (`<pasted_content>` becomes
+`<\pasted_content>`, a fullwidth `＜` becomes `<\` too); that backslash is
+taken as the angle where the words go on as a paste tag's name, and
+nowhere else (`pasteName`, #8631 by recih; the fixtures are what 2.1.334's
+own neutralizer makes of them). A cut message's error counts its
+characters without the wrapper (`letters`). What Claude Code answers
+meanwhile is held (`hold`) for up to `wholeWait`. A message that isn't
+whole ends the turn as `Unpastable` before any of its reply, so the bridge
+asks it again as `-p`, as an image not taken; on Windows 10's own ConPTY the error says a `conpty` folder
 fixes it (`cutHint`). `whole_test.go` holds the comparison and the hold,
 and `TestShimCutMessageIsUnpastable` a fake Claude Code that loses a long
 paste's 1024-byte blocks.
@@ -1139,14 +1150,18 @@ main conversation (`claudeRunTTL`): `FORCE_PROMPT_CACHING_5M`, then
 `CLAUDE_CODE_PROMPT_CACHE_TTL`, in magpie's environment or settings.json's
 `env`, then settings.json's `promptCacheTtl` (the Agents page's "Prompt
 cache · main conversation"), and an hour with none of them, as Claude Code
-writes it on a subscription within its limits. The run is given it as
-`CLAUDE_CODE_PROMPT_CACHE_TTL` (`cleanClaudeEnvTTL`; a saved account's
-Claude Code reads its own folder's settings, not the user's), and magpie's
-mark in the first message is as long (`Request.runMark`), since Anthropic
-refuses a 1h mark after a 5m one. A session a run goes on from keeps the
-lifetime it started with (`cachePrefix.ttl`; one saved before it was kept
-is an hour's). Until 11-07 every run was given 1h whatever the pick
-(linkaww). `TestClaudeRunKeepsTheUsersCacheTTL`. Every `savedSession`
+writes it on a subscription within its limits. With no pick, a run uses
+five minutes when Claude Code last said the account is spending overage
+(`isUsingOverage` in its `rate_limit_event`, kept by
+`NoteClaudeLimitsWithOverage`) and an hour otherwise. The run is given its
+lifetime as `CLAUDE_CODE_PROMPT_CACHE_TTL` (`cleanClaudeEnvTTL`; a saved
+account's Claude Code reads its own folder's settings, not the user's), and
+magpie's mark in the first message is as long (`Request.runMark`), since
+Anthropic refuses a 1h mark after a 5m one. A session a run goes on from
+keeps the lifetime it started with (`cachePrefix.ttl`; one saved before it
+was kept is an hour's). Until 11-07 every run was given 1h whatever the pick
+(linkaww). `TestClaudeRunKeepsTheUsersCacheTTL`,
+`TestClaudeOverageStartsWithoutPickAtFiveMinutes`. Every `savedSession`
 carries its run's `cachePrefix`: the shelf's (`shelve`), and the branches
 cut from a live run's session for a fork's turn (`branch`), a turn sent
 again while its run is busy (`retryBranch`) and the turn after the
@@ -1186,8 +1201,11 @@ lifetime with `runTTLFor`:
   request to a Remote magpie whose caller is Claude Code here, or that
   came with it. `callerFrom` takes it from a `magpie/` request alone, and
   `withCaller` takes it off what comes in, so no vendor is sent it.
-  `default` gives `claudeRunTTL`: this computer's own pick, or an hour,
-  as Claude Code keeps it on a subscription.
+  `default` gives `claudeRunTTLFor`: this computer's own pick, else five
+  minutes when the account was last seen spending overage, else an hour,
+  as Claude Code keeps it on a subscription. The overage state comes from
+  Claude Code's earlier `rate_limit_event` or `/usage`; a first run with
+  neither has no overage to read.
 - Else the marks decide, five minutes for a mark with no ttl. That
   reading is Claude Code's alone (by its `claude-cli/` User-Agent, or
   the agent another magpie named), whose 5m pick is a mark with no ttl,
@@ -2331,10 +2349,11 @@ conversation its reply answered), `told`, `convKey`, `backLine` and
 with a call line or a turn start to cut at (`keepable`). Not kept: a run
 on the shelf (its file is the shelf's), one whose turn was taken back
 (`rewound`), one with the client's own cache marks, one whose account was
-handed over to Claude Code, and every run as the gateway stops
-(`abortAll` sets `stopping` and removes the kept ones; they are not
-written to `claude-shelf.json`, and `sweepSessions` takes what a crash
-left). Each is kept `endedLongest` (`idleLongest`, the cache's hour), and
+handed over to Claude Code, or a run that is still answering when the
+gateway stops. `abortAll` writes the kept runs to `claude-shelf.json`,
+with their call lines and `backLine`/`backMsg`, so `branch` and
+`retryBranch` find them after the restart. Each is kept `endedLongest`
+(`idleLongest`, the cache's hour), and
 `endedMost` (16) at most, the oldest let go first; letting one go removes
 its files.
 
@@ -2386,6 +2405,13 @@ cache, 15.5% read) where the same request before the update read 236k
 and wrote 3.5k. `TestClaudeCallsMadeBeforeARestartBranchOffTheSavedSession`
 (on the shelf, resumed since, and a file with no lines),
 `TestClaudeShelfEntryLinesBounded`.
+`retryBranch` reads the same file. It chooses the latest shelf entry of
+the owner whose `convKey` is one the request's conversation carries, and
+whose `told`, mode and system prompt match the request, and whose saved
+`backLine`/`backMsg` cut the conversation before the turn.
+`TestClaudeRestartEndedAnswerBranches`,
+`TestClaudeRestartParkedResultsBranch` and
+`TestClaudeRestartRetryBranches` hold the restart paths.
 
 ## The user's words beside tool results (#872, #1878)
 
@@ -2691,7 +2717,9 @@ version, an entry whose session file is gone, whose folder isn't a Claude
 Code project folder, or that waited longer than `idleLongest` is unknown,
 and the turn is told whole to a new run, as after a crash (no file is
 written then). A conversation a client rewrote (`looseTurn`) is not kept,
-and a run in a turn or parked on tool results at the stop is not either.
+and neither is a run still answering. An idle run, a run that ended in
+its turn, and a run parked on the client's tool results at the stop are
+written, with their call lines and the ended or parked run's retry point.
 `TestClaudeIdleRunSurvivesARestart`, `TestClaudeShelfFileUnreadableFallsBackToReplay`.
 
 The successor can accept before the old gateway saves this file. Before

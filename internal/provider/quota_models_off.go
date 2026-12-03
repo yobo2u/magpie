@@ -12,7 +12,9 @@ import (
 // be asked for. It is marked ModelsOff, and those two views leave it out;
 // the provider's editor, routing, caps, alerts, history and what another
 // magpie is told read the card whole. A display mark alone: no reading or
-// rule changes with it.
+// rule changes with it. It never takes a provider away: when every card
+// of one would be left with nothing, none of its windows is marked
+// (keepEachProvider).
 
 // WithModelsOff is qs with ModelsOff set on each window the card's account
 // serves none of the models of (modelsOff). Another magpie's cards are as
@@ -36,9 +38,10 @@ func WithModelsOff(qs []SubscriptionQuota) []SubscriptionQuota {
 		if !ok {
 			continue
 		}
+		ids := p.ids()
 		var ws []QuotaWindow
 		for j, w := range q.Windows {
-			if modelsOff(q.Windows, w, all, serves) {
+			if modelsOff(q.Windows, w, all, serves, ids) {
 				if ws == nil {
 					ws = slices.Clone(q.Windows)
 				}
@@ -53,7 +56,32 @@ func WithModelsOff(qs []SubscriptionQuota) []SubscriptionQuota {
 		}
 		out[i].Windows = ws
 	}
+	if copied {
+		keepEachProvider(qs, out)
+	}
 	return out
+}
+
+// keepEachProvider takes the marks back off every card of a provider that
+// would have none left to show (FakeshadowzZ on X: Devin's day and week
+// count every model but its free ones, and with only free ones served its
+// one card went from the tray panel, whose Arrange then called it hidden
+// with a Show that could bring nothing back). The marks take an account's
+// windows away, or an account beside others of its provider, never a
+// subscription: what is left of it is drawn whole. out is WithModelsOff's copy
+// of qs, which stays as it was.
+func keepEachProvider(qs, out []SubscriptionQuota) {
+	shown := map[string]bool{}
+	for _, q := range out {
+		if q.Error != "" || q.Balance != "" || slices.ContainsFunc(q.Windows, func(w QuotaWindow) bool { return !w.ModelsOff }) {
+			shown[q.Provider] = true
+		}
+	}
+	for i, q := range out {
+		if !shown[q.Provider] {
+			out[i].Windows = qs[i].Windows
+		}
+	}
 }
 
 // ModelsShown is qs less the windows WithModelsOff marks, for a view that
@@ -91,14 +119,27 @@ func modelScoped(w QuotaWindow) bool {
 // none of all (a link to models the provider doesn't list, a pool with no
 // members known) isn't: what it counts isn't known, so it stays. The
 // window's own binding (CountsIn, as routing reads it) decides, never its
-// name.
-func modelsOff(ws []QuotaWindow, w QuotaWindow, all []string, serves func(string) bool) bool {
+// name, and by either id of a model the user lists by an id of their own
+// (ids, SetModelID): a plugin's window names the vendor's id, a quota
+// group's the one the model is listed by (countsAs). A pool's own window
+// goes only with every member: one that stays, its models served or not
+// known, keeps it (plugins#1891: Orchestrator, which agy-cli made a window
+// of and the provider doesn't list, was left alone of its Gemini pool, and
+// the menu bar showed it in the pool's place).
+func modelsOff(ws []QuotaWindow, w QuotaWindow, all []string, serves func(string) bool, ids localIDs) bool {
 	if !modelScoped(w) {
 		return false
 	}
+	if w.PoolWindow() {
+		for _, o := range PoolMembers(ws, w) {
+			if !modelsOff(ws, o, all, serves, ids) {
+				return false
+			}
+		}
+	}
 	bound := false
 	for _, m := range all {
-		if !w.CountsIn(ws, m) {
+		if !w.countsAs(ws, m, ids) {
 			continue
 		}
 		if serves(m) {
@@ -107,6 +148,25 @@ func modelsOff(ws []QuotaWindow, w QuotaWindow, all []string, serves func(string
 		bound = true
 	}
 	return bound
+}
+
+// countsAs is CountsIn for model, one of a provider's models as it lists
+// them, whose ids the user may have given (ids): a window counts it when
+// it counts the model by the id it is listed by or by the vendor's own
+// (OwnModelID). Axel Burks on Discord: a plugin's model listed as
+// claude-opus-5.5, its week bound to the plugin's own id; read by the
+// listed id alone, the week counted only the models still listed by the
+// plugin's ids, all of them unchecked, and went from the Overview while
+// claude-opus-5.5 was checked.
+func (w QuotaWindow) countsAs(ws []QuotaWindow, model string, ids localIDs) bool {
+	if w.CountsIn(ws, model) {
+		return true
+	}
+	if own := ids.ownOf(model); own != model && w.CountsIn(ws, own) {
+		return true
+	}
+	local, ok := ids.local[model]
+	return ok && w.CountsIn(ws, local)
 }
 
 // cardModels are the models of q's account, p's: every one the provider

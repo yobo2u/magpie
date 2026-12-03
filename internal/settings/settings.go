@@ -145,6 +145,11 @@ type Settings struct {
 	// window leaves the cache columns out and In otherwise says the whole
 	// prompt (01e13f0e0; JonahFu on X, who wanted In as it was).
 	InUncached bool `json:"inUncached,omitempty"`
+	// CardHide is what the allowance cards leave off a window's reset line
+	// (Yi_timeL on X, who found them cluttered): "pace" its Pace number,
+	// "whole" the whole-window estimate, "cost" that estimate's API price.
+	// The reset time always stays. Empty, every one is shown, as before.
+	CardHide []string `json:"cardHide,omitempty"`
 	// DayStart is the hour a day starts at in usage: 0 is midnight, and 1 to
 	// 6 count the small hours before it with the day before (ssharpcc on X,
 	// who codes past 1am). The Usage page, its daily cards and the gateway
@@ -588,6 +593,13 @@ type Settings struct {
 	// replyNamingOf). A request's X-Magpie-Response-Model says it for
 	// that request alone. "asked" is read as "".
 	ReplyModel string `json:"replyModel,omitempty"`
+	// ConciseOutput asks every model to compress only its final answer:
+	// the fixed rule says to lead with the result and omit greetings,
+	// restatement, process narration and repeated summaries while keeping
+	// code, commands, paths, URLs, numbers, caveats, assumptions and
+	// necessary steps complete. It does not change the model, route,
+	// reasoning or provider parameters.
+	ConciseOutput bool `json:"conciseOutput,omitempty"`
 	// MemberModel is ReplyModel "member" as a magpie before ReplyModel
 	// kept it: read as that when ReplyModel isn't set, and written beside
 	// it for such a magpie (normal).
@@ -970,6 +982,15 @@ type Settings struct {
 	// both, kept as the Telegram token is.
 	PushoverToken string `json:"pushoverToken,omitempty"`
 	PushoverUser  string `json:"pushoverUser,omitempty"`
+	// DingTalkWebhook and DingTalkSecret are a DingTalk group's custom
+	// robot: its webhook address (with its access_token) and its signing
+	// secret (加签, SEC…; "" for a robot that checks a keyword or an IP
+	// instead). ServerChanKey is a ServerChan (Server酱) SendKey: Turbo's
+	// SCT…, Server酱³'s sctp<uid>t… or Max's scx-<uid>-… (yingxianyu on
+	// X). Secrets all three, kept as the Telegram token is.
+	DingTalkWebhook string `json:"dingtalkWebhook,omitempty"`
+	DingTalkSecret  string `json:"dingtalkSecret,omitempty"`
+	ServerChanKey   string `json:"serverChanKey,omitempty"`
 	// PlainNames has the model lists magpie gives agents name each model
 	// by its name alone, without its provider's or "routing group" after it
 	// (#335) — but for two in one list that would read the same, which keep
@@ -980,8 +1001,12 @@ type Settings struct {
 	// it (#92: "Opus 5.5", not "Opus 5.5 · Claude Code"), the vendor's names
 	// keeping their provider's after them (see provider.Labels).
 	PlainOwnNames bool `json:"plainOwnNames,omitempty"`
+	// IDNames has those lists name each model by its id, "codex/gpt-5.5",
+	// over PlainNames and PlainOwnNames, which it keeps for when it is
+	// turned off (#8645; provider.SuffixID). A name the user gave stays.
+	IDNames bool `json:"idNames,omitempty"`
 	// AgentSuffix is an agent's own Provider in model names, by the id
-	// its lists are kept by (lower-cased): "on", "own" or "off", over
+	// its lists are kept by (lower-cased): "on", "own", "off" or "id", over
 	// PlainNames and PlainOwnNames for that agent alone (KillTry27355 on
 	// X). An agent it doesn't name follows those two (provider.LabelsFor).
 	AgentSuffix map[string]string `json:"agentSuffix,omitempty"`
@@ -1174,8 +1199,11 @@ type Settings struct {
 	// the model as the catalog has it ("provider/model", or "group/<id>"),
 	// "provider/*" for every model of a provider, a bare model id for that
 	// model at any provider, and "*" for all of them (which only shortens a
-	// window, as a provider's "*" does). An agent with none is told the
-	// model's own, or a group's.
+	// window, as a provider's "*" does, and past a model's own window tells
+	// it that one as set by the user). An agent with none is told the
+	// model's own, or a group's. A window set here is one the user typed:
+	// Codex, Claude Code and Claude Desktop run the model to it, not to the
+	// working window, unless a Compact at is typed.
 	AgentContexts map[string]map[string]int `json:"agentContexts,omitempty"`
 	// CodexAsyncCompact has Codex (0.163 on) compact a long conversation
 	// in the background, while its turn goes on, once it is past
@@ -3118,6 +3146,12 @@ func saveOwn(s Settings, recording, reads bool) error {
 	if err := CheckPushover(s.PushoverToken, s.PushoverUser); err != nil {
 		return err
 	}
+	if err := CheckDingTalk(s.DingTalkWebhook, s.DingTalkSecret); err != nil {
+		return err
+	}
+	if err := CheckServerChan(s.ServerChanKey); err != nil {
+		return err
+	}
 	if math.IsNaN(s.BalanceAlert) || math.IsInf(s.BalanceAlert, 0) || s.BalanceAlert < 0 {
 		return fmt.Errorf("a balance alert is at an amount of 0 or more (0 for off), not %v", s.BalanceAlert)
 	}
@@ -3282,6 +3316,7 @@ func saveOwn(s Settings, recording, reads bool) error {
 	s.UsageCleared = usageCleared(s.UsageCleared)
 	s.TrayUsages = ids(s.TrayUsages)
 	s.TrayWindows = trayWindows(s.TrayWindows)
+	s.CardHide = cardHide(s.CardHide)
 	for i, u := range s.CodexAutoReset {
 		s.CodexAutoReset[i] = strings.ToLower(u)
 	}
@@ -3448,6 +3483,8 @@ func (s Settings) normal() Settings {
 	s.DiscordWebhook = strings.TrimSpace(s.DiscordWebhook)
 	s.UpdateHook, s.UpdateHookToken = strings.TrimSpace(s.UpdateHook), strings.TrimSpace(s.UpdateHookToken)
 	s.PushoverToken, s.PushoverUser = strings.TrimSpace(s.PushoverToken), strings.TrimSpace(s.PushoverUser)
+	s.DingTalkWebhook, s.DingTalkSecret = strings.TrimSpace(s.DingTalkWebhook), strings.TrimSpace(s.DingTalkSecret)
+	s.ServerChanKey = strings.TrimSpace(s.ServerChanKey)
 	// a reply's model name: memberModel, as a magpie before replyModel
 	// kept it, when replyModel isn't set, and kept beside it for that
 	// magpie
@@ -3521,6 +3558,22 @@ func ids(in []string) []string {
 	for _, x := range in {
 		if x = strings.TrimSpace(x); x != "" && !slices.Contains(out, x) {
 			out = append(out, x)
+		}
+	}
+	return out
+}
+
+// CardParts are what CardHide can leave off an allowance card, in the order
+// the card shows them.
+var CardParts = []string{"pace", "whole", "cost"}
+
+// cardHide is CardHide as kept: the parts it knows, once each, in the
+// card's order; nil when none, as every part is shown.
+func cardHide(in []string) []string {
+	var out []string
+	for _, p := range CardParts {
+		if slices.Contains(in, p) {
+			out = append(out, p)
 		}
 	}
 	return out

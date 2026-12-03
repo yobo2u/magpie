@@ -16,6 +16,7 @@ import (
 
 	"github.com/yetone/magpie/internal/gateway"
 	"github.com/yetone/magpie/internal/library"
+	"github.com/yetone/magpie/internal/libshare"
 	"github.com/yetone/magpie/internal/mcpauth"
 	"github.com/yetone/magpie/internal/plugin"
 	"github.com/yetone/magpie/internal/provider"
@@ -65,8 +66,9 @@ type subagentModel struct {
 
 func subagentModels() []subagentModel {
 	out := []subagentModel{}
+	set := settings.Shared() // Model IDs as names, read once for the list
 	for _, e := range provider.CodexSubagentModels() {
-		m := subagentModel{ID: e.ID, Name: e.Name, Note: e.Provider.Name, Group: e.Group != "", Efforts: e.Efforts, Icons: e.Icons, Context: e.Context}
+		m := subagentModel{ID: e.ID, Name: e.Shown(set), Note: e.Provider.Name, Group: e.Group != "", Efforts: e.Efforts, Icons: e.Icons, Context: e.Context}
 		if e.Provider != nil && !m.Group {
 			m.Provider, m.PName, m.Icon = e.Provider.ID, e.Provider.Name, e.Provider.Icon
 		}
@@ -272,9 +274,11 @@ func revealable(v *library.View) []string {
 }
 
 func libraryRoutes(mux *http.ServeMux, w Windows) {
+	libShareRoutes(mux)
 	browserRoutes(mux, w)
 	memoryRoutes(mux)
 	memoryDistillRoutes(mux)
+	memoryClaudeMemRoutes(mux)
 	memorySemanticRoutes(mux)
 	mux.HandleFunc("GET /api/library", func(rw http.ResponseWriter, r *http.Request) {
 		v, err := libraryRead(nil, r.URL.Query().Get("glance") == "1")
@@ -329,6 +333,19 @@ func libraryRoutes(mux *http.ServeMux, w Windows) {
 			in.IDs = in.IDs[:60]
 		}
 		writeJSON(rw, library.SkillsAbout(in.IDs))
+	})
+	// the descriptions a page shows, in its language: "" for each that
+	// isn't translated yet (library.TranslateAbouts)
+	mux.HandleFunc("POST /api/library/market/translate", func(rw http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Lang  string
+			Items []library.TranslateItem
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(rw, r.Body, 1<<20)).Decode(&in); err != nil {
+			fail(rw, err)
+			return
+		}
+		writeJSON(rw, map[string]any{"texts": library.TranslateAbouts(r.Context(), in.Lang, in.Items)})
 	})
 	mux.HandleFunc("GET /api/library/icon", func(rw http.ResponseWriter, r *http.Request) {
 		b, ct, err := library.Icon(r.URL.Query().Get("u"))
@@ -921,18 +938,21 @@ func libraryRoutes(mux *http.ServeMux, w Windows) {
 			Subagent library.Subagent
 			Command  library.Command
 			Rule     library.Rule
-			Agent    string            // the agent whose own skill is in the library's way
-			App      string            // the app the MCP hub is added to (servers/hub-open)
-			Note     string            // what the MCP router says of itself (servers/hub-note), or a skill's note (skills/note)
-			ID       string            // a market server's, or a market skill's in its repository
-			Values   map[string]string // what a market server needs
-			Dir      string            // a project's folder
-			Instr    *string           `json:"instr"` // a project's own instructions (projects/instructions)
-			Copy     bool              // a project gets copies, not links
-			Keep     bool              // a project removed keeps what magpie put in it
-			On       bool              // every skill or server given to the agents, or taken from them
-			How      string            // link or copy: how skills are given to Agent, or to every agent with none (#896)
-			Tag      string            // the release tag a pinned plugin is upgraded to (plugins/upgrade, #7549)
+			// the shared rule on usemagpie.ai a rule saved was taken from
+			// (rules/save), or the shared set to add (instructions/from-market)
+			From   *libshare.From    `json:"from"`
+			Agent  string            // the agent whose own skill is in the library's way
+			App    string            // the app the MCP hub is added to (servers/hub-open)
+			Note   string            // what the MCP router says of itself (servers/hub-note), or a skill's note (skills/note)
+			ID     string            // a market server's, or a market skill's in its repository
+			Values map[string]string // what a market server needs
+			Dir    string            // a project's folder
+			Instr  *string           `json:"instr"` // a project's own instructions (projects/instructions)
+			Copy   bool              // a project gets copies, not links
+			Keep   bool              // a project removed keeps what magpie put in it
+			On     bool              // every skill or server given to the agents, or taken from them
+			How    string            // link or copy: how skills are given to Agent, or to every agent with none (#896)
+			Tag    string            // the release tag a pinned plugin is upgraded to (plugins/upgrade, #7549)
 
 			// a subagent's front matter as its editor's text, in
 			// Subagent.Shape's words; nil keeps what it had
@@ -952,6 +972,10 @@ func libraryRoutes(mux *http.ServeMux, w Windows) {
 			// every agent's own skills in the library's way, by agent
 			// (skills/use-library-all, skills/keep-own-all)
 			Own map[string][]string `json:"own"`
+			// the set an agent's own instructions go into, or the name of
+			// a new one for it alone (instructions/import)
+			Set    string `json:"set"`
+			NewSet string `json:"newSet"`
 			library.InstructionsChange
 		}
 		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
@@ -965,8 +989,15 @@ func libraryRoutes(mux *http.ServeMux, w Windows) {
 			c := in.InstructionsChange
 			c.Agents = in.Agents
 			res, err = library.SaveInstructions(c)
+			if err == nil && c.Remove != "" {
+				shareNote(libshare.Forget(libshare.Instructions, []string{c.Remove}))
+			}
+		case "instructions/from-market":
+			// a set shared on usemagpie.ai, fetched again rather than
+			// taken from the page, added as a set of its own
+			res, err = setFromMarket(r.Context(), in.ID)
 		case "instructions/import":
-			res, err = library.ImportInstructions(in.Name)
+			res, err = library.ImportInstructionsInto(in.Name, in.Set, in.NewSet)
 		case "servers/save":
 			res, err = library.SaveServer(in.Old, in.Server)
 		case "servers/agents":
@@ -1086,10 +1117,20 @@ func libraryRoutes(mux *http.ServeMux, w Windows) {
 			res, err = library.RemoveCommands([]string{in.Name})
 		case "rules/save":
 			res, err = library.SaveRule(in.Old, in.Rule)
+			if err == nil {
+				name := strings.TrimSpace(in.Rule.Name)
+				shareNote(libshare.Renamed(libshare.Rules, in.Old, name))
+				if f := in.From; f != nil && in.Old == "" && libshare.ValidID(f.ID) {
+					shareNote(libshare.Imported(libshare.Key(libshare.Rules, name), libshare.Page{ID: f.ID, Version: f.Version, Title: f.Title}))
+				}
+			}
 		case "rules/agents":
 			res, err = library.RuleAgentsSet(in.Name, in.Agents)
 		case "rules/remove":
 			res, err = library.RemoveRules([]string{in.Name})
+			if err == nil {
+				shareNote(libshare.Forget(libshare.Rules, []string{in.Name}))
+			}
 		case "commands/import":
 			res, err = library.ImportCommands(in.Paths)
 		case "subagents/import":

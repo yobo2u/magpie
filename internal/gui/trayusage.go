@@ -224,6 +224,7 @@ func sameTrayWindow(a, b provider.QuotaWindow) bool {
 // none was chosen or none chosen is among cs now, so a card is never left
 // empty.
 func trayShownKinds(cs []trayChoice, kinds []string) []string {
+	kinds = trayKindsNow(cs, kinds)
 	for _, c := range cs {
 		if slices.Contains(kinds, c.kind) {
 			return kinds
@@ -232,18 +233,51 @@ func trayShownKinds(cs []trayChoice, kinds []string) []string {
 	return nil
 }
 
+// trayKindsNow is kinds with a pick saved by a window's name alone, when
+// its span wasn't told ("name:month"), as the kind that window has now
+// that it is (OpenCode Go's month, #8594), so the user's pick still holds.
+func trayKindsNow(cs []trayChoice, kinds []string) []string {
+	var out []string
+	for i, k := range kinds {
+		n, ok := strings.CutPrefix(k, "name:")
+		if !ok || slices.ContainsFunc(cs, func(c trayChoice) bool { return c.kind == k }) {
+			continue
+		}
+		j := slices.IndexFunc(cs, func(c trayChoice) bool { return strings.ToLower(strings.TrimSpace(c.w.Name)) == n })
+		if j < 0 {
+			continue
+		}
+		if out == nil {
+			out = slices.Clone(kinds)
+		}
+		out[i] = cs[j].kind
+	}
+	if out == nil {
+		return kinds
+	}
+	return out
+}
+
 // withTrayKinds is qs with each window the menu bar can show named by its
 // kind (TrayKind), for Settings to offer them; qs and its windows, which
-// the caches share, are left as they were.
+// the caches share, are left as they were. A window of models the account
+// doesn't serve (ModelsOff, after provider.WithModelsOff) is one the menu
+// bar leaves out (provider.ModelsShown): it is offered nothing, and the
+// others are named as the menu bar names them without it (plugins#1891:
+// Gemini's 7 days was "7d" to the menu bar and "7d:gemini · 7 days" to
+// Settings while the Claude & GPT pool was off, so picked alone it
+// matched nothing and every window showed).
 func withTrayKinds(qs []provider.SubscriptionQuota) []provider.SubscriptionQuota {
 	out := make([]provider.SubscriptionQuota, len(qs))
 	for i, q := range qs {
 		if len(q.Windows) > 0 {
 			ws := slices.Clone(q.Windows)
-			for _, c := range trayChoices(q) {
+			shown := q
+			shown.Windows = slices.DeleteFunc(slices.Clone(q.Windows), func(w provider.QuotaWindow) bool { return w.ModelsOff })
+			for _, c := range trayChoices(shown) {
 				// the window as the menu bar has it, named with its pool
 				if j := slices.IndexFunc(ws, func(x provider.QuotaWindow) bool {
-					return x.TrayKind == "" && sameTrayWindow(x, c.w)
+					return x.TrayKind == "" && !x.ModelsOff && sameTrayWindow(x, c.w)
 				}); j >= 0 {
 					ws[j].TrayKind, ws[j].TrayExtra = c.kind, c.extra
 				}
