@@ -128,6 +128,12 @@ func requestContent(agent, session string, from, to, at time.Time, tokens sessio
 			out.Why = "missing"
 			break
 		}
+		// Cindy's calls are its Codex rollouts', agy transcripts' and Pi's
+		// files', and only the first two say what was said by the call
+		if !sessions.CallHasContent(c) {
+			out.Why, out.Readers, out.Sessions = "agent", contentReaders(), sessions.HasTranscript(agent)
+			break
+		}
 		content, err := sessions.ContentOf(c)
 		if err != nil {
 			out.Why = "read"
@@ -447,6 +453,21 @@ func usageRoutes(mux *http.ServeMux, w Windows) {
 		ctx, cancel := context.WithTimeout(r.Context(), time.Minute)
 		defer cancel()
 		rs := provider.CheckInPlugins(ctx, in.Provider)
+		if rs == nil {
+			rs = []provider.WorkBuddyCheckin{}
+		}
+		writeJSON(rw, rs)
+	})
+	// and a relay's own, for each account of the provider it names
+	mux.HandleFunc("POST /api/usage/relay-checkin", func(rw http.ResponseWriter, r *http.Request) {
+		var in struct{ Provider string }
+		if err := json.NewDecoder(r.Body).Decode(&in); err != nil || in.Provider == "" {
+			fail(rw, errors.New("no provider"))
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), time.Minute)
+		defer cancel()
+		rs := provider.CheckInRelays(ctx, in.Provider)
 		if rs == nil {
 			rs = []provider.WorkBuddyCheckin{}
 		}

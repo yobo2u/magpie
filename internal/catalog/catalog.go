@@ -102,6 +102,13 @@ type Model struct {
 	// UpstreamProviders) say it after the model (lcc580 on X). ByGroup
 	// for one of its routing groups (RoutingGroup).
 	By string `json:",omitempty"`
+	// Local, on a model of another magpie's list, is the logo of the
+	// server on a computer of that magpie's user that runs it there, as
+	// its list said (magpie_local): Ollama's, LM Studio's. "" for a
+	// vendor's or a relay's model, and from a magpie before the field.
+	// Its models are drawn as a group of their own, as the user's own
+	// Ollama's are (maohy915 on X: 远程magpie中Ollama的还没有单独列出).
+	Local string `json:",omitempty"`
 	// Via, on a model of another magpie's list, is the magpies it passes
 	// through to its vendor, that one last (magpie_via.go)
 	Via []string `json:",omitempty"`
@@ -166,6 +173,11 @@ type Model struct {
 	// with (a Remote magpie's Grok Imagine Video): kept with the list for
 	// its videos API, never offered as a model to talk to or draw with.
 	Films bool `json:",omitempty"`
+	// PickedOnly is set on another magpie's image or video model that its
+	// Automatic never picks, as it said (magpie_picked_only): a WorkBuddy
+	// plan's, each of whose images costs the plan's credits. It draws or
+	// films here only when picked or named, as it does there.
+	PickedOnly bool `json:",omitempty"`
 	// Serves is set on a vendor-listed model made for an API other than
 	// chat, images or video (ServesEmbedding, ServesRerank, ServesSpeech,
 	// ServesTranscription): kept with the list for that API's routes and
@@ -202,6 +214,13 @@ type Model struct {
 	// forceAdaptiveThinking, as it does such a member alone, so its xhigh
 	// and max aren't clamped to a high budget (#6778).
 	AsksAdaptively bool `json:",omitempty"`
+	// Heading and HeadingKey, in dsh's list with Provider before model
+	// names (provider.SuffixFirst), are the provider its picker heads the
+	// model with, and that provider's id: dsh draws a heading per route,
+	// so magpie writes a route per provider (Kanade_01022 on X). "Routing
+	// groups" and "" for a routing group; both empty in every other list.
+	Heading    string `json:"-"`
+	HeadingKey string `json:"-"`
 	// DynamicTools is set on a model its vendor's list says loads tools
 	// mid-conversation: Kimi Code's supports_dynamic_tools
 	// (tools.dynamic_load). Kimi Code is told dynamically_loaded_tools.

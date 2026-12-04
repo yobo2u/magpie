@@ -1,5 +1,18 @@
 # Dropdown browser regression
 
+`usage-range-pins.test.cjs` checks that the Usage page's Custom spans can be
+tabs (iXerol on X: why are This month and Last month only presets under
+Custom?). The pin at the end of the Custom menu's spans, or a right-click
+on the strip, opens the app's menu of spans to show as tabs; a ticked span
+sits before All, is kept in localStorage, and asks for its days when the
+page reads them: with the clock on the month's last day at 23:50, a
+refresh after midnight asks for the new month, and the page opened again
+days later asks for that month so far. With none ticked the strip is as
+before. In all five languages at 1100px and 390px on Chromium and WebKit,
+with the browser in the run's own zone (run it under a few `TZ`s);
+`MAGPIE_ASSETS` selects older assets to see it fail, `BROWSER`, `LANGS` and
+`WIDTHS` narrow a run, and `ARTIFACT_DIR` keeps a screenshot of each.
+
 `provider-model-context.test.cjs` checks the provider editor's exact context
 counts in model tooltips, including 128K, 200K, 256K, 300K, 960K and 1M,
 in all five languages at 1100px and 420px on Chromium and WebKit (#6635).
@@ -930,7 +943,8 @@ the row at 900px and 560px. English and Chinese, Chromium and WebKit.
 its Details (KillTry27355 on X): it reads "As in Settings · Off" while every
 agent's is Off, On posts `settings/agent-suffix` with `{agent, mode: "on"}`
 and then reads On, Model IDs as names posts `mode: "id"` and reads so
-(#8645), the first item posts `mode: ""` back, an agent whose list
+(#8645), Provider before model names posts `mode: "first"` and reads so
+(Sinian__ on X), the first item posts `mode: ""` back, an agent whose list
 takes no names of magpie's (noNames) has no such row, and the page doesn't
 scroll sideways at 1180px and 390px. Every language, Chromium and WebKit.
 
@@ -941,6 +955,15 @@ model names" lit, Off posts the mode that row had (`own`), a pick in that row
 turns it off, the fold stays open through the redraw and opens by itself when
 it is saved on, no click scrolls the page, and the row fits at 900px and
 560px. Every language, Chromium and WebKit.
+
+`provider-first.test.cjs` checks Settings › General › Advanced › "Provider
+before model names" (供应商写在模型名前, Sinian__ on X) the same way: On
+posts `mode: "first"` and lights no way of "Provider in model names" and
+not Model IDs as names, Off posts the mode that row had, it and Model IDs
+as names turn each other off, a pick in "Provider in model names" turns it
+off, the fold opens by itself when it is saved on, no click scrolls the
+page, and the row fits at 900px and 560px. Every language, Chromium and
+WebKit.
 
 `model-same-name-tell.test.cjs` checks that models named alike say what
 tells them apart (sunset on Discord) in a model picker and on the Routing
@@ -1047,6 +1070,14 @@ over them; the allowances' tab named Allowances. A click, with the panel
 scrolled, asks for the window's Routing page on that request and moves
 nothing; the window opened so has that request picked. In English and
 Chinese.
+
+`panel-routing-left.test.cjs` checks that the tray panel's Routing stage
+starts every agent at its inner left edge, as the window's Routing page
+does, with each agent's wire starting where its node ends (Will on
+Discord: in a 440px panel Codex began 78px and Claude Code 42px in). With
+panel-routing.test.cjs's requests at 380, 440 and 520px; the window's
+agent is still 2px from its stage's edge. Chromium and WebKit, in every
+language; `MAGPIE_ASSETS` selects older assets to see it fail.
 
 `panel-routing-pick.test.cjs` switches a Manual routing group's model from
 the tray panel's Routing tab (#2489): only a Manual group of two or more
@@ -1456,6 +1487,15 @@ every long name is shown whole, each card's bars start at one place and are
 at least 5em, at 420 wide the long names are shortened while no bar is under
 5em and nothing runs past its card, and wide again the names are whole; in
 Chromium and WebKit, English and Chinese.
+
+`usage-tab-scope.test.cjs` checks that each Usage tab says at its top what
+it counts (Langanpaibian on X took the tabs' different totals for a bug):
+the Overview's line has a way to Requests › not through magpie, which opens
+that cell lent, so the Requests are whole again once left; the Sessions say
+it over their figures and no longer in the foot; an empty Overview says it
+once. In all five languages at 1180px and 420px on Chromium and WebKit;
+`MAGPIE_ASSETS` selects older assets to see it fail, `LANGS` and `WIDTHS`
+narrow a run, and `ARTIFACT_DIR` keeps a screenshot of each tab.
 
 `usage-cards-steady.test.cjs` opens Usage › Overview with eight allowance
 cards, most still being read (`X-Magpie-Reading`), wheels down and back up

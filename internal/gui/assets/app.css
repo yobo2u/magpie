@@ -141,6 +141,13 @@
 /* and its code faces, with YaHei UI for the Chinese in them: the generic
    monospace is SimSun on a Chinese Windows, thin and unhinted at 11px (#690) */
 :root.win { --code: "Cascadia Mono", Consolas, "Microsoft YaHei UI", "Microsoft YaHei", monospace; }
+/* What is dragged to reorder shows the grab and grabbing hands. On Windows
+   the webview draws those itself, small and white whatever pointer the
+   user set, so the pointer was lost on a light card mid-drag (Kevin8);
+   there it is the user's own arrow. The Mac's and Linux's hands are the
+   system's, in the user's pointer theme. */
+:root { --grab: grab; --grabbing: grabbing; }
+:root.win { --grab: default; --grabbing: default; }
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
 html, body { height: 100%; }
@@ -514,9 +521,18 @@ body.window.mac .side-top { height: calc(50px / var(--zoom, 1)); padding: calc(2
 .side-foot > .nav-sub { order: 2; }
 /* a short window's sidebar keeps no bar beside its pages: a thin one is laid
    over them while they scroll and fades once they stop, as a Mac's overlay
-   scroll bar does (app.js sideBars), the same in WebKit, WebView2 and
+   scroll bar does (sidebars.js), the same in WebKit, WebView2 and
    WebKitGTK, whose own bars would take a gutter at rest */
 :is(.side-scroll, .side-foot) { scrollbar-width: none; }
+/* and the edge with more past it fades out, as the views' lists do (sidebars.js
+   sets more-above and more-below), so a row cut at the foot's
+   line isn't read as lying under it */
+:is(.side-scroll, .side-foot).more-below { -webkit-mask-image: linear-gradient(#000 calc(100% - 24px), transparent); mask-image: linear-gradient(#000 calc(100% - 24px), transparent); }
+.side-scroll.more-above { -webkit-mask-image: linear-gradient(transparent, #000 24px); mask-image: linear-gradient(transparent, #000 24px); }
+.side-scroll.more-above.more-below { -webkit-mask-image: linear-gradient(transparent, #000 24px, #000 calc(100% - 24px), transparent); mask-image: linear-gradient(transparent, #000 24px, #000 calc(100% - 24px), transparent); }
+/* the foot's own line, its top pixel, stays whole */
+.side-foot.more-above { -webkit-mask-image: linear-gradient(#000 1px, transparent 1px, #000 25px); mask-image: linear-gradient(#000 1px, transparent 1px, #000 25px); }
+.side-foot.more-above.more-below { -webkit-mask-image: linear-gradient(#000 1px, transparent 1px, #000 25px, #000 calc(100% - 24px), transparent); mask-image: linear-gradient(#000 1px, transparent 1px, #000 25px, #000 calc(100% - 24px), transparent); }
 :is(.side-scroll, .side-foot)::-webkit-scrollbar { display: none; width: 0; height: 0; }
 .side-bar { position: absolute; right: 4px; width: 11px; z-index: 2; opacity: 0; pointer-events: none; transition: opacity .35s ease .1s; }
 .side-bar.on, .side-bar.drag { opacity: 1; pointer-events: auto; transition-duration: .1s; transition-delay: 0s; }
@@ -869,7 +885,7 @@ body.window .row .ic { width: 22px; height: 22px; }
 /* the logo is the row's handle: drag it to move the row, and a click opens
    the row's menu (Move up, Move down, Hide). It stays the logo under the
    pointer; the grip that says the row can be taken hold of is in its margin. */
-.ag-handle { display: inline-grid; place-items: center; flex: none; width: 24px; height: 24px; margin: -3px; padding: 0; border: 0; border-radius: 6px; background: none; color: inherit; cursor: grab; touch-action: none; transition: background-color .15s; }
+.ag-handle { display: inline-grid; place-items: center; flex: none; width: 24px; height: 24px; margin: -3px; padding: 0; border: 0; border-radius: 6px; background: none; color: inherit; cursor: var(--grab); touch-action: none; transition: background-color .15s; }
 body.window .ag-handle { width: 28px; height: 28px; }
 .ag-handle > .ic { grid-area: 1 / 1; transition: opacity .15s; }
 .ag-handle:hover, .ag-handle.open { background: var(--pill); }
@@ -1041,7 +1057,7 @@ body.window .agent-fold-cap { padding: 10px 14px 3px; }
 /* while a row is dragged the others slide out of its way */
 #agents.sorting { user-select: none; -webkit-user-select: none; }
 #agents.sorting > .row { transition: transform .22s cubic-bezier(.22, 1, .36, 1); }
-#agents.sorting .ag-handle { cursor: grabbing; }
+#agents.sorting .ag-handle { cursor: var(--grabbing); }
 #agents > .row.dragging { position: relative; z-index: 2; background: var(--card); box-shadow: 0 6px 18px rgba(20, 22, 30, .12), 0 0 0 1px var(--line); border-radius: 8px; }
 #agents > .row.dragging { transition: none; }
 /* a provider on is moved as an agent is (#499): its logo is the handle,
@@ -1053,7 +1069,7 @@ body.window .agent-fold-cap { padding: 10px 14px 3px; }
 #providers > .row .pv-handle:focus-visible::before { opacity: 1; }
 #providers.sorting { user-select: none; -webkit-user-select: none; }
 #providers.sorting > .row { transition: transform .22s cubic-bezier(.22, 1, .36, 1); }
-#providers.sorting .pv-handle { cursor: grabbing; }
+#providers.sorting .pv-handle { cursor: var(--grabbing); }
 #providers > .row.dragging { position: relative; z-index: 2; background: var(--card); box-shadow: 0 6px 18px rgba(20, 22, 30, .12), 0 0 0 1px var(--line); border-radius: 8px; transition: none; }
 
 .pop.row-menu { width: auto; min-width: 176px; max-height: none; overflow-y: auto; overscroll-behavior: contain; padding: 4px; border: 1px solid var(--line); display: grid; gap: 1px; }
@@ -1656,6 +1672,8 @@ body.masked :hover > .acct-eye, body.masked .pq-card:hover .acct-eye, body.maske
 .quota-head .us-ciall:disabled { color: var(--muted); }
 .row.stat.hid > :not(.us-unhide) { opacity: .55; }
 .usage-note { padding: 10px 4px 2px; font-size: 11px; color: var(--faint); user-select: text; -webkit-user-select: text; }
+/* a way to what the note names, read as part of its sentence (#usageScope) */
+.usage-note .link { font-size: inherit; padding: 0; white-space: normal; }
 .usage-clear { margin: 0; padding: 2px 0 6px; }
 .usage-clear button { font-size: 11px; }
 .usage-pane { display: flex; flex-direction: column; flex: none; }
@@ -1738,11 +1756,20 @@ body.masked :hover > .acct-eye, body.masked .pq-card:hover .acct-eye, body.maske
 .led-tools-more { display: inline-flex; align-items: center; gap: 3px; }
 .led-tools-chev { font-size: 14px; line-height: 1; transform: translateY(-.5px); }
 .led-spd-scroll { max-height: 280px; overflow: auto; }
-.led-spd { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
+/* separate, for the head's rounded ends (a collapsed table's cells take no
+   border-radius); no spacing, so the rows' lines still meet */
+.led-spd { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 12px; font-variant-numeric: tabular-nums; }
 .led-spd th, .led-spd td { padding: 5px 0 5px 12px; text-align: right; white-space: nowrap; }
-.led-spd th:first-child, .led-spd td:first-child { padding-left: 0; text-align: left; }
+/* the first and last columns sit 8px in, so the head's words are inside
+   its strip and each column's figures stay under them */
+.led-spd th:first-child, .led-spd td:first-child { padding-left: 8px; text-align: left; }
+.led-spd th:last-child, .led-spd td:last-child { padding-right: 8px; }
 .led-spd td.nm { width: 100%; max-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: calc(500 + var(--ui-shift, 0)); }
 .led-spd thead th { position: sticky; top: 0; background: var(--card); z-index: 1; font-weight: calc(400 + var(--ui-shift, 0)); }
+/* the head's strip is rounded at its ends (258a14 on X: over a background
+   picture it ran square from side to side, its words flush with its ends) */
+.led-spd thead th:first-child { border-radius: 6px 0 0 6px; }
+.led-spd thead th:last-child { border-radius: 0 6px 6px 0; }
 .led-spd tbody td { border-top: 1px solid var(--line-2); }
 .led-spd td.faint { color: var(--faint); }
 .led-spd-h { padding: 2px 0; border: 0; background: none; color: var(--muted); font: inherit; cursor: pointer; }
@@ -2321,7 +2348,8 @@ body.panel .view { padding-top: var(--ring-room); }
 body.panel[data-ptab="usage"] :is(#agents, #panelArt, #panelRouting, #panelUsage),
 body.panel[data-ptab="stats"] :is(#agents, #panelArt, #panelRouting, #panelQuota),
 body.panel[data-ptab="routing"] :is(#agents, #panelArt, #panelQuota, #panelUsage),
-body.panel[data-ptab="agents"] :is(#panelQuota, #panelRouting, #panelUsage) { display: none; }
+body.panel[data-ptab="art"] :is(#agents, #panelQuota, #panelRouting, #panelUsage),
+body.panel[data-ptab="agents"] :is(#panelArt, #panelQuota, #panelRouting, #panelUsage) { display: none; }
 
 /* ---- the panel's agents: one quiet line each, opened in place ------------ */
 /* icon · name · model · effort · chevron, the last three in columns of their
@@ -2475,7 +2503,7 @@ body.panel .profiles #save { height: 25px; } /* the field's: the line keeps its 
 .pq-arow.put-away .pq-ahandle > .ic, .pq-arow.put-away .pq-aname { opacity: .5; }
 .pq-alist.sorting { user-select: none; -webkit-user-select: none; }
 .pq-alist.sorting > .pq-arow { transition: transform .22s cubic-bezier(.22, 1, .36, 1); }
-.pq-alist.sorting .pq-ahandle { cursor: grabbing; }
+.pq-alist.sorting .pq-ahandle { cursor: var(--grabbing); }
 .pq-alist > .pq-arow.dragging { position: relative; z-index: 2; box-shadow: 0 8px 22px rgba(20, 22, 30, .14), 0 0 0 1px var(--line); transition: none; }
 .pq-mode:hover { background: color-mix(in srgb, var(--fg) 12%, transparent); color: var(--fg); }
 .pq-gnote + .pq-mode { margin-left: 0; }
@@ -3019,7 +3047,7 @@ body.window .ag-sk-icon { width: 22px; height: 22px; border-radius: 6px; }
    a row anywhere off its buttons, as the search APIs are; the grip in the
    row's margin shows only on the row under the pointer */
 .gw-keys > .acc { position: relative; }
-.gw-keys.reorderable > .acc { cursor: grab; touch-action: pan-y; }
+.gw-keys.reorderable > .acc { cursor: var(--grab); touch-action: pan-y; }
 .gw-keys.reorderable > .acc:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .gw-keys > .acc > .grip { position: absolute; left: 3px; top: 19px; translate: 0 -50%; width: 6px; height: 11px; background: radial-gradient(circle, var(--muted) .9px, transparent 1.2px) 0 0 / 3px 3.75px; opacity: 0; transition: opacity .15s; pointer-events: none; }
 .gw-keys > .acc:is(:hover, .dragging) > .grip { opacity: 1; }
@@ -3027,7 +3055,7 @@ body.window .ag-sk-icon { width: 22px; height: 22px; border-radius: 6px; }
 .gw-keys > .acc:focus-visible > .grip { opacity: 1; }
 @media (hover: none) { .gw-keys > .acc > .grip { opacity: 1; } }
 .gw-keys.sorting { user-select: none; -webkit-user-select: none; }
-.gw-keys.sorting > .acc { transition: transform .16s cubic-bezier(.22, 1, .36, 1); cursor: grabbing; }
+.gw-keys.sorting > .acc { transition: transform .16s cubic-bezier(.22, 1, .36, 1); cursor: var(--grabbing); }
 .gw-keys.sorting > .acc.dragging { z-index: 2; background: var(--card-2); box-shadow: 0 0 0 1px var(--line); transition: none; will-change: transform; }
 .gw-keys .gw-key-more { flex: none; color: var(--muted); }
 /* the account groups a key's accounts may name (LeiWang_2000 on X) */
@@ -3085,10 +3113,13 @@ body.window .ag-sk-icon { width: 22px; height: 22px; border-radius: 6px; }
 .fold svg { flex: none; transform: rotate(90deg); transition: transform .15s ease-out; }
 .fold[aria-expanded="false"] svg { transform: none; }
 .fold .note { font-variant-numeric: tabular-nums; }
-/* Connect folded: the base URL stays in its head, to copy */
+/* Connect folded: the base URL and the key stay in its head, to copy; a
+   narrow head shortens the URL, never the key */
 #connectNote.brief { display: inline-flex; align-items: center; gap: 4px; min-width: 0; }
 #connectNote.brief code { font-size: 11px; color: var(--fg-2); user-select: text; -webkit-user-select: text; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#connectNote.brief .copy { width: 20px; height: 20px; }
+#connectNote.brief .copy { width: 20px; height: 20px; flex: none; }
+#connectNote.brief .cn-key-label { flex: none; margin-left: 8px; font-size: 11px; color: var(--faint); white-space: nowrap; }
+#connectNote.brief .cn-key { flex: none; overflow: visible; }
 
 /* the connect card: label column, then the value with a copy button */
 .connect { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 10px 14px; align-items: first baseline; padding: 12px 14px 14px; }
@@ -3761,7 +3792,7 @@ body.window .ag-sk-icon { width: 22px; height: 22px; border-radius: 6px; }
 .nav-pages-list { position: relative; display: grid; gap: 1px; }
 .nav-pages-menu .pm-item { align-items: center; }
 .nav-pages-menu .pm-words { flex: 1; min-width: 0; }
-.nav-pages-menu .grip { flex: none; display: grid; place-items: center; align-self: stretch; width: 26px; margin: -6px -8px -7px 0; touch-action: none; cursor: grab; opacity: 0; transition: opacity .15s ease; }
+.nav-pages-menu .grip { flex: none; display: grid; place-items: center; align-self: stretch; width: 26px; margin: -6px -8px -7px 0; touch-action: none; cursor: var(--grab); opacity: 0; transition: opacity .15s ease; }
 .nav-pages-menu .grip::before { content: ""; width: 6px; height: 11px; background: radial-gradient(circle, var(--muted) .9px, transparent 1.2px) 0 0 / 3px 3.75px; }
 .nav-pages-menu .pm-item:is(:hover, .dragging) .grip { opacity: 1; }
 /* apart: Safari before 15.4 drops a whole selector list with :focus-visible in it */
@@ -3771,7 +3802,7 @@ body.window .ag-sk-icon { width: 22px; height: 22px; border-radius: 6px; }
 @media (pointer: coarse) { .nav-pages-menu .grip { width: 40px; } }
 .nav-pages-menu .pm-fixed .pm-tick { opacity: .4; }
 .nav-pages-list.sorting { user-select: none; -webkit-user-select: none; }
-.nav-pages-list.sorting > .pm-item { transition: transform .16s cubic-bezier(.23, 1, .32, 1); cursor: grabbing; }
+.nav-pages-list.sorting > .pm-item { transition: transform .16s cubic-bezier(.23, 1, .32, 1); cursor: var(--grabbing); }
 .nav-pages-list.sorting > .pm-item.dragging { z-index: 2; background: var(--card-2); box-shadow: 0 0 0 1px var(--line); transition: none; will-change: transform; }
 @media (prefers-reduced-motion: reduce) { .nav-pages-list.sorting > .pm-item { transition: none; } }
 .nav-pages-reset { margin-top: 3px; }
@@ -3794,6 +3825,9 @@ body.window .ag-sk-icon { width: 22px; height: 22px; border-radius: 6px; }
 .range-menu .rm-span:hover { color: var(--fg); }
 .range-menu .rm-span:focus-visible { color: var(--fg); }
 .range-menu .rm-span.on { color: var(--fg); background: color-mix(in srgb, var(--accent) 18%, var(--pill)); }
+.range-menu .rm-pin { display: grid; place-items: center; width: 22px; height: 22px; margin-left: auto; border-radius: 6px; color: var(--faint); transition: color .15s ease, background-color .15s ease; }
+.range-menu .rm-pin.on { color: var(--muted); }
+.range-menu .rm-pin:is(:hover, :focus-visible) { color: var(--fg); background: var(--pill); }
 .range-menu .rm-nav { display: flex; align-items: center; justify-content: space-between; padding: 6px 2px 4px; }
 .range-menu .rm-month { font-size: 12.5px; font-weight: calc(600 + var(--ui-shift, 0)); }
 .range-menu .rm-step { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 6px; color: var(--muted); }
@@ -4227,7 +4261,7 @@ body:not(.side-nav) #addSheet > .row-head.stuck::before { opacity: 1; box-shadow
 .stepplan .steps { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 8px; font-size: 12px; color: var(--muted); line-height: 1.5; }
 .stepplan .steps .pair { margin-top: 2px; }
 .stepplan .ended { display: block; margin-bottom: 8px; color: var(--fg); }
-.stepplan .bookmarklet { display: inline-block; padding: 1px 8px; border: 1px solid var(--line); border-radius: 6px; color: var(--fg); background: var(--pill); text-decoration: none; cursor: grab; white-space: nowrap; }
+.stepplan .bookmarklet { display: inline-block; padding: 1px 8px; border: 1px solid var(--line); border-radius: 6px; color: var(--fg); background: var(--pill); text-decoration: none; cursor: var(--grab); white-space: nowrap; }
 .editor input[type="text"], .editor input[type="password"], .editor input[type="url"], .editor input[type="number"], .acc .kf input, .acc input.rename-in {
   height: 27px; padding: 0 9px; border-radius: 7px;
   border: 1px solid var(--line); background: var(--card);
@@ -5014,21 +5048,21 @@ input.words.remote-key { width: 160px; }
 .search-key-list .key-quota { display: contents; }
 .search-key-list > .acc.adding { display: flex; align-items: center; gap: 6px; }
 .search-key-list > .acc.adding input { flex: 1 1 12em; min-width: 0; }
-.search-key-list.reorderable > .acc:not(.add, .adding) { cursor: grab; touch-action: pan-y; }
+.search-key-list.reorderable > .acc:not(.add, .adding) { cursor: var(--grab); touch-action: pan-y; }
 .search-key-list.reorderable > .acc:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .search-key-list > .acc > .grip { position: absolute; left: 2px; top: 19px; translate: 0 -50%; width: 6px; height: 11px; background: radial-gradient(circle, var(--muted) .9px, transparent 1.2px) 0 0 / 3px 3.75px; opacity: 0; transition: opacity .15s; pointer-events: none; }
 .search-key-list > .acc:is(:hover, .dragging) > .grip { opacity: 1; }
 .search-key-list > .acc:focus-visible > .grip { opacity: 1; }
 @media (hover: none) { .search-key-list > .acc > .grip { opacity: 1; } }
 .search-key-list.sorting { user-select: none; -webkit-user-select: none; }
-.search-key-list.sorting > .acc { transition: transform .16s cubic-bezier(.22, 1, .36, 1); cursor: grabbing; }
+.search-key-list.sorting > .acc { transition: transform .16s cubic-bezier(.22, 1, .36, 1); cursor: var(--grabbing); }
 .search-key-list.sorting > .acc.dragging { z-index: 2; background: var(--card-2); box-shadow: 0 0 0 1px var(--line); transition: none; }
 .prefs .val.rule-add .segs { margin-left: 0; }
 /* a search API and its keys' row, dragged as one into the order they are
    asked in (#2286); its grip shows only under the pointer, and one
    switched off is dimmed but for its switch */
 .row + .search-unit, .search-unit + .search-unit, .search-unit + .row { border-top: 1px solid var(--line-2); }
-.search-unit { position: relative; background: var(--card); cursor: grab; }
+.search-unit { position: relative; background: var(--card); cursor: var(--grab); }
 .search-unit:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .search-unit > .grip { position: absolute; left: 4px; top: 50%; translate: 0 -50%; width: 6px; height: 11px; background: radial-gradient(circle, var(--muted) .9px, transparent 1.2px) 0 0 / 3px 3.75px; opacity: 0; transition: opacity .15s; pointer-events: none; }
 .search-unit.with-keys > .grip { top: 24px; translate: none; }
@@ -5037,7 +5071,7 @@ input.words.remote-key { width: 160px; }
 @media (hover: none) { .search-unit > .grip { opacity: 1; } }
 .search-unit .row .sub.revealed, .search-unit code { cursor: text; }
 .search-unit .row .val button { cursor: pointer; }
-#searchList.sorting .search-unit { transition: transform .22s cubic-bezier(.22, 1, .36, 1); cursor: grabbing; }
+#searchList.sorting .search-unit { transition: transform .22s cubic-bezier(.22, 1, .36, 1); cursor: var(--grabbing); }
 #searchList .search-unit.dragging { z-index: 2; transition: none; box-shadow: 0 6px 18px rgba(20, 22, 30, .12), 0 0 0 1px var(--line); }
 .search-unit.off .row .who, .search-unit.off .search-keys .val { opacity: .5; }
 /* its buttons and switch: the whole row's width when it needs it, and
@@ -5552,10 +5586,10 @@ body.panel .modal { padding: 16px 12px; }
 
 /* Account rows use the existing pointer sorter, without a visible handle. */
 .accts > [data-account-id] { user-select: text; -webkit-user-select: text; }
-.accts.reorderable > [data-account-id] { cursor: grab; touch-action: pan-y; }
+.accts.reorderable > [data-account-id] { cursor: var(--grab); touch-action: pan-y; }
 .accts.reorderable > [data-account-id]:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .accts.sorting > [data-account-id] { animation: none; transition: transform .16s cubic-bezier(.22, 1, .36, 1); }
-.accts.sorting > .dragging { position: relative; z-index: 2; background: var(--card-2); box-shadow: 0 0 0 1px var(--line); cursor: grabbing; transition: none; will-change: transform; }
+.accts.sorting > .dragging { position: relative; z-index: 2; background: var(--card-2); box-shadow: 0 0 0 1px var(--line); cursor: var(--grabbing); transition: none; will-change: transform; }
 .accts[aria-busy=true] > [data-account-id] { cursor: progress; }
 /* the Usage page's cards, dragged by their logos: a grip by the logo on hover.
    A grip's box holds both its columns of dots whole, 3px apart: at 5px wide
@@ -5570,7 +5604,7 @@ body.panel .modal { padding: 16px 12px; }
 .us-handle:focus-visible::before { opacity: 1; }
 .subscription-usage.sorting { user-select: none; -webkit-user-select: none; }
 .subscription-usage.sorting > .subscription-card { transition: transform .22s cubic-bezier(.22, 1, .36, 1); }
-.subscription-usage.sorting .us-handle { cursor: grabbing; }
+.subscription-usage.sorting .us-handle { cursor: var(--grabbing); }
 .subscription-usage > .subscription-card.dragging { position: relative; z-index: 2; box-shadow: 0 8px 22px rgba(20, 22, 30, .14), 0 0 0 1px var(--line); transition: none; }
 /* where a dragged card lands (dragCards): a dashed slot its size, gliding
    to the next place as the others make room */
@@ -5813,14 +5847,14 @@ body.window .row.agent .who.with-models { flex-wrap: wrap; row-gap: 0; }
    any row; its grip shows only on the row under the pointer */
 .pop.am-pop.ordering .am-search, .pop.am-pop.ordering .am-rail, .pop.am-pop.ordering .am-by { display: none; }
 .am-order { padding-top: 4px; }
-.am-rows.am-order .am-mr { padding-left: 14px; cursor: grab; user-select: none; -webkit-user-select: none; }
+.am-rows.am-order .am-mr { padding-left: 14px; cursor: var(--grab); user-select: none; -webkit-user-select: none; }
 .am-or .grip { flex: none; width: 6px; height: 11px; margin-right: -4px; background: radial-gradient(circle, var(--muted) .9px, transparent 1.2px) 0 0 / 3px 3.75px; opacity: 0; transition: opacity .15s; }
 .am-or:is(:hover, .dragging) .grip { opacity: 1; }
 /* apart: Safari before 15.4 drops a whole selector list with :focus-visible in it */
 .am-or:focus-visible .grip { opacity: 1; }
 @media (hover: none) { .am-or .grip { opacity: 1; } }
 .am-or .ix { flex: none; min-width: 16px; font-size: 11.5px; color: var(--faint); font-variant-numeric: tabular-nums; text-align: right; }
-.am-order.sorting .am-or { transition: transform .22s cubic-bezier(.22, 1, .36, 1); cursor: grabbing; }
+.am-order.sorting .am-or { transition: transform .22s cubic-bezier(.22, 1, .36, 1); cursor: var(--grabbing); }
 .am-order .am-or.dragging { position: relative; z-index: 2; transition: none; background: var(--pop-bg); box-shadow: 0 6px 18px rgba(20, 22, 30, .12), 0 0 0 1px var(--line); }
 
 /* ---- an agent's switch onto magpie ---------------------------------------- */
