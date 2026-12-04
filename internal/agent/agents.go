@@ -98,6 +98,13 @@ func init() {
 	if restartOnMac || restartOnWindows {
 		provider.AgyAppQuit = agyAppQuit
 	}
+	// and whether agy has `agy usage`, which magpie reads the account agy
+	// is on with by itself (agy_auto_read.go): its --version, kept per
+	// binary
+	provider.AgyVersion = func() string {
+		home, _ := homes()
+		return agy(home).InstalledVersion()
+	}
 	// and what the Codex app holds is read while Codex takes magpie's
 	// models beside its sign-in, Codex switched off in magpie or not
 	// Claude Code's own sign-in is left where the user put it while its
@@ -375,6 +382,7 @@ func onMachine(home, cfg string) []*Agent { return dropMoved(onMachineAll(home, 
 func onMachineAll(home, cfg string) []*Agent {
 	return append([]*Agent{
 		claude(home),
+		ccHaha(home),
 		claudeDesktop(home),
 		claudeScience(),
 		codex(home),
@@ -456,6 +464,7 @@ func onMachineAll(home, cfg string) []*Agent {
 		piDesktop(home),
 		liveAgent(home),
 		raycast(home),
+		tinycast(home),
 		kiroCrew(home),
 		t3code(home),
 		orca(home, cfg),

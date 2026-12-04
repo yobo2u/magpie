@@ -46,9 +46,10 @@ var Keys = []string{
 	"workbuddyCheckin", "traeCheckin", "minimaxCheckin", "qoderCheckin", "checkinAt",
 	// models: replies, vision, images, search
 	"replyModel", "conciseOutput", "noLoopGuard", "claudeLeanPrompt", "claudeNoExtraUsage", "claudeRegionHold", "claudeWaysOut", "claudePrintMode", "refusalRetries", "retryAfterCap",
-	"vision", "visionEffort", "imageGen", "videoGen", "imageTimeout", "imageResolution", "classifyTimeout",
-	// what every routing group does that says nothing of its own
-	"groupSink", "groupFirstToken", "groupPatience",
+	"vision", "visionEffort", "imageGen", "videoGen", "imageTimeout", "imageResolution", "classifyTimeout", "translate",
+	// what every routing group does that says nothing of its own, and
+	// where every provider's requests go on to after its own fallbacks
+	"groupSink", "groupFirstToken", "groupPatience", "fallback",
 	"searcher", "searcherThen", "searcherEffort", "searchFirst",
 	// updates
 	"noUpdatePill", "noAutoUpdate", "updateEvery", "noAutoDownload", "autoRestart", "updateChannel",
@@ -236,6 +237,10 @@ func Merge(body []byte, cur settings.Settings, web bool) (settings.Settings, err
 	if _, sent := fields["imageResolution"]; !sent {
 		in.ImageResolution = cur.ImageResolution
 	}
+	// nor the model listings are translated with, picked in its own row
+	if _, sent := fields["translate"]; !sent {
+		in.Translate = cur.Translate
+	}
 	// nor how long a routing group's classifier is given (#2934)
 	if _, sent := fields["classifyTimeout"]; !sent {
 		in.ClassifyTimeout = cur.ClassifyTimeout
@@ -368,6 +373,7 @@ func Merge(body []byte, cur settings.Settings, web bool) (settings.Settings, err
 	in.RouterNote = cur.RouterNote               // set on its own (the Library's servers/hub-note)
 	in.RouterAllTools = cur.RouterAllTools       // set on its own (the Library's servers/hub-tools)
 	in.RouterNoCode = cur.RouterNoCode           // set on its own (the Library's servers/hub-code)
+	in.MCPTelemetry = cur.MCPTelemetry           // set on its own (the Library's servers/no-track)
 	in.GitHubToken = cur.GitHubToken             // set on its own (github-token), never sent to the page
 	in.ProxyCustom = cur.ProxyCustom             // set by settings.Save from the proxy, never by the page
 	in.PluginProxyCustom = cur.PluginProxyCustom // and plugin downloads' from theirs
@@ -391,13 +397,14 @@ func Merge(body []byte, cur settings.Settings, web bool) (settings.Settings, err
 	in.DisabledModels = cur.DisabledModels             // set on their own (disabled-models, #1867)
 	in.AgentTelemetryOff = cur.AgentTelemetryOff       // set on its own (agent-telemetry), which writes the agents' files
 	// the request archive on this computer: the archive's switch while no
-	// S3 bucket, and its size in settings.json only
+	// S3 bucket or Azure Blob container, and its size in settings.json only
 	in.RequestArchiveLocal, in.RequestArchiveLocalMB = cur.RequestArchiveLocal, cur.RequestArchiveLocalMB
 	// used or left is the Usage page's toggle as much as Settings', set on its own
 	in.QuotaLeft = cur.QuotaLeft
 	in.QuotaReads = cur.QuotaReads           // set on its own (quota-reads)
 	in.SearchAll = cur.SearchAll             // set on its own (search-all)
 	in.SearchCount = cur.SearchCount         // and so is this (search-count)
+	in.PageReader = cur.PageReader           // and this (page-reader)
 	in.UsageOrder = cur.UsageOrder           // the Usage page's, dragged there
 	in.PluginPageOrder = cur.PluginPageOrder // the sidebar plugin pages, dragged there
 	// and what the tray panel's Allowances tab leaves out, set there
@@ -522,6 +529,26 @@ func Merge(body []byte, cur settings.Settings, web bool) (settings.Settings, err
 	// empty list clears them
 	if in.SearcherThen == nil {
 		in.SearcherThen = cur.SearcherThen
+	}
+	// the fallbacks every provider goes on to, set in their own row: kept
+	// when a save doesn't send them, cleared by an empty list; one added
+	// must be a model or routing group magpie routes to now
+	if in.Fallback == nil {
+		in.Fallback = cur.Fallback
+	}
+	for _, v := range in.Fallback {
+		if v = strings.TrimSpace(v); v == "" || slices.Contains(cur.Fallback, v) {
+			continue
+		}
+		if !strings.Contains(v, "/") {
+			return in, fmt.Errorf("a fallback is a model's id such as deepseek/deepseek-v4, or a routing group's such as group/coding, not %q", v)
+		}
+		if _, _, ok := provider.FallbackGroup(v); ok {
+			continue
+		}
+		if _, _, ok := provider.ResolveRoute(v); !ok {
+			return in, fmt.Errorf("no model or routing group %s to fall back to", v)
+		}
 	}
 	for _, v := range append([]string{in.Searcher}, in.SearcherThen...) {
 		if v = strings.TrimSpace(v); v != "" && v != "off" && v != cur.Searcher && !slices.Contains(cur.SearcherThen, v) {

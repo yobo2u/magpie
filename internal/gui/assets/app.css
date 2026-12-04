@@ -811,9 +811,9 @@ body:not(.mac):not(.web) .modal .editor.framed > .ebody { overflow-y: scroll; pa
 body.web .modal .editor.framed > .ebody { overflow-y: scroll; }
 .list { background: var(--card); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; flex: none; }
 body.panel .list { border: 0; border-radius: 10px; box-shadow: var(--card-edge); }
-/* a Settings card with no rows (Allowed addresses, Client certificates and
-   HTTPS while Share on local network is off) is not drawn: its border was a
-   thin line under the card above (fishmagic80 on X) */
+/* a Settings card with no rows (Allowed addresses and Client certificates
+   while Share on local network is off) is not drawn: its border was a thin
+   line under the card above (fishmagic80 on X) */
 .set-page .list:empty { display: none; }
 .row { display: flex; align-items: center; gap: 9px; min-height: 40px; padding: 5px 9px 5px 11px; }
 body.window .row { min-height: 48px; padding: 7px 12px 7px 14px; gap: 12px; }
@@ -2434,6 +2434,9 @@ body.panel .profiles #save { height: 25px; } /* the field's: the line keeps its 
 /* ---- the panel's usage tab: accounts under their vendor, windows as rings -- */
 .panel-quota { flex: none; display: flex; flex-direction: column; gap: 14px; padding: 2px 2px 6px; }
 .pq-group { display: flex; flex-direction: column; gap: 8px; }
+/* a Remote magpie's groups, under its name and a hairline (panelFrom) */
+.pq-remote { display: flex; flex-direction: column; gap: 14px; }
+.pq-rh::after { content: ""; flex: 1 1 auto; min-width: 12px; height: 1px; background: var(--line); }
 .pq-gh { display: flex; align-items: center; gap: 8px; font-size: 10.5px; font-weight: calc(600 + var(--ui-shift, 0)); letter-spacing: .07em; text-transform: uppercase; color: var(--faint); }
 .pq-gh .ic { width: 14px; height: 14px; flex: none; }
 .pq-gn { flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -3300,7 +3303,7 @@ body.window .ag-sk-icon { width: 22px; height: 22px; border-radius: 6px; }
 .uses.lapsed { min-width: 0; max-width: 100%; flex-wrap: wrap; justify-content: flex-end; row-gap: 4px; }
 .uses.lapsed .use-labelled { width: auto; max-width: 100%; padding: 0 8px; gap: 6px; }
 .uses.lapsed .use-labelled .ic { flex: none; }
-.uses.lapsed .use-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--ui-font, var(--font)); font-size: 11px; font-weight: 500; }
+.uses.lapsed .use-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--ui-font, var(--font)); font-size: 11px; font-weight: calc(500 + var(--ui-shift, 0)); }
 .key { display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 8px; border-radius: 6px; font: var(--code-style, normal) var(--code-weight, 400) 11px var(--code-font, var(--code)); font-stretch: var(--code-stretch, 100%); color: var(--muted); white-space: nowrap; flex: none; margin-left: 4px; width: 128px; overflow: hidden; font-variant-numeric: tabular-nums; }
 .key::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--green); flex: none; }
 .key > span { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
@@ -3465,10 +3468,28 @@ body.window .ag-sk-icon { width: 22px; height: 22px; border-radius: 6px; }
 .acc .key-rest-line .key-spend-next { color: var(--muted); background: var(--pill-hover); }
 .acc .key-rest-line .key-unrest { flex: none; white-space: nowrap; }
 /* the vendor's words are read whole (Zhenbao TONG: agy's "Individual
-   quota reached …" cut at "rea…", its reset with it): they wrap beside
-   the rest, or under it when the row is narrow */
-.acc .key-rest-line.said { flex-wrap: wrap; align-items: baseline; row-gap: 2px; }
+   quota reached …" cut at "rea…", its reset with it). Where there is
+   hover they rest out of sight with what the rest means and what Try now
+   does, and settingshints.js shows them whole in its card, so each
+   model's line is its chip alone (canlee886 on X: agy's sentence beside
+   every model's chip made the row tall). A touch screen keeps the words
+   in place, wrapped beside the rest or under it, and no explanation */
+.acc .key-rest-line { position: relative; }
+.acc .key-rest-line .key-rest[tabindex]:focus-visible { outline: var(--ring-w) solid var(--accent); outline-offset: var(--ring-off); }
+.acc .key-rest-line > .hint { margin: 0; }
+.acc .key-rest-line > .key-rest-why { display: none; }
+.acc .key-rest-line.hint-row { flex-wrap: wrap; align-items: baseline; row-gap: 2px; }
 .acc .key-rest-line .key-rest-said { flex: 1 1 16em; min-width: 0; font-size: 11px; color: var(--muted); overflow-wrap: anywhere; }
+@media (hover: hover) {
+  /* the line is its chip and Try now: on a narrow row the chip's own
+     words wrap in it, never cut (a cut chip's native title would double
+     the card) */
+  .acc .key-rest-line.hint-row { flex-wrap: nowrap; align-items: center; }
+  .acc .key-rest-line.hint-row > .key-rest { white-space: normal; overflow-wrap: anywhere; text-overflow: clip; }
+  .acc .key-rest-line > :is(.key-rest-said, .key-rest-why) {
+    --hint: 1; display: block; position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+  }
+}
 .acc .proto { flex: none; display: inline-flex; align-items: center; gap: 3px; height: 20px; padding: 0 5px 0 7px; font: inherit; font-size: 11px; color: var(--muted); border: 0; border-radius: 5px; background: var(--pill); white-space: nowrap; cursor: default; transition: opacity .15s, background .12s, color .12s; }
 .acc .proto svg { opacity: .7; transition: transform .15s var(--ease); }
 .acc .proto.open svg { transform: rotate(180deg); }
@@ -4530,12 +4551,20 @@ body:not(.side-nav) #addSheet > .row-head.stuck::before { opacity: 1; box-shadow
 .mnames > .mnone { padding: 4px 8px; }
 /* Model settings' own sheet over the editor (modelsheet.js; jwaitq on
    Discord): the window dimmed again, the list a card as tall as its rows,
-   its top held where it is so a row growing or a search narrowing it
-   never moves Done from under the pointer; the editor's Expand gone */
+   centred in what the veil covers (the window; on the Mac, below its bar),
+   as even above as below, clear of the drag strip; once the reader presses
+   or types in it, its top is held (.held, modelsheet.js) so a row growing
+   or a search narrowing it never moves Done from under the pointer; the
+   editor's Expand gone */
 .msheet {
-  position: fixed; inset: 0; z-index: 30; display: flex; align-items: flex-start; justify-content: center;
-  padding: max(48px, 8vh, var(--grip-h, 0px)) 24px 24px; background: rgba(0, 0, 0, .18); overflow: hidden; overscroll-behavior: contain;
+  --msheet-pad: max(24px, var(--grip-h, 0px));
+  position: fixed; inset: 0; z-index: 30; display: flex; align-items: center; justify-content: center;
+  padding: var(--msheet-pad) 24px; background: rgba(0, 0, 0, .18); overflow: hidden; overscroll-behavior: contain;
 }
+.msheet.held { align-items: flex-start; }
+/* the Mac's scrim, and so the sheet, begins under the bar; a browser has
+   no strip to drag */
+body:is(.mac, .web) .msheet { --msheet-pad: 24px; }
 .msheet > .mnames {
   width: min(640px, 100%); max-height: 100%; box-sizing: border-box; align-content: start; gap: 6px; padding: 0 14px 14px;
   border-radius: 14px; background: var(--card); outline: none; overscroll-behavior: contain;
@@ -4545,7 +4574,7 @@ body:not(.side-nav) #addSheet > .row-head.stuck::before { opacity: 1; box-shadow
 .msheet .mnhead b { font-size: 13px; color: var(--fg); }
 .msheet .mnhead .mfind { max-width: none; }
 .msheet .mbig { display: none; }
-@media (max-width: 520px) { .msheet { padding: max(16px, var(--grip-h, 0px)) 10px 10px; } }
+@media (max-width: 520px) { .msheet { --msheet-pad: max(10px, var(--grip-h, 0px)); padding-inline: 10px; } body:is(.mac, .web) .msheet { --msheet-pad: 10px; } }
 /* the dark editor under it dimmed as much as the light one */
 :root[data-theme="dark"] .msheet { background: rgba(0, 0, 0, .45); }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .msheet { background: rgba(0, 0, 0, .45); } }
@@ -4600,9 +4629,10 @@ body:not(.side-nav) #addSheet > .row-head.stuck::before { opacity: 1; box-shadow
    the row's height is whole when its editor holds the scroll */
 .mname > .munsaved, .mname > .action { order: 2; }
 .mname .mspeed { display: flex; align-items: center; flex: none; }
-/* a model's upstream at OpenRouter: the app menu's button, beside its speed */
-.mname .mupstream { flex: 0 1 auto; }
-.mname .mupstream .sess-pick { height: 25px; min-width: 0; font-size: 11.5px; }
+/* a model's upstream at OpenRouter and the decision model that picks its
+   reasoning: the app menu's button, beside its speed */
+.mname .mupstream, .mname .meffortby { flex: 0 1 auto; }
+.mname .mupstream .sess-pick, .mname .meffortby .sess-pick { height: 25px; min-width: 0; font-size: 11.5px; }
 .mname .mmore { order: 1; flex: 1 1 100%; min-width: 0; font-size: 11.5px; }
 .mname .mmore summary { width: max-content; color: var(--muted); cursor: default; }
 .mname .mmore[open] summary { margin-bottom: 4px; }
@@ -6047,6 +6077,12 @@ details.adv-fold { display: block; }
 .quit-ask .quit-agents li > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .quit-ask .ag-note { grid-column: 1 / -1; margin: 0 0 10px; font-size: 12px; color: var(--muted); }
 .quit-ask .quit-never { grid-column: 1 / -1; margin: 0 0 10px; font-size: 12px; }
+/* an agent's CLI uninstalled (agentcli.js): the command, the sessions' tick, what a failed run printed */
+.uninstall-ask :is(.un-cmd, label.tick, .un-err, .un-out) { grid-column: 1 / -1; }
+.uninstall-ask .un-cmd { display: block; margin: 2px 0 10px; padding: 6px 8px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.uninstall-ask label.tick { margin: 0 0 10px; }
+.uninstall-ask .un-err { margin: 0 0 6px; font-size: 12px; color: var(--red); }
+.uninstall-ask .un-out { max-height: min(34vh, 260px); overflow: auto; margin: 0 0 10px; padding: 8px; border-radius: 6px; background: var(--pill); font-family: var(--code-font, var(--code)); font-size: 11px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 @media (max-width: 600px) {
   body.window .row.agent.conn { display: flex; }
   /* the name beside its logo; the link and the switch wrap under it when short of room */
@@ -6229,9 +6265,9 @@ body.linux .action-confirm::backdrop { -webkit-backdrop-filter: none; backdrop-f
 .editor.sync-form .sync-except { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 13px; }
 .editor.sync-form .sync-except[hidden] { display: none; }
 .sync-except .sync-except-pick { flex: 1 1 auto; max-width: 360px; }
-.editor.sync-form .sync-commit-as { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-width: 0; font-size: 13px; }
-.editor.sync-form .sync-commit-as[hidden], .editor.sync-form .sync-commit-say[hidden] { display: none; }
-.sync-commit-as input { flex: 1 1 150px; min-width: 0; }
+.editor.sync-form :is(.sync-commit-as, .sync-azure-key) { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-width: 0; font-size: 13px; }
+.editor.sync-form :is(.sync-commit-as, .sync-azure-key, .sync-commit-say)[hidden] { display: none; }
+:is(.sync-commit-as, .sync-azure-key) input { flex: 1 1 150px; min-width: 0; }
 .sync-commit-as input[type="email"] { flex-basis: 220px; }
 .sync-preview .sync-items { display: grid; gap: 2px; margin: -2px 0 8px; padding: 6px 10px; border-radius: 8px; background: var(--pill); font-size: 12.5px; max-height: 180px; overflow-y: auto; }
 .sync-preview .sync-item { display: flex; justify-content: space-between; gap: 12px; min-width: 0; }

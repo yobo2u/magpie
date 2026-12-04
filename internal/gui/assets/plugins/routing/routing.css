@@ -952,11 +952,20 @@ body.window .rt-gedit > .bar { --vfoot: 8px; }
 /* in :where, so a phone's own row (body.web, above) still wins */
 :where(.rt-gedit .fallback:not(.rt-rules)) .fbrow { flex-wrap: wrap; justify-content: flex-end; row-gap: 2px; }
 :where(.rt-gedit .fallback:not(.rt-rules)) .fbrow .n { flex: 1 1 8em; }
+/* the name grows into the row's free room, so the spacer after it would
+   only halve that room: a long name and its provider ellipsized with 200px
+   blank before the chips (onezion12344 on X). The chips stay at the right
+   edge all the same */
+:where(.rt-gedit .fallback:not(.rt-rules)) .fbrow > .grow { display: none; }
 .rt-gedit .fbrow .n { display: flex; align-items: baseline; gap: 6px; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rt-gedit .fbrow .n > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .rt-gedit .fbrow .n > small { flex: 0 100 auto; } /* gives way before the name */
 .rt-gedit .fbrow .n small { color: var(--muted); font-size: 11.5px; }
 .rt-gedit .fbrow.off .n { color: var(--muted); text-decoration: line-through; }
+/* a member that makes images or videos, which the group's chats pass over:
+   its name struck, its note read plainly */
+.rt-gedit .fbrow.nochat .n > span:first-child { color: var(--muted); text-decoration: line-through; }
+.rt-gedit .fbrow .n small.rt-nochat { color: var(--amber, var(--muted)); }
 .rt-gedit .fbrow .rt-mon { transform: scale(.85); }
 /* stacked subgroup logos share a slot with every member's logo, so the
    names line up; lists with only lone logos keep their compact spacing */
@@ -1368,6 +1377,8 @@ button.rt-cond:focus-visible { border-style: solid; border-color: var(--accent);
 .rt-gimp-m .to.none, .rt-gimp-m.out .rt-gimp-pick { color: var(--muted); }
 .rt-gimp-pick { display: inline-flex; align-items: center; gap: 4px; min-width: 0; font-size: 12px; }
 .rt-gimp-pick span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rt-gimp-cls .note { flex: none; color: var(--muted); font-size: 11.5px; white-space: nowrap; }
+.rt-gimp-sub { margin: 2px 0 -6px; }
 /* the groups others shared on usemagpie.ai, a page of their own (galSec) */
 .rt-gal { display: grid; gap: 10px; min-width: 0; }
 .rt-gal-head { gap: 8px; }

@@ -3627,6 +3627,8 @@ function routingPage(part) {
       // window its words say, v but where routing held it back by its own
       const v = planSeat(w);
       let f = v;
+      // its account's card, the windows of the model it was weighed for
+      const card = day ? null : seatCard(w);
       const smart = r.order[0] && id === seat(r.order[0]) && smartFor(r), said = smart ? t("picked for “{intent}”", { intent: smart }) : "";
       // the session it answers or answered, by its title, so which one
       // has the account shows (connor_yang on Discord): the request's
@@ -3678,7 +3680,7 @@ function routingPage(part) {
           : b === "expires" && soon ? quota(f, "{n} used · renews in {d} · one whose credits expire sooner goes first", "{n} left · renews in {d} · one whose credits expire sooner goes first", { d: dur(soon - n) })
           : b === "sooner" ? quota(f, "{n} used · one renewing sooner goes first", "{n} left · one renewing sooner goes first")
           : soon ? quota(f, "{n} used · renews in {d}", "{n} left · renews in {d}", { d: dur(soon - n) }) : quota(f, "{n} used", "{n} left");
-      } else if (w.kind === "account") s = (!day && winsOf(w)[0]) || (!day && cardError(w) ? t("Allowance unavailable — hover for why") : t("what's left not known yet"));
+      } else if (w.kind === "account") s = (!day && winsOf(w, card)[0]) || (!day && cardError(w) ? t("Allowance unavailable — hover for why") : t("what's left not known yet"));
       else if (w.routing === "usage") s = t("{n} tokens lately", { n: tokens(w.tokens || 0) });
       else if (w.aside) s = t("{api} only · after the others", { api: API[w.speaks] || w.speaks || t("any API") });
       else if (w.speaks) s = t("{api} only", { api: API[w.speaks] || w.speaks });
@@ -3705,7 +3707,7 @@ function routingPage(part) {
       // (#1835): the row says the fullest one while idle and what it is
       // doing while it answers, and a second line on every seat would
       // crowd the stage. Live only, as the list's are (winsOf).
-      const tip = [w.id, ...(day ? [] : [...winsOf(w), cardError(w)].filter(Boolean))].join("\n");
+      const tip = [w.id, ...(day ? [] : [...winsOf(w, card), cardError(w)].filter(Boolean))].join("\n");
       if (row.li.title !== tip) row.li.title = tip;
       // every window the account has, each with what it has left (or used,
       // as the Usage page's setting says) and when it starts again, in the
@@ -3713,7 +3715,7 @@ function routingPage(part) {
       // what they read the Usage page for). The one the row's status already
       // says is not told twice; a wallet's balance is its status; an account
       // not read says so there, not here. Live only, as winsOf.
-      const wp = day || w.balance != null ? [] : winParts(w).slice(s === winsOf(w)[0] ? 1 : 0);
+      const wp = day || w.balance != null ? [] : winParts(w, card).slice(s === winsOf(w, card)[0] ? 1 : 0);
       const sig = wp.map((p) => p.k + "\u0000" + p.v + "\u0000" + p.r).join("\u0001");
       if (row.wn.dataset.sig !== sig) {
         row.wn.dataset.sig = sig;
@@ -3724,7 +3726,10 @@ function routingPage(part) {
           return e;
         }));
       }
-      const bar = w.known && !w.free && w.balance == null;
+      // one held at the usage cap set on it keeps its bar, of what its
+      // plan has left (v), its words saying it is held (chen on Discord:
+      // at 90% the bar went, with 8.4% of the credits still there)
+      const bar = (w.known || (w.capped > 0 && w.used != null)) && !w.free && w.balance == null;
       row.li.classList.toggle("nobar", !bar);
       row.bi.style.width = bar ? fill(v) : "0";
       // on: the row answers or answered the request shown; flying: a
@@ -4534,6 +4539,11 @@ function routingPage(part) {
         ? t("{failed}, the searcher picked in Settings › Models › Web search, didn't search for {whom}: {why}. So magpie had {searcher}, the next searcher it can use, search in its place. Not a turn of the conversation.", { failed: f.instead, whom, why, searcher: r.model })
         : t("{failed}, the searcher magpie picked, didn't search for {whom}: {why}. So magpie had {searcher}, the next searcher it can use, search in its place. Not a turn of the conversation.", { failed: f.instead, whom, why, searcher: r.model });
     }
+    // the reader picked in Settings read a page for web_fetch or the chat
+    // page's read_url (iwinux on Discord), in magpie's own fetch's place
+    if (r.kind === "web_fetch") return r.for?.mcp
+      ? t("{agent} called magpie's web_fetch MCP tool: {reader}, picked under Read pages with in Settings › Models › Web search, read the page for it. Not a turn of the conversation.", { agent: agentName(r.for.agent), reader: r.model })
+      : t("{reader}, picked under Read pages with in Settings › Models › Web search, read a page for magpie. Not a turn of the conversation.", { reader: r.model });
     // the agent called magpie's web search MCP server itself, for no model
     if (r.kind === "web_search" && r.for?.mcp) return t("{agent} called magpie's web_search MCP tool: {searcher} searched for it. Not a turn of the conversation.", { agent: agentName(r.for.agent), searcher: r.model });
     if (r.kind === "web_search") return r.for
@@ -5483,6 +5493,21 @@ function routingPage(part) {
     const q = cardFor(w);
     return q && !q.error && q.windows?.length ? q : null;
   }
+  // seatCard: cardOf(w) for a seat weighed for its model, with only the
+  // windows that count that model and the account's own (chen on
+  // Discord: a WorkBuddy AI seat routed minimax-m4 said the
+  // deepseek-v4.1-flash day's tokens, which only that model draws on).
+  // The card says which of its models (models) each window counts
+  // (forModels); one that says none, or a model the card doesn't list,
+  // is not known, and shows. Null when no window counts it. The accounts'
+  // list, the groups, the Usage page and the provider's editor show
+  // every window.
+  function seatCard(w) {
+    const q = cardOf(w), id = String(w.model || "").toLowerCase(), has = (ks) => ks.some((k) => String(k).toLowerCase() === id);
+    if (!q || !id || !q.models?.length || !has(q.models)) return q;
+    const ws = q.windows.filter((x) => !x.forModels || has(x.forModels));
+    return ws.length === q.windows.length ? q : ws.length ? { ...q, windows: ws } : null;
+  }
   function cardFor(w) {
     if (w.kind !== "account" || !Array.isArray(quotas)) return null;
     // a seat named for what it is (Codex's own sign-in) by whose it is
@@ -5563,7 +5588,7 @@ function routingPage(part) {
   // words name the window its bar is. w itself on a kept day, with no card
   // or when the two are one window; routing's tiers and order still go by w
   function planSeat(w) {
-    const q = day || w.kind !== "account" || w.free || w.balance != null ? null : cardOf(w);
+    const q = day || w.kind !== "account" || w.free || w.balance != null ? null : seatCard(w);
     const ws = q ? familyWindows(stopping(q).windows) || [] : [];
     const x = planWindow(ws);
     if (!x || x.name === (w.usedWindow || (ws.length === 1 ? x.name : ""))) return w;
@@ -5583,8 +5608,11 @@ function routingPage(part) {
   // took every fold's bar away here for good, with no word of why)
   function foldQuota(ms) {
     if (ms.length < 2 || ms.some((m) => m.w.free)) return null;
-    const cards = ms.map((m) => cardOf(m.w));
-    if (cards.some((q) => !q) || new Set(cards).size !== cards.length) return null;
+    const read = ms.map((m) => cardOf(m.w));
+    if (read.some((q) => !q) || new Set(read).size !== read.length) return null;
+    // each as its seat has it, its model's windows (seatCard)
+    const cards = ms.map((m) => seatCard(m.w));
+    if (cards.some((q) => !q)) return null;
     if (new Set(cards.map((q) => q.plan || "")).size > 1) return null;
     if (!window.mergeQuotas) { quotaAllJS().then(renderAll); return null; }
     const ws = familyWindows(mergeQuotas(cards).windows) || [];
@@ -5615,15 +5643,14 @@ function routingPage(part) {
   }
   // winsOf: each of an account's windows, as the Usage page's card names
   // it: "5 hours 40% used · resets in 2h"
-  function winsOf(w) {
-    return winParts(w).map((p) => p.text);
+  function winsOf(w, q) {
+    return winParts(w, q).map((p) => p.text);
   }
   // winParts: the same windows in parts, for the accounts' list to lay out
   // alike on every row (zwm_vincent on X: one row said its 5 hours, the
   // next its week): the window's short name, what is used or left, and
-  // when it resets
-  function winParts(w) {
-    const q = cardOf(w);
+  // when it resets. q: the card, cardOf(w) unless a seat's (seatCard)
+  function winParts(w, q = cardOf(w)) {
     return q ? (familyWindows(q.windows) || []).map((x) => {
       const at = x.resetsAt ? new Date(x.resetsAt) : null, v = quotaText(x);
       return { x, q, k: shortWindow(x.name), v, r: at ? resetInText(at) : "",
@@ -7308,6 +7335,16 @@ function routingPage(part) {
   // an image model (jzw690 on X) is in groups.drawers: a group holding it
   // draws on it at the images API, and it takes no reasoning
   const drawerOf = (id) => groupIndexOf().drawers.get(id);
+  // makesOf: "image" or "video" for a model that makes those and answers
+  // no chat (provider.MakesOnly), as the gateway decides it: a group's
+  // chats never go to it, only its image and video tools do (Sun QAQ on
+  // Discord: a chat handed on to Hy-Image-3.5-preview and seedance-2-5)
+  const makesOf = (id, g) => (g && memberInfoOf(g, id)?.makes) || groupIndexOf().models.get(id)?.makes || (drawerOf(id) ? "image" : "");
+  const makesWord = (k) => k === "video" ? t("Video model") : k === "image" ? t("Image model") : "";
+  // skipsChat: a member that makes images or videos in a group that chats
+  // too, which a chat sent to the group passes over
+  const skipsChat = (members, id, g) => !!makesOf(id, g) && members.some((x) => !subOf(x) && !makesOf(x, g)) && !subOf(id);
+  const skipsChatWords = () => t("It makes images or videos and answers no chat, so a chat sent to this group goes on past it. magpie's image and video tools still use it");
   const modelOf = (id) => {
     const ix = groupIndexOf(), exact = ix.models.get(id);
     if (exact) return exact;
@@ -7399,6 +7436,19 @@ function routingPage(part) {
     return ms.map((m, i) => [m, at.get(m.provider ?? m.providerName), i]).sort(([a, x, i], [b, y, j]) => x - y || (b.released || "").localeCompare(a.released || "") || i - j).map(([m]) => m);
   };
   const groupIcons = (g) => { const shown = shownMembers(g); return [...new Map((g.memberInfo || []).filter((i) => i.icon && shown.includes(i.id)).map((i) => [i.provider || i.icon, i.icon])).values()]; };
+  // classifierOptions: what a group's classifier is picked from: Jev, the
+  // routing groups but the group itself (it would ask itself), then the
+  // models; classifierName says one as a picked chip does
+  const classifierOptions = (self) => {
+    const opt = (x) => ({ value: x.id, label: x.name || x.id, note: x.providerName, icon: x.icon, group: x.providerName, ref: x.id, context: x.context, free: x.free, zero: x.zero });
+    const subs = groups.groups.filter((x) => !x.hidden && x.id !== self)
+      .map((x) => ({ value: "group/" + x.id, label: x.name, note: "group/" + x.id, icons: groupIcons(x), group: ROUTING_GROUPS, ref: "group/" + x.id }));
+    return [...newestFirst(groups.deciders || []).map(opt), ...subs, ...newestFirst(groups.models).map(opt)];
+  };
+  const classifierName = (id) => {
+    const s = subOf(id), x = [...(groups.deciders || []), ...groups.models].find((y) => y.id === id);
+    return s ? `${s.name} · ${t("routing group")}` : x ? `${x.name || x.id} · ${x.providerName}` : id;
+  };
   // offOf: a member whose provider takes no request (groupsState's
   // providerOff), said by its provider's name and model rather than a bare
   // id: the group skips it until the provider does. offShort and offWords
@@ -7424,7 +7474,7 @@ function routingPage(part) {
   };
   const modelName = (m) => { const tell = tellOf(m); return (m.name || m.id) + (tell ? " · " + tell : ""); };
   const memberName = (id) => { const s = subOf(id), m = modelOf(id), o = !m && offOf(id); return s ? s.name : m ? modelName(m) : o ? o.model : id; };
-  const memberNote = (id) => { const o = !subOf(id) && !modelOf(id) && offOf(id); return subOf(id) ? t("routing group") : [modelOf(id)?.providerName || o && `${o.name} · ${offShort(o)}`, memberAccount(id)?.name, drawerOf(id) && t("Image model"), fixedOf(id) && fixedWords(fixedOf(id))].filter(Boolean).join(" · "); };
+  const memberNote = (id, g) => { const o = !subOf(id) && !modelOf(id) && offOf(id); return subOf(id) ? t("routing group") : [modelOf(id)?.providerName || o && `${o.name} · ${offShort(o)}`, memberAccount(id)?.name, makesWord(makesOf(id, g)), fixedOf(id) && fixedWords(fixedOf(id))].filter(Boolean).join(" · "); };
   // a member the group sends in its vendor's fast mode (Group.Fast)
   const fastIn = (g, id) => !!g?.fast?.includes(id) && !subOf(id);
   // the word for a member's speed where it is said in a line: Ultrafast
@@ -7562,12 +7612,14 @@ function routingPage(part) {
       seen.add(key);
       if (!subs.length) continue;
       const pv = i.cards ? subs[0].name || key : i.name || i.provider;
-      const read = subs.filter((q) => !q.error && q.windows?.length);
+      // an account with a balance alone is read (memberCards), its
+      // balance added up with the others' (mergeQuotas)
+      const read = subs.filter((q) => !q.error && (q.windows?.length || q.balance));
       // the figure is of the windows that stop the accounts (stopping):
       // a window a plugin sets aside (WorkBuddy's plan and extra credits,
       // beside the Total credits) is on hover only
       let ws, stops, unknown;
-      if (read.length === 1) [ws, stops, unknown] = [read[0].windows, stopping(read[0]).windows, subs.length - 1];
+      if (read.length === 1) [ws, stops, unknown] = [read[0].windows || [], stopping(read[0]).windows || [], subs.length - 1];
       else {
         // mergeQuotas is quotaall.js's: once it is in, the groups are drawn again
         if (!window.mergeQuotas) { quotaAllJS().then(() => { groupsQuotas = null; }); return []; }
@@ -7614,11 +7666,16 @@ function routingPage(part) {
   // magpie told of the provider serving it there, at its path or the
   // nearest parent that has any ("office/relay" for "office/relay/strata"),
   // never the card standing for the remote itself
+  // An account with a balance and no window beside ones with windows (a
+  // MiniMax Code account with no credits batch live, CryptoSarom on X) is
+  // one of them all the same, its balance added up with theirs; keys with
+  // balances alone have no bar
   function memberCards(i) {
     const read = (q) => q.error || q.windows?.length;
-    if (!i.cards) return { key: i.provider, subs: quotas.filter((q) => !q.from && q.provider === i.provider && read(q)) };
+    const of = (list) => list.some(read) ? list.filter((q) => read(q) || q.balance) : [];
+    if (!i.cards) return { key: i.provider, subs: of(quotas.filter((q) => !q.from && q.provider === i.provider)) };
     for (let k = i.cards; k.length > i.provider.length && k.includes("/"); k = k.slice(0, k.lastIndexOf("/"))) {
-      const subs = quotas.filter((q) => q.from && q.provider === k && read(q));
+      const subs = of(quotas.filter((q) => q.from && q.provider === k));
       if (subs.length) return { key: k, subs };
     }
     return { key: i.cards, subs: [] };
@@ -8185,6 +8242,7 @@ function routingPage(part) {
     const list = el("div", "rt-gimp-list");
     for (const m of plan.members) list.append(planMember(m, at));
     out.push(list);
+    if (plan.asks) out.push(...planClassifier(pv, at));
     const lost = plan.members.filter((m) => !m.here).length;
     if (plan.dropped) out.push(el("div", "rt-gimport-note", t(plan.dropped === 1 ? "1 rule left out with them" : "{n} rules left out with them", { n: plan.dropped })));
     const over = plan.replaces && groups.groups.find((g) => g.id === plan.replaces);
@@ -8224,6 +8282,28 @@ function routingPage(part) {
     acts.append(go, back, no);
     out.push(acts);
     return out;
+  }
+  // planClassifier: the model that tells a turn's intent, or rates how
+  // hard it is, as importing makes it here: the shared one when it can be
+  // asked, else magpie's pick; a click picks another (kawa_tsura on X: the
+  // gallery's group named one this magpie couldn't ask, with no way to
+  // change it, and its import failed)
+  function planClassifier(pv, at) {
+    const plan = pv.plan, rules = pv.shared?.group?.rules || [];
+    const row = el("div", "rt-gimp-m rt-gimp-cls" + (plan.classifier ? "" : " out"));
+    row.append(el("i", "dot"));
+    if (plan.classifierShared && plan.classifierShared !== plan.classifier) row.append(el("code", "from", plan.classifierShared), el("span", "to-arrow", "→"));
+    const b = el("button", "text rt-gimp-pick", "");
+    b.type = "button";
+    b.setAttribute("aria-haspopup", "menu");
+    b.append(el("span", "", plan.classifier ? classifierName(plan.classifier) : t("Left out")), svg(CHEV, 11, 1.6));
+    b.onclick = (ev) => openPicker({ id: "", name: "", fields: [] }, { key: "classifier", label: "model", value: plan.classifier || "",
+      options: [{ value: "", label: t("Leave out"), reset: true }, ...classifierOptions(plan.replaces || "")],
+      onPick: (v) => previewImport({ ...at, use: { ...(at.use || {}), classifier: v } }) }, b, ev);
+    row.append(b);
+    if (plan.classifierPicked) row.append(el("span", "note", t("picked by magpie")));
+    const intents = rules.some((r) => typeof r.intent === "string" && r.intent.trim());
+    return [el("div", "rt-gal-sub rt-gimp-sub", t(intents ? "Intent told by" : "Decided by")), row];
   }
   // planMember: one member of the shared group, and what it is here: a
   // click picks another provider's same model, or leaves it out
@@ -9543,17 +9623,19 @@ function routingPage(part) {
       // a member no provider serves now stays picked till another is; it
       // says so in words and a strike-through, not a fainter chip alone (#7337)
       const unavailable = !!info && !info.ready;
-      const b = el("button", "rt-pick" + (on ? " on" : "") + (unavailable ? " off" : ""));
+      const skips = skipsChat(g.members, id, g);
+      const b = el("button", "rt-pick" + (on ? " on" : "") + (unavailable || skips ? " off" : ""));
       b.type = "button";
       b.setAttribute("role", "radio");
       b.setAttribute("aria-checked", String(on));
       b.dataset.member = id;
       b.append(el("span", "dot"), memberIcon(id), el("span", "n", memberName(id)));
-      const note = [memberNote(id), speedIn(g, id), freeIn(g, id) && t("free")].filter(Boolean).join(" · ");
+      const note = [memberNote(id, g), speedIn(g, id), freeIn(g, id) && t("free")].filter(Boolean).join(" · ");
       if (note) b.append(el("small", "", note));
       // a provider switched off is said by its note already
       if (unavailable && !info.providerOff) b.append(el("small", "rt-pick-unavailable", t("no provider serves it now")));
-      const why = info?.providerOff ? offWords(info) : unavailable ? t("No provider serves {id} now; it is skipped", { id }) : "";
+      else if (skips) b.append(el("small", "rt-pick-unavailable", t("chats skip it")));
+      const why = info?.providerOff ? offWords(info) : unavailable ? t("No provider serves {id} now; it is skipped", { id }) : skips ? skipsChatWords() : "";
       const action = on ? t("Every request goes to {name}", { name: memberLabel(g, id) })
         : t("Send every request to {name}", { name: memberLabel(g, id) });
       b.title = [why, action].filter(Boolean).join("\n");
@@ -9864,7 +9946,7 @@ function routingPage(part) {
         nm.title = memberName(id);
         n.append(nm);
         const out = m && !s && memberOut(d.accounts, id);
-        if (m || s) n.append(el("small", "", subOf(id) || drawerOf(id) ? memberNote(id) : [m.providerName, memberAccount(id)?.name, out && t("not allowed in this group")].filter(Boolean).join(" · ")));
+        if (m || s) n.append(el("small", "", subOf(id) || makesOf(id, g) ? memberNote(id, g) : [m.providerName, memberAccount(id)?.name, out && t("not allowed in this group")].filter(Boolean).join(" · ")));
         else if (info?.providerOff) n.append(el("small", "", `${info.name} · ${offShort(info)}`));
         if (info?.free && !s) {
           const fr = el("small", "rt-free", t("free"));
@@ -9912,7 +9994,7 @@ function routingPage(part) {
         // (blank), or one of its own whatever the agent asks. A group in
         // it reasons as it says.
         // a decision model reasons at no level of the group's or its own
-        if (!s && !deciderOf(id) && !drawerOf(id)) {
+        if (!s && !deciderOf(id) && !makesOf(id, g)) {
           const [model, fixed, acct] = splitMember(id);
           // the member at a level ("" the group's), on its own account still
           const at = (v) => memberId(model, v, acct);
@@ -10090,6 +10172,11 @@ function routingPage(part) {
         row.append(testButton(id));
         if (s) row.title = s.members.map((x) => memberLabel(s, x)).join(memberJoin(s));
         if (!m && !s) { row.classList.add("off"); row.title = info?.providerOff ? offWords(info) : t("No provider serves {id} now; it is skipped", { id }); }
+        else if (skipsChat(d.members, id, g)) {
+          row.classList.add("nochat");
+          row.title = skipsChatWords();
+          n.append(el("small", "rt-nochat", t("chats skip it")));
+        }
         if (i) { const up = el("button", "text", t("Up")); up.onclick = () => moveMember(i, i - 1); row.append(up); }
         if (i < d.members.length - 1) { const down = el("button", "text", t("Down")); down.onclick = () => moveMember(i, i + 1); row.append(down); }
         if (matched) {
@@ -11297,20 +11384,14 @@ function routingPage(part) {
       // over as any request to it does (never this group: it would ask
       // itself)
       const m = [...deciders, ...groups.models].find((x) => x.id === d.classifier), sg = subOf(d.classifier);
-      const opt = (x) => ({ value: x.id, label: x.name || x.id, note: x.providerName, icon: x.icon, group: x.providerName, ref: x.id, context: x.context, free: x.free, zero: x.zero });
-      const subs = groups.groups.filter((x) => !x.hidden && x.id !== g?.id)
-        .map((x) => ({ value: "group/" + x.id, label: x.name, note: "group/" + x.id, icons: groupIcons(x), group: ROUTING_GROUPS, ref: "group/" + x.id }));
-      const options = [...newestFirst(deciders).map(opt), ...subs, ...newestFirst(groups.models).map(opt)];
+      const options = classifierOptions(g?.id);
       // the classifiers in order, as a rule's models are: the first asked
       // as each turn begins, the next only when one fails or doesn't
       // answer in time (qinzhidaoa on X: the one picked answered 502).
       // Picking one already in the list trades their places, and
       // Alt+←/→ moves one
       const list = clsOf(d);
-      const clsName = (id) => {
-        const s = subOf(id), x = [...deciders, ...groups.models].find((y) => y.id === id);
-        return s ? `${s.name} · ${t("routing group")}` : x ? `${x.name || x.id} · ${x.providerName}` : id;
-      };
+      const clsName = classifierName;
       const chip = (id, k) => {
         const b = el("button", "rt-cond rt-cls" + (id ? " on" : ""));
         b.type = "button";
