@@ -575,7 +575,14 @@ throws the file away and reads every call shard again.
 - Before editing a file in either embed list, ask whether the change has
   to be there. If it does, say in the body that the cache rebuilds, and
   what that costs on a long history. A tidy-up there is never free.
-- Seen 1× (2026-11-27).
+- 12-06: a610e77382 paced the Routing trace (in internal/gateway) and,
+  beside it, threaded the shared settings through ledger.go's pricers
+  for a smaller saving. Its body didn't name the rebuild. It shipped in
+  v0.1.5765 to v0.1.5767 before 6d8e0e7189 put ledger.go back, so who
+  took one of them rebuilds twice. `git diff <last tag> --` the embed list
+  before pushing; a guard test that fails when the list's hash moves
+  without a line in the body would hold it.
+- Seen 2× (2026-11-27, 2026-12-06).
 
 **A full run gives the slow packages room.** `go test ./...` at the default
 10m timeout times out in internal/gateway (#2108), and under load in
@@ -1127,6 +1134,34 @@ every route and field, not only its own tests.**
   or field; `grep -n` the parity map for the route before pushing.
 - Seen 2× (2026-11-11, 2026-11-12).
 
+**When the whole suite can't run, the run picked instead covers every
+test of the path the change reaches, not the change's own words.**
+- 1dda50ce2a (12-06) asked the last try left again when slow to start
+  (`lastCut` in the gateway's walk). Every suite queue was full, so it
+  ran -race of "the FirstToken, slow-rest and group-budget tests" and
+  shipped. TestGroupSlowMemberAsksTheMemberLeftOut, in the same package,
+  walks the same group with a member resting a moment; the new cut
+  counted the slow member as the last one and asked it twice. Red on
+  all three CI jobs (#9166), and under v0.1.5768 to v0.1.5770.
+- A filter named after the new feature finds the new tests. Name the
+  tests that reach the function you changed instead (`grep -ln` its
+  callers' names in the package's tests), or run the one package
+  whole; a slow package is still cheaper than a red release.
+- Seen 1× (2026-12-06).
+
+**A fix that adds an exception to a rule tests the rule still holds
+where the exception doesn't apply, and updates the doc that states it.**
+- fc8eb2d23c (12-06, this loop's own) fixed #9166: a slow last try now
+  asks a member left out as resting a moment before it is asked again.
+  Its run covered the red test only. Nothing showed that a group's real
+  last one is still asked again on a new connection, and
+  docs/subsystems/gateway-routing.md still said the last one always is.
+  989463a953 added both, with each side broken by hand.
+- The same fix was written twice: #9166's claimant had one ready but
+  unpushed and hadn't answered the issue. A claim with work in progress
+  says so on the issue; a taker asks once more before writing its own.
+- Seen 1× (2026-12-06).
+
 **A test that bounds a process-wide counter takes the least of several
 rounds.** runtime.MemStats' TotalAlloc and Mallocs count every
 goroutine, another test's still at work included.
@@ -1329,6 +1364,14 @@ cause:
     "memory" reply was still being written, so the agent was told "its
     runner quit" (5c94454417). When two guards share one limit, the one
     that loses the race still has to say why.
+  - 12-05: the same class, filtered one test at a time. WebKit's
+    "ResizeObserver loop completed with undelivered notifications" page
+    error got an inline filter in 38 commits since 11-01 (the latest
+    41400f32d8), 61 files carry it in five spellings, ~1900 don't, and
+    about ten open issues name one test each. A window error listener
+    in the page doesn't hide it from Playwright, so the fix is one
+    shared filter or the app not causing it (#9155). Before adding a
+    filter to one test, grep how many already have it.
   - 10-28: the same on a third day. JoeyWu-tech posted a patch for
     #3568 (TestHandedOverGatewayFinishesItsStream, a real handover drop)
     on 10-25, with a reproduction and red-on-old tests. Nobody ported it
@@ -1877,6 +1920,13 @@ each one.
   settings.json couldn't be read (7d9382db2). On 10-13 #2017's patch read an
   unreadable codex-autoreset.json as "no reset spent" (e297a8ab2). When a
   shared reader is wrong, fix it, not a strict copy beside it.
+  - 12-05: keeping the last reading is right, but saying a new one came
+    back isn't. ReadUsageNow answered ok after a failed read, and the
+    near-cap gate counted the turns out on the account as in the kept
+    reading, so they had spent nothing; a turn also claimed the reading
+    before its reply told it. Turns went past a 90% cap to 92-96% on
+    ubuntu CI's race job (#9137). A caller that acts on "read again"
+    asks whether the read failed.
 - **Nothing that can block runs under a lock its reader needs** (10-06,
   10-08, 10-11, 10-13). 7cba316b9's timer went red under -race
   (a2afc1828); a fake Codex appended from two goroutines (a75de4c21).

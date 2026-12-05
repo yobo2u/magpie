@@ -37,6 +37,7 @@ import (
 	"github.com/yetone/magpie/internal/gwmw"
 	"github.com/yetone/magpie/internal/gwtool"
 	"github.com/yetone/magpie/internal/lazyre"
+	"github.com/yetone/magpie/internal/netproxy"
 	"github.com/yetone/magpie/internal/plugin"
 	"github.com/yetone/magpie/internal/pluginrt"
 	"github.com/yetone/magpie/internal/provider"
@@ -658,12 +659,20 @@ type Server struct {
 	// network is what this gateway has heard of the network (offline.go)
 	network network
 
+	// recall is the reasoning of replies with calls, for a client that
+	// sends the calls back without it (reasoning_recall.go)
+	recall reasoningRecall
+
 	mu     sync.Mutex
 	recent []Call
 	calls  uint64 // the last Call.ID given
 	// unfit remembers the endpoints each provider's models were turned away
 	// from, so every later turn goes straight to one that takes them.
 	unfit map[string]bool
+	// unfitUntil is when a mark in unfit ends, for one a relay's "no
+	// channel for now" made (markNoChannel); a mark with none is kept
+	// while magpie runs
+	unfitUntil map[string]time.Time
 	// effortsTaken is the reasoning levels each provider's model was said
 	// to take by a refusal of another (effort_clamp.go)
 	effortsTaken map[string][]string
@@ -702,6 +711,10 @@ type Server struct {
 	// held is the most prompt tokens each provider's model answered
 	// (heldOf), by provider id and model
 	held sync.Map
+	// cacheApart holds each provider's model seen counting its input
+	// apart from its cache on the Anthropic wire (cache_in_input.go), by
+	// provider id and model
+	cacheApart sync.Map
 	// codexLeads is the model each Codex conversation's own turns last
 	// went on, for its side calls to follow (codexFollowTo)
 	codexLeads codexLeads
@@ -800,6 +813,7 @@ func New() *Server {
 		// nowhere else (provider.KeepsCredentials)
 		client:        &http.Client{Transport: rpmTransport{upstreamTransport()}, CheckRedirect: provider.KeepsCredentials},
 		unfit:         make(map[string]bool),
+		unfitUntil:    make(map[string]time.Time),
 		voidRooms:     make(map[string]int),
 		subscription:  newSubscriptionBridge(),
 		sessionsSaved: make(chan struct{}),
@@ -3140,6 +3154,9 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 	// the upstream names in force for this request, read once here rather
 	// than once per place a name is looked up below
 	r = withWires(r)
+	// whose reasoning a client that doesn't keep it is given back
+	// (reasoning_recall.go)
+	r = withRecallScope(r)
 	// secrets go as placeholders and come back as they were; the log has
 	// what the vendor saw and said. plain is the body as the agent wrote
 	// it, for a request that goes only where the user said it may go
@@ -4353,6 +4370,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 	emptied := map[string]map[string]bool{} // a provider's model's accounts whose reply said nothing, this request (emptyAccounts)
 	regionAsked := map[string]int{}         // a provider's model refused for where the request came from, times this request (#5182)
 	unreachedAsked := map[string]int{}      // a way to a subscription's host that gave no reply, times this request (unreached.go)
+	lastCutDone, freshNext := false, false  // the last one left let go at FirstToken, once a request, and asked again on a new connection
 	// the subscription/model pairs an account refused as a model it doesn't
 	// serve, for the accounts whose own list lacks it to be asked next
 	// (unlistedNext); none for a request pinned to an account, a
@@ -4889,7 +4907,26 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 		// an answer of a member the group's reviewer reads is held whole
 		// for it (review.go)
 		reviewed := !pass && reviewsAfter(cands, i, reviewer)
-		hw := newHoldWriter(w, kept.sent || !pass && (!last || len(briefLeft) > 0 || len(strictLeft) > 0 || again < max(lastRetries, rateRetries) || other != nil || autoPicks(c) && repicked < 2 ||
+		// a member of a group in the group is timed by the innermost
+		// group that sets a FirstToken (#2246), else by the group asked
+		// for, which follows the default for every group when it sets none
+		firstToken := c.firstToken
+		if firstToken == 0 && isGroup {
+			firstToken = g.FirstTokenOr()
+		}
+		if c.p.FirstToken > 0 {
+			// the provider's own, in a group or not: its next key or
+			// account, or the next member, is asked (GoForceX on X)
+			firstToken = c.p.FirstToken
+		}
+		// the last one left, slow to start, is let go once at FirstToken
+		// and asked again on a connection of its own, the second time
+		// waited for (uk.jent on Discord): a stream stalled before its
+		// first token on a vendor's busy connection mostly starts at once
+		// on a new one. Not when a group's walk has less than that left
+		lastCut := firstToken > 0 && last && streams && !pass && !lastCutDone &&
+			(!isGroup || groupBudget-time.Since(walkBegan) >= time.Duration(firstToken)*time.Second)
+		hw := newHoldWriter(w, kept.sent || !pass && (!last || lastCut || len(briefLeft) > 0 || len(strictLeft) > 0 || again < max(lastRetries, rateRetries) || other != nil || autoPicks(c) && repicked < 2 ||
 			patience > 0 && rounds < replanRounds && (waitFrom.IsZero() || time.Since(waitFrom) < patience) || wantWhole || reviewed))
 		// a compaction's summary is held to its end, for a cut or an
 		// error halfway to go to the next candidate (#2274)
@@ -4953,19 +4990,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 			hw.loopLang = conversationLang(from, body)
 			hw.reloop = reloops < loopReasks && !pass
 		}
-		// a member of a group in the group is timed by the innermost
-		// group that sets a FirstToken (#2246), else by the group asked
-		// for, which follows the default for every group when it sets none
-		firstToken := c.firstToken
-		if firstToken == 0 && isGroup {
-			firstToken = g.FirstTokenOr()
-		}
-		if c.p.FirstToken > 0 {
-			// the provider's own, in a group or not: its next key or
-			// account, or the next member, is asked (GoForceX on X)
-			firstToken = c.p.FirstToken
-		}
-		if firstToken > 0 && !last && streams && !pass {
+		if firstToken > 0 && (!last || lastCut) && streams && !pass {
 			// slow to start, the next member is asked (Group.FirstToken)
 			hw.firstWait = time.Duration(firstToken) * time.Second
 			if left := groupBudget - time.Since(walkBegan); isGroup && left < hw.firstWait {
@@ -5349,6 +5374,11 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 				// at once instead of waiting in the queue (FallbackHeader)
 				ctx = withFallback(ctx)
 			}
+			if freshNext {
+				// asked again after a slow start (lastCut): not on the
+				// connection it stalled on
+				ctx, freshNext = netproxy.Fresh(ctx), false
+			}
 			hw.stop, hw.name = stop, c.p.Name
 			if magpieAsks(r) {
 				// another magpie asked: its log is told the tier this
@@ -5424,8 +5454,16 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 			}
 			if err == nil {
 				// the reply's reading has the turns come back by now
-				// (turnSpends), and its lane counts it
-				s.lanes.began(c.who())
+				// (turnSpends), and its lane counts it. A Codex reply
+				// tells it in its headers (toldReading); a reply that tells
+				// it in its stream, or no reply, is taken to have it now,
+				// as before #9137
+				claim := s.lanes.began(c.who())
+				if c.p.Account != nil && c.p.Account.Agent == "codex" {
+					ctx = withReadClaim(ctx, claim)
+				} else {
+					claim.told()
+				}
 				if onWay != nil {
 					onWay()
 					onWay = nil
@@ -5711,7 +5749,23 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 			// account (restSlow)
 			call.Status, call.Error = http.StatusGatewayTimeout, fmt.Sprintf("%s: no first token in %ds", c.p.Name, firstToken)
 			try.Status, try.Error, try.Fail = call.Status, call.Error, failSlow
-			if hw.budgeted {
+			// a member left out as resting only for a while (briefLeftOf)
+			// is asked next, as after a failure, before the last one is
+			// asked again (#9166): it is not the last one left
+			leftOut := false
+			if last && len(briefLeft) > 0 {
+				if m, more, ok := nextBrief(briefLeft, false); ok {
+					cands, briefLeft, leftOut = append(slices.Clip(cands), m), more, true
+				}
+			}
+			if lastCut && !leftOut {
+				// the last one left: asked again, once, on a connection
+				// dialled for it (netproxy.Fresh), and waited for. It
+				// doesn't rest: it is the only one there is, and one slow
+				// start is the stalled connection's as much as its own.
+				// Its vendor may bill the try let go
+				lastCutDone, freshNext = true, r.Context().Err() == nil
+			} else if hw.budgeted {
 				// cut short by the walk's budget, not slow of its own
 				// accord: nobody rests for it
 				call.Error = fmt.Sprintf("%s: no first token within the group's %ds budget", c.p.Name, int(groupBudget.Seconds()))
@@ -5722,6 +5776,10 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 			call.TTFT, call.FirstText, call.Flow, call.FirstReasoning = 0, 0, 0, 0
 			watched.attempt(call, try, c.p.ID, sent, hw, capture)
 			s.trace.update(tr, func(t *Route) { t.Tries[len(t.Tries)-1] = try })
+			if freshNext {
+				i--
+				continue
+			}
 			if hw.budgeted || isGroup && time.Since(walkBegan) >= groupBudget {
 				// the group's time is spent: no further member is asked
 				// to start after the client has given up, and the error
@@ -7134,6 +7192,14 @@ func (s *Server) attempt(w http.ResponseWriter, r *http.Request, from provider.P
 	// the tier the reply said, unknown where the vendor's word tells
 	// nothing (servedTierAt)
 	defer func() { call.Usage.Tier = servedThere(w, p, servedTierAt(p.VendorHost(), call.Usage.Tier)) }()
+	// An answer on the Anthropic wire whose input held its cache is booked
+	// with the cache counted once (cache_in_input.go). Deferred before
+	// real, so it runs after it, on the vendor's own counts.
+	defer func() {
+		if call.To == provider.Anthropic {
+			call.Usage = s.cacheOnce(p, model, from, body, call.Usage)
+		}
+	}()
 	// What a plugin estimated (Usage.Estimated, plugins#1615) went to the
 	// client with the reply; from here on the try's usage is what its
 	// vendor counted alone, for the ledger, prices, routing and every other
@@ -7533,6 +7599,15 @@ func (s *Server) forward(ctx context.Context, p provider.Provider, to provider.P
 	}
 	// the reply limit a vendor turned a larger one away over (maxoutput.go)
 	body = s.withinOutputCap(p, to, model, path, body)
+	// the reasoning a client that doesn't keep it was given with its
+	// calls, back on them (reasoning_recall.go); and this reply's
+	// remembered for the next
+	body = s.recalledReasoning(ctx, p, to, model, body)
+	defer func() {
+		if err == nil {
+			s.tapReasoning(ctx, p, to, model, body, res)
+		}
+	}()
 	if p.Flex && p.ArkFlexAt(to) {
 		// whether a try put Ark's Flex in (ark_flex.go)
 		ctx = context.WithValue(ctx, arkFlexKey{}, &arkFlexTry{})
@@ -8136,7 +8211,7 @@ func (s *Server) forwardOnce(ctx context.Context, p provider.Provider, to provid
 		res = codexDropped(res, sent)
 	}
 	// what a Codex account's reply says it has used, for its cap (#1295)
-	heardCodexLimits(p, res)
+	heardCodexLimits(ctx, p, res)
 	heardCodexTurnState(turnAcct, turnOf, res)
 	heardCodexCookies(turnAcct, req, res)
 	// and a Copilot account's sealed reasoning, kept by its tool calls
@@ -9269,7 +9344,7 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 		b, _ := io.ReadAll(io.LimitReader(res.Body, 1<<20))
 		msg := explained(p, model, res, b)
 		if s.noChannelElsewhere(p, model, proto, res.StatusCode, b) {
-			s.markUnfit(p.ID, model, proto)
+			s.markNoChannel(p.ID, model, proto)
 			u.RequestID = ""
 			return res.StatusCode, msg, false
 		}
@@ -9483,6 +9558,9 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 	var heldTail []byte
 	holdTail := false
 	var heldBody []byte
+	// a message_start that counts no prompt tells the request's estimate
+	// (start_usage.go): Grok Build reads the prompt from it alone
+	fill := startFillFor(proto, sse && gather == nil, body)
 	write := func(b []byte) (int, error) {
 		if wholeHold {
 			if len(heldBody)+len(b) <= 8<<20 {
@@ -9510,7 +9588,11 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 		i := bytes.LastIndexByte(pending, '\n')
 		var err error
 		if i >= 0 {
-			_, err = w.Write(pending[:i+1])
+			lines := pending[:i+1]
+			if fill != nil {
+				lines = fill.lines(lines)
+			}
+			_, err = w.Write(lines)
 			pending = pending[i+1:]
 			atLine = true
 		}
@@ -10059,15 +10141,48 @@ func (s *Server) markAPI(providerID string, proto provider.Protocol, status int,
 
 // fits reports whether the provider hasn't turned model away from proto.
 func (s *Server) fits(providerID, model string, proto provider.Protocol) bool {
+	key := providerID + "\x00" + model + "\x00" + string(proto)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return !s.unfit[providerID+"\x00"+model+"\x00"+string(proto)]
+	if until, ok := s.unfitUntil[key]; ok && !time.Now().Before(until) {
+		delete(s.unfit, key)
+		delete(s.unfitUntil, key)
+	}
+	return !s.unfit[key]
 }
 
 func (s *Server) markUnfit(providerID, model string, proto provider.Protocol) {
+	key := providerID + "\x00" + model + "\x00" + string(proto)
 	s.mu.Lock()
-	s.unfit[providerID+"\x00"+model+"\x00"+string(proto)] = true
+	s.unfit[key] = true
+	delete(s.unfitUntil, key)
 	s.mu.Unlock()
+}
+
+// noChannelKeep is how long a relay's "no channel" for a model on one API
+// keeps it off that API (catalog.NoChannel, noChannelElsewhere).
+const noChannelKeep = 5 * time.Minute
+
+// markNoChannel marks model unfit on proto for noChannelKeep. New API's
+// 503 "暂无可用渠道" is a channel's state for now as often as an API with
+// no channel for the model: senlinzhiyan's relay had none for
+// claude-opus-5-5 for a minute, and every Opus turn after went to its
+// Gemini URL, which answered 500 "not implemented", for 12 hours until
+// magpie restarted (#9076). Asked there again after a while, a relay with
+// no channel there for good says so again and costs one ask. A mark kept
+// for good (a wrong endpoint) stays so.
+func (s *Server) markNoChannel(providerID, model string, proto provider.Protocol) {
+	key := providerID + "\x00" + model + "\x00" + string(proto)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ends := s.unfitUntil[key]; s.unfit[key] && !ends {
+		return
+	}
+	if s.unfitUntil == nil {
+		s.unfitUntil = make(map[string]time.Time)
+	}
+	s.unfit[key] = true
+	s.unfitUntil[key] = time.Now().Add(noChannelKeep)
 }
 
 // usable lists the protocols p speaks that model is served on, as far as
@@ -10823,10 +10938,13 @@ func (s *Server) forwardTranslated(ctx context.Context, p provider.Provider, to 
 		// cache, not because the model needs it: a model the vendor doesn't
 		// serve on it (404) is asked on Chat, as before #1578
 		cacheOnly := to == provider.Responses && res.StatusCode == http.StatusNotFound && p.ResponsesTellsCache()
-		if !cacheOnly && !wrongEndpoint(res.StatusCode, b) && !s.noChannelElsewhere(p, model, to, res.StatusCode, b) {
+		if cacheOnly || wrongEndpoint(res.StatusCode, b) {
+			s.markUnfit(p.ID, model, to)
+		} else if s.noChannelElsewhere(p, model, to, res.StatusCode, b) {
+			s.markNoChannel(p.ID, model, to)
+		} else {
 			return res, to, nil
 		}
-		s.markUnfit(p.ID, model, to)
 		s.markAPI(p.ID, to, res.StatusCode, b)
 		next := s.usable(p, model)
 		if len(next) == 0 {
@@ -12281,7 +12399,7 @@ func makeEncoder(proto provider.Protocol, w *sseWriter, r *Request) streamEncode
 	case provider.Gemini:
 		return &geminiEncoder{w: w, model: model}
 	}
-	return &anthropicEncoder{w: w, model: model}
+	return &anthropicEncoder{w: w, model: model, req: r}
 }
 
 func render(proto provider.Protocol, res Result, r *Request) []byte {
