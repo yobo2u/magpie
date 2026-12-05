@@ -28,7 +28,7 @@ import (
 // written.
 var Keys = []string{
 	// Appearance
-	"theme", "contrast", "accent", "colorblind", "reduceMotion", "noBird", "lang", "uiFont", "codeFont",
+	"theme", "contrast", "accent", "colorblind", "reduceMotion", "noBird", "noSavings", "lang", "uiFont", "codeFont",
 	// the tray, the Dock and this computer
 	"tray", "dock", "dockWindow", "dockNever", "lightweight", "gpuRendering", "keepAwake", "keepAwakeDisplay",
 	"noWSLAgents", "sessionTerminal", "signInLinkOnly", "quitNoAsk", "restoreOnQuit", "name",
@@ -289,6 +289,17 @@ func Merge(body []byte, cur settings.Settings, web bool) (settings.Settings, err
 	// nor whether the loading bird is kept off
 	if _, sent := fields["noBird"]; !sent {
 		in.NoBird = cur.NoBird
+	}
+	// nor whether what the routing groups saved is shown; and its small
+	// cards, which their × keeps away on their own (savings), come back
+	// when it is turned On
+	if _, sent := fields["noSavings"]; !sent {
+		in.NoSavings = cur.NoSavings
+	}
+	if _, sent := fields["noSavings"]; sent && !in.NoSavings {
+		in.NoSavingsCard = false
+	} else {
+		in.NoSavingsCard = cur.NoSavingsCard
 	}
 	// nor whether a Quit asks first while agents go through magpie
 	// (zhujiu on Discord), which the Quit question sets too

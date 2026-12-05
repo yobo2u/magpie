@@ -21,6 +21,7 @@ func TestSettingsSaveKeepsCorruptFile(t *testing.T) {
 		{"/api/settings", `{"theme":"light"}`},
 		{"/api/settings/quota-left", `{"on":true}`},
 		{"/api/settings/panel-art", `{"hidden":true}`},
+		{"/api/settings/savings", `{"on":false}`},
 	} {
 		t.Run(tc.path, func(t *testing.T) {
 			h := t.TempDir()
@@ -171,6 +172,7 @@ func TestSettingsSaveKeepsWhatItDoesNotSend(t *testing.T) {
 		RequestArchiveMB:     2048,
 		GatewayConversations: true,
 		QuotaLeft:            true,
+		NoSavings:            true,
 		UsageOrder:           []string{"kimi", "codex"},
 		PluginPageOrder:      []string{"plugin-b", "plugin-a"},
 		PanelUsageHidden:     []string{"deepseek"},
@@ -293,6 +295,7 @@ func TestSettingsSaveKeepsWhatItDoesNotSend(t *testing.T) {
 	// the Routing groups page's defaults for every group (groups/defaults)
 	was.GroupSink, was.GroupFirstToken, was.GroupPatience = true, 30, 120
 	was.ConciseOutput = true // Settings › Models › Replies' Concise output, drawn by the gateway settings plugin, sent by its own row alone
+	was.NoSavingsCard = true // a small savings card's ×, settings/savings
 	if err := settings.Save(was); err != nil {
 		t.Fatal(err)
 	}

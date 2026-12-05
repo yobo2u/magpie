@@ -2252,6 +2252,15 @@ may ban the account, as Command Code's does, and asks nothing of the backend
 until "Sign in anyway"; the click moves nothing, no left-border accent.
 English and Chinese, Chromium and WebKit.
 
+`signin-proxy-first.test.cjs` checks Claude's Add another account asks
+where, with the proxy and its Test, before anything starts (YaCo on
+Discord): a proxy picked or typed there is kept and nothing is posted, Test
+sends `{choice}` to `/api/proxies/test` and says what it found, a dead
+proxy's line says the sign-in won't go direct in its place, and Sign in on
+this computer then starts once through the picked proxy. Every language,
+Chromium and WebKit, 900 and 380 wide; `MAGPIE_ASSETS` selects older assets
+to see it fail.
+
 `claude-usage-asked.test.cjs` checks a Claude account's usage is only asked
 for when the reader opens Usage or presses Refresh (the header's, the only
 one since #486): opening the page and Refresh load `usage/quotas?asked=1`, the timed reload and the window coming
@@ -2562,7 +2571,11 @@ its readings as a line, the least-squares line since the last top-up dashed
 on to zero, "Runs out in 3d at this pace" and the spend a day, a click (or
 Enter) enlarging the plot and another taking it back without moving the
 page, no curve for a key of one reading, and the allowances' Off taking it
-away, in Chinese and English, light and dark.
+away, in Chinese and English, light and dark. A balance read at zero or
+below (nb5p on Discord: ¥-0.03 said to run out in 2 days) says "Used up"
+with its spend a day and no dashes past now, even with a runsOut sent, in
+all five languages at 900px and 380px; `MAGPIE_ASSETS` selects older
+assets to see it fail.
 
 `segs-contrast.test.cjs` reads every Off / On control on Settings › Privacy
 (big_yooooo on X: in the dark theme the chosen side couldn't be told from

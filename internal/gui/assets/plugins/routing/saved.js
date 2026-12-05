@@ -80,6 +80,18 @@
       .finally(() => { delete flights[p]; }));
   }
   const seen = () => !document.hidden;
+  // off: Settings' Routing savings is off, or a small card's × turned it
+  // off (chen on Discord, 12-04): none of the three is drawn, nor read for
+  // (settings.NoSavings: put on the page's root here from boot.js, before
+  // anything is drawn or read, and by sync below; not in theme.js, which
+  // is core script at its size budget)
+  if (window.bootPrefs?.noSavings) document.documentElement.dataset.savings = "off";
+  const off = () => document.documentElement.dataset.savings === "off";
+  // cardOff: a small card's × kept the small cards away, the sidebar's
+  // and the tray line, and left the Routing groups page's panel be (chen,
+  // 12-05; settings.NoSavingsCard, on the root as savings is)
+  if (window.bootPrefs?.noSavingsCard) document.documentElement.dataset.savingsCard = "off";
+  const cardOff = () => document.documentElement.dataset.savingsCard === "off";
   function draw() {
     drawSide();
     drawPanel();
@@ -110,53 +122,94 @@
     return s;
   }
 
+  // ---------- a small card's × ----------
+  // a faint × at the card's top right, there while the pointer is over it
+  // or focus is in it, and always on a touch screen (routing.css): it
+  // hides the small cards alone, the Routing groups page's panel kept
+  // (chen, 12-05), and the status line says where they come back
+  function closer(box) {
+    const x = el("button", "icon sv-x");
+    x.type = "button";
+    x.title = t("Hide");
+    x.setAttribute("aria-label", t("Hide"));
+    x.append(svg(CROSS, 12));
+    x.onclick = async (e) => {
+      e.stopPropagation();
+      box.hidden = true;
+      window.fit?.();
+      try {
+        prefs = await writingPrefs(api("settings/savings", { card: false }));
+        state.settings = prefs;
+      } catch (err) {
+        box.hidden = false;
+        window.fit?.();
+        statusTErr(err);
+        return;
+      }
+      sync();
+      status(t("Card hidden; Routing savings in Settings › General brings it back"), "ok", 6000);
+    };
+    return x;
+  }
+
   // ---------- the window's sidebar ----------
-  // at the top of its foot, over Settings: seen beside every page. The
-  // card opens Routing groups (a button under it all, the card's size);
-  // the chevron in its top row folds it to that row, the sum and the
-  // percent beside the label, kept across starts (magpie.savedSideFolded)
-  let side = null, sideFolded = false, sideFold = null;
+  // at the top of its foot, over Settings: seen beside every page. A
+  // press anywhere on the card but its × folds it to a row of the sum
+  // and the percent, and opens it again (chen on
+  // Discord, 12-05: the × had come to lie over the fold's chevron, so a
+  // folded card couldn't be opened): a button under it all, the card's
+  // size, its chevron only a sign of which way it goes. Kept across
+  // starts (magpie.savedSideFolded). The card and its × sit side by side
+  // in a box, the × on the card's corner, out of its rows
+  let side = null, sideBox = null, sideFolded = false, sideChev = null;
   try { sideFolded = localStorage.getItem("magpie.savedSideFolded") === "1"; } catch {}
   function drawSide() {
     if (mode !== "window") return;
     const foot = $("#side .side-foot");
     if (!foot) return;
     const s = got[period];
-    if (!worth(s)) {
-      if (side) side.hidden = true;
+    if (!worth(s) || off() || cardOff()) {
+      if (sideBox) sideBox.hidden = true;
       return;
     }
     if (!side) {
+      sideBox = el("div", "sv-box sv-sidebox");
+      sideBox.dataset.feature = "routing groups";
       side = el("div", "sv-side");
-      side.dataset.feature = "routing groups";
       const go = el("button", "sv-go");
       go.type = "button";
-      go.onclick = async (e) => {
-        e.currentTarget.blur();
-        await window.show("groups");
-      };
-      side.go = go;
-      sideFold = folder(() => sideFolded, () => {
+      go.onclick = (e) => {
         sideFolded = !sideFolded;
         try { sideFolded ? localStorage.setItem("magpie.savedSideFolded", "1") : localStorage.removeItem("magpie.savedSideFolded"); } catch {}
         glide(side, sideFolded, drawSide);
-      });
-      foot.append(side);
+        // a key keeps focus on the card; a pointer leaves none behind
+        if (e.detail === 0) go.focus({ preventScroll: true });
+        else go.blur();
+      };
+      side.go = go;
+      sideChev = el("span", "sv-fold");
+      sideChev.setAttribute("aria-hidden", "true");
+      sideChev.append(svg(CHEV, 14));
+      sideBox.append(side, closer(sideBox));
+      foot.append(sideBox);
     }
-    side.hidden = false;
+    sideBox.hidden = false;
     side.classList.toggle("folded", sideFolded);
     side.title = why(s);
     const sum = roll(el("span", "sv-v"), "side", savedOf(s));
     sum.dataset.m = "sum";
     side.go.setAttribute("aria-label", t("Saved by routing") + " " + money(savedOf(s)) + ", " + t("{pct}% less", { pct: pctOf(s) }) + " · " + periodWord(period));
+    side.go.setAttribute("aria-expanded", String(!sideFolded));
     const head = el("div", "sv-head");
-    head.append(el("span", "sv-k", t("Saved by routing")));
+    // folded, the row is the figures: the sidebar has no room for the
+    // label beside them (it was cut to its first letter), and the card's
+    // name and tooltip say it
     if (sideFolded) {
-      head.append(sum, pctTag("sv-pct", s), el("span", "grow"), sideFold.say());
+      head.append(sum, pctTag("sv-pct", s), sideChev);
       side.replaceChildren(head, side.go);
       return;
     }
-    head.append(el("span", "grow"), sideFold.say());
+    head.append(el("span", "sv-k", t("Saved by routing")), sideChev);
     const sub = el("span", "sv-sub");
     sub.append(pctTag("", s), " · " + periodWord(period));
     side.replaceChildren(head, sum, sub, spark(s.days || []), side.go);
@@ -164,29 +217,31 @@
 
   // ---------- the tray panel ----------
   // a line over every tab, opening the window's Routing groups
-  let strip = null;
+  let strip = null, stripBox = null;
   function drawPanel() {
     if (mode !== "panel") return;
     const v = $("#view-agents");
     if (!v) return;
     const s = got[period];
-    const was = strip && !strip.hidden;
-    if (!worth(s)) {
-      if (strip) strip.hidden = true;
+    const was = stripBox && !stripBox.hidden;
+    if (!worth(s) || off() || cardOff()) {
+      if (stripBox) stripBox.hidden = true;
       if (was) window.fit?.();
       return;
     }
     if (!strip) {
+      stripBox = el("div", "sv-box sv-stripbox");
+      stripBox.dataset.feature = "routing groups";
       strip = el("button", "sv-strip");
       strip.type = "button";
-      strip.dataset.feature = "routing groups";
       strip.onclick = (e) => {
         e.currentTarget.blur();
         api("window/main?" + new URLSearchParams({ view: "groups" }), {});
       };
-      v.prepend(strip);
+      stripBox.append(strip, closer(stripBox));
+      v.prepend(stripBox);
     }
-    strip.hidden = false;
+    stripBox.hidden = false;
     // the period in its tooltip: a tray panel is too narrow to say it whole
     strip.title = periodWord(period) + "\n" + why(s);
     strip.replaceChildren(el("span", "sv-k", t("Saved by routing")), el("span", "grow"), roll(el("span", "sv-v"), "panel", savedOf(s)), el("b", "sv-pct", t("{pct}% less", { pct: pctOf(s) })), svg(CHEV_R, 12));
@@ -208,7 +263,7 @@
     hero.hidden = true;
     // the page shown again draws it, and asks if a minute has gone by
     const v = $("#view-groups");
-    if (v) new MutationObserver(() => { if (groupsShown()) { drawHero(); tick(); } }).observe(v, { attributes: true, attributeFilter: ["hidden"] });
+    if (v) new MutationObserver(() => { if (groupsShown()) { sync(); drawHero(); tick(); } }).observe(v, { attributes: true, attributeFilter: ["hidden"] });
     return hero;
   }
   window.routingSavedHero = heroBox;
@@ -314,7 +369,10 @@
     const old = [...card.children].filter((n) => n !== top0 && !n.matches(".sv-go"));
     redraw();
     const top = card.firstElementChild, ms = folding ? 200 : 260;
-    const kept = (n) => n.matches(".sv-k, .sv-fold, .grow, [data-m]");
+    // the label stays where both rows have it (the page's card); the
+    // sidebar's folded row has none, so there it fades
+    const label = !!(top0?.querySelector(":scope > .sv-k") && top?.querySelector(":scope > .sv-k"));
+    const kept = (n) => n.matches(".sv-fold, .grow, [data-m]") || (label && n.matches(".sv-k"));
     const fadeIn = (n, delay = 0) => n.animate([{ opacity: 0 }, { opacity: 1 }], { duration: ms, delay, easing: EASE, fill: "backwards" });
     const anims = [];
     // what comes: the new row's own parts (the periods, Share) and,
@@ -411,7 +469,7 @@
     const s = got[period];
     // nothing said until a period read saved something; then a period
     // being read, or one that saved nothing, keeps the place and says so
-    hero.hidden = !PERIODS.some(([id]) => worth(got[id]));
+    hero.hidden = off() || !PERIODS.some(([id]) => worth(got[id]));
     if (hero.hidden) return;
     hero.classList.toggle("folded", folded);
     const top = el("div", "sv-top");
@@ -469,15 +527,24 @@
       const trend = spark(Array.isArray(g.daily) ? ofGroup(g) : []);
       trend.classList.add("sv-gspark");
       row.append(el("span", "sv-gname", g.name || g.id), el("span", "grow"), trend, el("span", "sv-gsaved", money(savedOf(g))), el("span", "sv-gpct", t("{pct}% less", { pct: pctOf(g) })));
-      // the chart over it shows the group's own days; again, every group's
+      // the chart over it shows the group's own days, and how its figure
+      // was worked out unfolds under it (proof.js); again, every group's
       // (a key's press keeps its place on the row drawn again)
       row.onclick = (e) => {
+        const was = focus;
         focus = on ? null : g.id;
         drawHero();
+        window.savedProof?.moved(hero, period, was, focus);
         if (e.detail === 0) hero.querySelector(`.sv-group[data-id="${CSS.escape(g.id)}"]`)?.focus({ preventScroll: true });
       };
       row.style.setProperty("--i", list.childElementCount);
       list.append(row);
+      const proof = window.savedProof && on ? window.savedProof.box(g, period) : null;
+      if (window.savedProof) row.setAttribute("aria-expanded", String(!!proof));
+      if (proof) {
+        row.setAttribute("aria-controls", proof.id);
+        list.append(proof);
+      }
     }
     const graph = chart(days, readout), key = period + "\n" + (fg ? fg.id : "");
     if (key !== drawn) graph.classList.add("sweep");
@@ -492,9 +559,32 @@
   // ---------- when to read ----------
   const groupsShown = () => mode === "window" && !$("#view-groups")?.hidden;
   function tick(force) {
-    if (!seen() || (typeof featuresOff !== "undefined" && (featuresOff.has("routing") || featuresOff.has("groups")))) return;
+    sync();
+    // with the small cards away, only the Routing groups page shows it
+    if (!seen() || off() || (cardOff() && !groupsShown()) || (typeof featuresOff !== "undefined" && (featuresOff.has("routing") || featuresOff.has("groups")))) return;
     read(period, force).catch(() => {});
   }
+  // sync: Routing savings as the settings this view last read say
+  // (settings.NoSavings, Settings › General's, and NoSavingsCard, a small
+  // card's ×, here or in another window or browser): the page's root
+  // marked, the widgets drawn again or hidden, and read for at once when
+  // they come back. Settings › General calls it as its save lands, and a
+  // tick, a focus and the groups page shown again look; app.js has no
+  // part in it (its size budget)
+  function sync() {
+    // none until a state is read (applyPrefs.painted): till then the
+    // root is as boot.js said
+    const s = typeof applyPrefs === "function" && applyPrefs.painted ? state.settings : null;
+    if (!s || (!!s.noSavings === off() && !!s.noSavingsCard === cardOff())) return;
+    const root = document.documentElement.dataset;
+    if (s.noSavings) root.savings = "off";
+    else delete root.savings;
+    if (s.noSavingsCard) root.savingsCard = "off";
+    else delete root.savingsCard;
+    draw();
+    if (!off()) tick(true);
+  }
+  window.routingSavedShown = sync;
   if (mode === "window" || mode === "panel") {
     // a moment after the window opens, as the gateway's line at the foot is
     setTimeout(() => tick(), 800);
