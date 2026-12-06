@@ -415,7 +415,8 @@ export const FakePlugin = async ({ client, magpie }) => ({
         // a plugin to feature-detect (magpie.cardActions)
         actions: magpie?.cardActions === true && (process.env.FAKE_ACTIONS || process.env.FAKE_ACTIONS_LIST)
           ? [
-              { id: "use-reset", label: "  Use a banked reset  ", confirm: "Spends one of " + a.accountId + "'s banked resets." },
+              { id: "use-reset", label: "  Use a banked reset  ", confirm: "Spends one of " + a.accountId + "'s banked resets.",
+                labels: { zh: "用一张重置卡", "": "none", de: "  ", ja: 7 }, confirms: { zh: "用掉 " + a.accountId + " 的一张重置卡。" } },
               { id: "Bad ID!", label: "bad" },
               { id: "top-up", label: "Top up" },
               { id: "nolabel" },
@@ -477,7 +478,7 @@ export const FakePlugin = async ({ client, magpie }) => ({
             if (id === "boom") throw new Error("FakeCo's resets are down")
             if (id === "top-up") return { url: "https://fake.example/top-up?acct=" + encodeURIComponent(a.accountId ?? "") }
             if (id === "plain") return { message: "opened", url: "http://fake.example/plain" }
-            return { message: "used one; " + "y".repeat(400) }
+            return { message: "used one; " + "y".repeat(400), messages: { zh: "已用一张；" + "y".repeat(400), ja: "" } }
           },
         }
       : {}),
@@ -644,6 +645,10 @@ export const FakePlugin = async ({ client, magpie }) => ({
         // Command Code's Go and ZCode do
         if (r === null && process.env.FAKE_MODELS_THROW === "own")
           return { "fake-1": { ...p.models["fake-1"] }, [Symbol.for("magpie.fellBack")]: true }
+        // "why": and says why beside the mark, as agy-cli does; $FAKE_WHY
+        // is what it says ("" or none: nothing)
+        if (r === null && process.env.FAKE_MODELS_THROW === "why")
+          return { "fake-1": { ...p.models["fake-1"] }, [Symbol.for("magpie.fellBack")]: true, [Symbol.for("magpie.fellBackWhy")]: process.env.FAKE_WHY }
         if (r) p.models["fake-" + r] = { ...p.models["fake-1"], id: "fake-" + r, name: r }
       }
       return p.models

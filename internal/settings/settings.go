@@ -97,6 +97,12 @@ type Settings struct {
 	// Routing savings turned On clears it. Before it, the × set
 	// NoSavings, and a settings.json from then keeps both away.
 	NoSavingsCard bool `json:"noSavingsCard,omitempty"`
+	// NoSavingsPanel keeps the Routing groups page's panel of it away and
+	// leaves the small cards as they are: the panel's Hide (chen, 12-06,
+	// who wanted the page's panel gone on its own). Set by
+	// /api/settings/savings only; Routing savings turned On clears it, as
+	// it does NoSavingsCard.
+	NoSavingsPanel bool `json:"noSavingsPanel,omitempty"`
 	// Contrast is Increase contrast, as the system's: darker text, edges
 	// that read at 3:1 and plainer selection, for low vision
 	// (usrname1833 on Discord). "" follows the system's
@@ -1324,6 +1330,10 @@ type Settings struct {
 	// the platform's stack (or Omarchy's). Sync never replaces them.
 	UIFont   *fonts.Face `json:"uiFont,omitempty"`
 	CodeFont *fonts.Face `json:"codeFont,omitempty"`
+	// FallbackFont is an installed family drawn after both of them, for
+	// what they lack: a Nerd Font's icons in an agent's session title,
+	// while Chinese keeps its own font (oceanpku on X). "" adds none.
+	FallbackFont string `json:"fallbackFont,omitempty"`
 	// How the agents are listed, by agent id. AgentOrder comes first, as
 	// ordered; an agent it doesn't name (one installed since) follows in
 	// magpie's own order. A hidden agent is folded away at the bottom of the
@@ -1350,6 +1360,10 @@ type Settings struct {
 	// not in the browser, so it holds over an update (a Docker image
 	// pulled again on the same /config) and in another browser.
 	PluginPagesFolded bool `json:"pluginPagesFolded,omitempty"`
+	// NavFolded are the sidebar's other groups folded under their
+	// headings, by name: work, models, insights, extend (chen in #help,
+	// 12-06). Kept here for the same reason; Plugins' stays above.
+	NavFolded []string `json:"navFolded,omitempty"`
 	// ProviderGroups are the groups the user made on the Providers page to
 	// tidy a long list (#7230), each folded or open as it was left. They
 	// change how that page shows the list and nothing else: routing, the
@@ -1357,6 +1371,13 @@ type Settings struct {
 	// Kept here, not in the browser, so every browser (Docker's GUI opened
 	// from several) and a new image on the same /config show them alike.
 	ProviderGroups []ProviderGroup `json:"providerGroups,omitempty"`
+	// ProviderUngroupedAt is where that page draws the providers in none
+	// of ProviderGroups, under their own Ungrouped header, while there are
+	// groups (chen on Discord): after this many groups, or after them all
+	// when unset, which is where it starts and where a new group goes
+	// above it. ProviderUngroupedFolded is that header folded.
+	ProviderUngroupedAt     *int `json:"providerUngroupedAt,omitempty"`
+	ProviderUngroupedFolded bool `json:"providerUngroupedFolded,omitempty"`
 	// PanelUsageHidden are the subscriptions, by provider id, that the tray
 	// panel's Allowances tab leaves out (H20 on Discord). It is what the
 	// panel shows, nothing more: routing, caps, the Usage page and the menu
@@ -2291,7 +2312,7 @@ func (s *Settings) KeepOwn(cur Settings) {
 	s.GatewayConversations = cur.GatewayConversations
 	s.GatewayKeepDays, s.GatewayKeepMB = cur.GatewayKeepDays, cur.GatewayKeepMB
 	s.SessionReads = cur.SessionReads
-	s.UIFont, s.CodeFont = cur.UIFont, cur.CodeFont
+	s.UIFont, s.CodeFont, s.FallbackFont = cur.UIFont, cur.CodeFont, cur.FallbackFont
 	s.Window, s.Proxy, s.Port, s.Dock, s.DockWindow, s.Lightweight = cur.Window, cur.Proxy, cur.Port, cur.Dock, cur.DockWindow, cur.Lightweight
 	s.GPURendering = cur.GPURendering
 	s.DockNever, s.DockSettled = cur.DockNever, cur.DockSettled
@@ -3196,6 +3217,9 @@ func saveOwn(s Settings, recording, reads bool) error {
 		if err := fonts.Validate(choice); err != nil {
 			return err
 		}
+	}
+	if err := fonts.ValidateFamily(s.FallbackFont); err != nil {
+		return err
 	}
 	if !slices.Contains(Currencies, s.Currency) {
 		return fmt.Errorf("currency must be one of %v, not %q", Currencies, s.Currency)

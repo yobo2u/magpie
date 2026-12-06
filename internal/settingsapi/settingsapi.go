@@ -28,7 +28,7 @@ import (
 // written.
 var Keys = []string{
 	// Appearance
-	"theme", "contrast", "accent", "colorblind", "reduceMotion", "noBird", "noSavings", "lang", "uiFont", "codeFont",
+	"theme", "contrast", "accent", "colorblind", "reduceMotion", "noBird", "noSavings", "lang", "uiFont", "codeFont", "fallbackFont",
 	// the tray, the Dock and this computer
 	"tray", "dock", "dockWindow", "dockNever", "lightweight", "gpuRendering", "keepAwake", "keepAwakeDisplay",
 	"noWSLAgents", "sessionTerminal", "signInLinkOnly", "quitNoAsk", "restoreOnQuit", "name",
@@ -183,6 +183,9 @@ func Merge(body []byte, cur settings.Settings, web bool) (settings.Settings, err
 	if _, sent := fields["codeFont"]; !sent || web {
 		in.CodeFont = cur.CodeFont
 	}
+	if _, sent := fields["fallbackFont"]; !sent || web {
+		in.FallbackFont = cur.FallbackFont
+	}
 	// and pages from before it do not send how often a refusal is asked
 	// again, which null sets back to every one left
 	if _, sent := fields["refusalRetries"]; !sent {
@@ -295,15 +298,16 @@ func Merge(body []byte, cur settings.Settings, web bool) (settings.Settings, err
 		in.NoBird = cur.NoBird
 	}
 	// nor whether what the routing groups saved is shown; and its small
-	// cards, which their × keeps away on their own (savings), come back
-	// when it is turned On
+	// cards, which their × keeps away on their own (savings), and the
+	// Routing groups page's panel, which its Hide does, come back when it
+	// is turned On
 	if _, sent := fields["noSavings"]; !sent {
 		in.NoSavings = cur.NoSavings
 	}
 	if _, sent := fields["noSavings"]; sent && !in.NoSavings {
-		in.NoSavingsCard = false
+		in.NoSavingsCard, in.NoSavingsPanel = false, false
 	} else {
-		in.NoSavingsCard = cur.NoSavingsCard
+		in.NoSavingsCard, in.NoSavingsPanel = cur.NoSavingsCard, cur.NoSavingsPanel
 	}
 	// nor whether a Quit asks first while agents go through magpie
 	// (zhujiu on Discord), which the Quit question sets too
@@ -431,8 +435,11 @@ func Merge(body []byte, cur settings.Settings, web bool) (settings.Settings, err
 	in.PageReader = cur.PageReader               // and this (page-reader)
 	in.UsageOrder = cur.UsageOrder               // the Usage page's, dragged there
 	in.PluginPageOrder = cur.PluginPageOrder     // the sidebar plugin pages, dragged there
-	in.PluginPagesFolded = cur.PluginPagesFolded // and folded under their heading (plugin-pages/fold)
+	in.PluginPagesFolded = cur.PluginPagesFolded // and folded under their heading (nav/fold)
+	in.NavFolded = cur.NavFolded                 // the sidebar's other groups folded (nav/fold)
 	in.ProviderGroups = cur.ProviderGroups       // the Providers page's own groups (providers/groups)
+	// and where its Ungrouped goes among them, folded or not (the same route)
+	in.ProviderUngroupedAt, in.ProviderUngroupedFolded = cur.ProviderUngroupedAt, cur.ProviderUngroupedFolded
 	// and what the tray panel's Allowances tab leaves out, set there
 	in.PanelUsageHidden = cur.PanelUsageHidden
 	// and the clients the Usage page's Agents list leaves out, set there

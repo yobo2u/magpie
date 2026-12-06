@@ -1222,8 +1222,12 @@ const menuCount = (a) => Math.min(a.models.shown, a.models.menu || 1 / 0);
 // the menu of one of them alone (agent.MenuIn: Paseo's Claude Code),
 // which it may have off; the others it runs connect on their own rows
 // (BoYanZh, #9088: Paseo's Codex menu had none of the 215 it counted).
+// Paseo hands those models to the Claude Code here, which answers /login
+// for them until it is on magpie too (menuConnect; BoYanZh on Discord).
 function menuInSaid(a) {
-  const s = [t(a.menuOff ? "{menu} is off in {agent} · turn it on there to use magpie's {n} models" : "Connected · {n} models in {agent}'s {menu} model menu", { n: menuCount(a), agent: a.name, menu: a.menuIn })];
+  const v = { n: menuCount(a), agent: a.name, menu: a.menuIn };
+  const s = [t(a.menuOff ? "{menu} is off in {agent} · turn it on there to use magpie's {n} models" : a.menuConnect ? "Connect {menu} to magpie first · until then the models in {agent}'s {menu} menu answer /login" : "Connected · {n} models in {agent}'s {menu} model menu", v)];
+  if (a.menuOff && a.menuConnect) s.push(t("connect {menu} to magpie too", v));
   // a WSL distro's Paseo runs that distro's Codex
   const w = a.id.slice(kindOf(a).length);
   for (const id of RUNS_ON_OWN[kindOf(a)] || []) {
@@ -1285,29 +1289,36 @@ function connectSwitch(a) {
     e.stopPropagation();
     if (a.wired) { askDisconnect(a); return; }
     if (s.disabled) return;
-    s.disabled = true;
     s.classList.add("on");
-    try {
-      state = await api("agents/connect/" + a.id, {});
-      renderAgents();
-      const msg = connectedSaid(a, state.connected);
-      saidOk(msg, msg !== t("{agent} is connected to magpie", { agent: a.name }) ? 7000 : undefined);
-    } catch (err) {
-      s.disabled = false;
-      s.classList.remove("on");
-      // every model taken out of its list: the Pick that puts one back is
-      // in a connected agent's row only, so its list opens here (塔哥 on
-      // Discord: Grok Build, all hidden, then switched off, couldn't be
-      // connected again)
-      if (err.code === "all_hidden") {
-        noneLeft(a);
-        openAgentModels(a, s, e);
-        return;
-      }
-      status(t(err.message), "err");
-    }
+    await connectNow(a, s, e, () => s.classList.remove("on"));
   };
   return s;
+}
+
+// connectNow: an agent's switch turned on (agents/connect), from the
+// switch or another row's button (Paseo's for its Claude Code); undo
+// puts the control back when it fails
+async function connectNow(a, at, e, undo) {
+  at.disabled = true;
+  try {
+    state = await api("agents/connect/" + a.id, {});
+    renderAgents();
+    const msg = connectedSaid(a, state.connected);
+    saidOk(msg, msg !== t("{agent} is connected to magpie", { agent: a.name }) ? 7000 : undefined);
+  } catch (err) {
+    at.disabled = false;
+    undo?.();
+    // every model taken out of its list: the Pick that puts one back is
+    // in a connected agent's row only, so its list opens here (塔哥 on
+    // Discord: Grok Build, all hidden, then switched off, couldn't be
+    // connected again)
+    if (err.code === "all_hidden") {
+      noneLeft(a);
+      openAgentModels(a, at, e);
+      return;
+    }
+    status(t(err.message), "err");
+  }
 }
 
 // ---------- 「接入」 in the window: does the agent go through magpie ----------
@@ -1545,9 +1556,17 @@ function connectLine(a, kind) {
   if (runs) { say(t("Connected · switches on and off with {agents}, which it runs", runs)); return line; }
   const at = PICKS_IN[kindOf(a)];
   if (menuFromList(a)) {
-    say(connectSaid(a), a.menuOff ? "wait" : "");
+    say(connectSaid(a), a.menuOff || a.menuConnect ? "wait" : "");
     // which menu, and what to do, wrap rather than being cut
     if (a.menuIn) line.classList.add("why");
+    // that agent's own connect, never done for it (menuConnect)
+    const o = a.menuConnect && state.agents.find((x) => x.id === a.menuConnect);
+    if (o) {
+      const go = el("button", "ag-quiet accent", t("Connect {agent}", { agent: o.name }));
+      go.type = "button";
+      go.onclick = (e) => { e.stopPropagation(); connectNow(o, go, e); };
+      line.append(go);
+    }
   } else if (kindOf(a) === "claude") say(t("Connected · switch the opus · sonnet · haiku tiers in /model"));
   else if (NO_PICKER.has(kindOf(a).split("#")[0])) say(t("Connected · starts on the model picked here")); else if (at && a.models) say(t("Connected · {n} models in {agent}'s {cmd}", { n: a.models.shown, agent: a.name, cmd: at }));
   else say(connectSaid(a));
@@ -3138,6 +3157,15 @@ function dragListen(handle, move, finish) {
   return () => { for (const [t, n, f, o] of on) t.removeEventListener(n, f, o); };
 }
 
+// A drag's handle is marked so the click after letting go opens, renames
+// or removes nothing. Escape ends a drag with the button still down, and
+// WebKit clicks the handle once it is let go: the mark waits for that.
+function dragDone(handle, ev) {
+  const clear = () => setTimeout(() => delete handle.dataset.dragged, 0);
+  if (ev || !handle.dataset.dragged) clear();
+  else document.addEventListener("pointerup", clear, { once: true, capture: true });
+}
+
 // A trackpad tap can slide a few px: a press let go within 300ms and 12px is a click, not a drag.
 const tapLike = (t0, x0, y0, ev) => ev?.type === "pointerup" && performance.now() - t0 < 300 && Math.hypot(ev.clientX - x0, ev.clientY - y0) < 12;
 
@@ -3215,7 +3243,7 @@ function dragRows(e, handle, row, list, rows, commit, start = () => {}, idle = (
     idle();
     // The click dispatched after pointerup must not rename, toggle or remove
     // (a tap-like press lets it through).
-    setTimeout(() => delete handle.dataset.dragged, 0);
+    dragDone(handle, ev);
   };
   const off = dragListen(handle, move, finish);
   return true;
@@ -3310,7 +3338,7 @@ function dragCards(e, handle, card, list, cards, commit, idle = () => {}, layout
     cards.forEach((c) => { c.style.transform = ""; });
     if (save && dragging && to !== from) commit(to);
     idle();
-    setTimeout(() => delete handle.dataset.dragged, 0);
+    dragDone(handle, ev);
   };
   const off = dragListen(handle, move, finish);
   return true;
@@ -6363,7 +6391,8 @@ function renderProviders(quiet) {
   // a rebuild clamps the scroll to the top: put it back
   const view = $("#view-providers"), top = view.scrollTop;
   markNewPartners();
-  keepIcons($("#providers"), $("#offProviders"), $("#addSheet"), $("#excluded"), $("#pvGroups"));
+  // with groups, the list of the ones in none is in #pvGroups: once, or two rows share a logo
+  keepIcons($("#pvGroups") || $("#providers"), $("#offProviders"), $("#addSheet"), $("#excluded"));
   view.classList.remove("loading");
   view.removeAttribute("aria-busy");
   closeProtoMenu();
@@ -7164,7 +7193,9 @@ function modelInfo(m) {
   lines.push(t(imgUnknown ? "Images: not known" : m.images ? (m.group ? "Accepts images (one of its models does)" : "Accepts images") : "Text only"));
   if (m.context) {
     box.append(el("span", "badge mi-ctx", ctxShort(m.context)));
-    lines.push(t(m.group ? "Context: {n} tokens (the largest of its models')" : "Context: {n} tokens", { n: m.context.toLocaleString(intlLang()) }));
+    // a group's is its largest model's unless it follows its smallest
+    // (follows "smallest") or the user named one ("own")
+    lines.push(t(!m.group || m.follows === "own" ? "Context: {n} tokens" : m.follows === "smallest" ? "Context: {n} tokens (the smallest of its models')" : "Context: {n} tokens (the largest of its models')", { n: m.context.toLocaleString(intlLang()) }));
   }
   if (m.output) lines.push(t("Output: up to {n} tokens", { n: m.output.toLocaleString(intlLang()) }));
   if (m.group && m.members?.length) lines.push(t("Models: {models}", { models: m.members.join(", ") }));
@@ -10890,7 +10921,7 @@ function renderProviderDiscovery() {
   if (hint.hidden) return;
   hint.classList.toggle("compact", compact);
   const parent = compact ? $("#addProvider").parentElement : $("#view-providers");
-  if (hint.parentElement !== parent) parent.insertBefore(hint, compact ? null : $("#providers"));
+  if (hint.parentElement !== parent) parent.insertBefore(hint, compact ? null : $("#pvGroups") || $("#providers"));
   $("#providerDiscoveryCount").textContent = t(count === 1 ? "Found 1 local provider configuration" : "Found {n} local provider configurations", { n: count });
   const sources = [...new Set(fresh.map((c) => c.source))].join(" · ");
   $("#providerDiscoverySources").textContent = sources;
@@ -15950,6 +15981,12 @@ $("#addProvider").onclick = (e) => {
 new IntersectionObserver(([en]) => {
   $("#view-providers .after-list").classList.toggle("away", !en.target.hidden && en.isIntersecting);
 }, { root: $("#view-providers") }).observe($("#addSheet"));
+// the add bar paints the page's ground only while rows scroll under it:
+// at the list's end it is the label alone, as on a plain page (Antony
+// Starr on Discord: a band of its own over the picture)
+new IntersectionObserver(([en]) => {
+  $("#view-providers .after-list").classList.toggle("over", !en.isIntersecting);
+}, { root: $("#view-providers") }).observe($("#pvEnd"));
 
 // closeAddSheet rolls the sheet up. The page doesn't hold on to the close
 // clicked in it: what goes away goes, and the list ends at the view's foot as
@@ -19413,84 +19450,13 @@ function sessPick(btn, all, value, opts, head, choose) {
     if (btn.classList.contains("open")) return closeProtoMenu();
     // the button says the pick at once, not when what it reads comes
     // back: over a long history that is seconds (#1990)
-    openSessCombo(btn, all, opts, value, (v) => {
+    import("./sesscombo.js").then(() => openSessCombo(btn, all, opts, value, (v) => {
       btn.classList.toggle("set", !!v);
       btn.firstChild.textContent = v ? (opts.find((o) => o.v === v)?.name || v) : t(all);
       btn.title = v || "";
       choose(v);
-    }, head);
+    }, head), statusErr);
   };
-}
-
-// openSessCombo is a filter's menu with a search field over it: thousands of
-// folders open at once, as only the first matches are drawn, and a few
-// letters of a name or path find the one wanted.
-const SESS_COMBO_MAX = 150;
-function openSessCombo(anchor, all, opts, value, choose, head) {
-  closeProtoMenu();
-  const box = el("div", "pop proto-menu sess-menu");
-  box.setAttribute("role", "menu");
-  const top = el("div", "sc-top");
-  const q = el("input", "sc-q");
-  q.type = "search";
-  q.placeholder = t("Search {n}…", { n: fmtN(opts.length) });
-  q.setAttribute("aria-label", t(head));
-  q.autocomplete = "off";
-  q.spellcheck = false;
-  top.append(el("div", "pm-head", t(head)), q);
-  const list = el("div", "sc-list");
-  box.append(top, list);
-  let items = [];
-  const iconed = opts.some((o) => o.icon);
-  const item = (o) => {
-    const b = el("button", "pm-item" + (o.v === value ? " on" : ""));
-    b.type = "button";
-    b.setAttribute("role", "menuitemradio");
-    b.setAttribute("aria-checked", o.v === value);
-    const tick = el("span", "pm-tick");
-    if (o.v === value) tick.append(svg(CHECK, 12, 1.9));
-    const words = el("span", "pm-words");
-    words.append(el("span", "pm-name", o.name), el("span", "pm-note", o.note));
-    b.title = o.v;
-    // a menu of agents shows each one's icon; "All" keeps the room blank
-    b.append(tick, ...(iconed ? [o.icon ? icon(o.icon) : el("span", "ic")] : []), words);
-    b.onclick = (e) => { e.stopPropagation(); closeProtoMenu(); choose(o.v); };
-    hoverFocus(b);
-    return b;
-  };
-  const draw = () => {
-    const words = q.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
-    const hit = !words.length ? opts : opts.filter((o) => { const h = (o.name + " " + o.v).toLowerCase(); return words.every((w) => h.includes(w)); });
-    const shown = hit.slice(0, SESS_COMBO_MAX);
-    // the one picked stays in reach when it is past the first ones
-    const cur = !words.length && value && !shown.some((o) => o.v === value) && opts.find((o) => o.v === value);
-    items = [...(words.length ? [] : [{ v: "", name: t(all), note: "" }]), ...(cur ? [cur] : []), ...shown].map(item);
-    list.replaceChildren(...items);
-    bareTicks(box, items);
-    if (!hit.length) list.append(el("div", "sc-none", t("No match")));
-    else if (hit.length > shown.length) list.append(el("div", "sc-more", t("{n} more — type to narrow", { n: fmtN(hit.length - shown.length) })));
-  };
-  draw();
-  q.oninput = () => { draw(); box.scrollTop = 0; };
-  document.body.append(box);
-  placeMenu(box, anchor);
-  anchor.classList.add("open");
-  const scroll = (e) => { if (scrollCloses(box, e)) closeProtoMenu(); };
-  const keys = (e) => {
-    const i = items.indexOf(document.activeElement);
-    if ((e.key === "ArrowDown" || e.key === "ArrowUp") && items.length) {
-      stepFocus(e, items, i);
-    } else if (e.key === "Enter" && document.activeElement === q) {
-      e.preventDefault();
-      const o = items[0];
-      if (o) o.click();
-    } else if (i >= 0 && e.key.length === 1 && !e.metaKey && !e.ctrlKey && !e.altKey) {
-      // typing on a row goes on in the search
-      q.focus(NO_SCROLL);
-    }
-  };
-  holdMenu(box, anchor, keys, scroll);
-  if (typeFirst()) q.focus(NO_SCROLL);
 }
 
 const THEMES = [["system", "System"], ["light", "Light"], ["dark", "Dark"]];
@@ -19599,7 +19565,7 @@ function fontChoices(s) {
 // The sender finishes its own queued writes; the other page updates now.
 window.receiveFonts = (s) => {
   if (web || prefsBusy) return;
-  const fonts = { uiFont: s.uiFont || null, codeFont: s.codeFont || null };
+  const fonts = { uiFont: s.uiFont || null, codeFont: s.codeFont || null, fallbackFont: s.fallbackFont || "" };
   if (prefs) Object.assign(prefs, fonts);
   if (state?.settings) Object.assign(state.settings, fonts);
   window.desktopFonts.apply(fonts);
@@ -19688,6 +19654,7 @@ function renderFonts(s) {
         "Font style", "sess-menu font-menu", "right");
     };
   }
+  window.drawFallbackFont?.(current); // General › Advanced, generalmore.js
 }
 
 // applyPrefs paints and speaks as the saved settings say, costs at the
@@ -22488,7 +22455,7 @@ function dockChoice(s) {
 function prefsKeep(s) {
   return { theme: s.theme, accent: s.accent || "", colorblind: !!s.colorblind, reduceMotion: !!s.reduceMotion, noBird: !!s.noBird, lang: s.lang, tray: s.tray, dock: !!s.dock, dockWindow: !!s.dockWindow, dockNever: !!s.dockNever, lightweight: s.lightweight, keepAwake: !!s.keepAwake, keepAwakeDisplay: !!s.keepAwakeDisplay, noWSLAgents: !!s.noWSLAgents, quitNoAsk: !!s.quitNoAsk, restoreOnQuit: !!s.restoreOnQuit, proxy: s.proxy || "", pluginProxy: s.pluginProxy || "", updateProxy: s.updateProxy || "", updateSource: s.updateSource || "",
     sessionTerminal: s.sessionTerminal || "",
-    uiFont: s.uiFont || null, codeFont: s.codeFont || null,
+    uiFont: s.uiFont || null, codeFont: s.codeFont || null, fallbackFont: s.fallbackFont || "",
     otel: s.otel || {},
     trayUsages: s.trayUsages || [],
     redact: !!s.redact, redactPersonal: !!s.redactPersonal, redactKinds: s.redactKinds || {}, redactWords: s.redactWords || [], redactWordsAnyCase: !!s.redactWordsAnyCase, redactWordsWhole: !!s.redactWordsWhole, redactShape: !!s.redactShape, codexWarmup: s.codexWarmup || "",
