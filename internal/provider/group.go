@@ -296,8 +296,8 @@ type Group struct {
 	Classifier string `json:"classifier,omitempty"`
 	// ClassifierMore are the classifiers asked after Classifier, in order,
 	// each only when the one before it couldn't answer (a refusal, a
-	// vendor's 5xx or 429, a dropped connection, no answer in its part of
-	// the wait; qinzhidaoa on X: the one classifier answered 502, and every
+	// vendor's 5xx or 429, a dropped connection, no answer in its wait;
+	// qinzhidaoa on X: the one classifier answered 502, and every
 	// turn lost its intent). Classifier stays the first, so a magpie from
 	// before it still asks that one, and a group of one classifier writes
 	// none (Classifiers, SetClassifiers).
@@ -1838,6 +1838,59 @@ func Unpicked(id string) (pid string, ok bool) {
 		return "", false
 	}
 	return p.ID, true
+}
+
+// Unticked reports whether id, a model as a request names it
+// ("provider/model" or a bare id), is one its provider lists and the user
+// left unticked in that provider's model list, and which provider and
+// model: the provider has picks (Models), its list has the model, and the
+// catalog doesn't serve it (unpicked). The gateway refuses such a request
+// on every route that holds a conversation, as it leaves the model out of
+// groups and fallbacks (ResolveRoute). JackyFill on X: a Claude account
+// with four models ticked, a remote magpie shown those four, and a request
+// from Claude Code for a fifth was sent to the account all the same.
+//
+// Not unticked: a routing group; a provider with no picks, whose list is
+// the vendor's (Best in family and Free only are filters, not the user's
+// boxes, and a request may name a model they leave out); a model the
+// provider's list doesn't have, which the user never had a box for
+// (#2642); a decision model; and one of another kind than chat (an image,
+// video, embedding, speech or transcription model), whose picks are kept
+// apart from the chat models'.
+func Unticked(id string) (Provider, string, bool) {
+	id = ThroughSelf(strings.TrimSuffix(strings.TrimSpace(id), "[1m]"))
+	if id == "" || IsGroupRef(id) {
+		return Provider{}, "", false
+	}
+	if _, ok := GroupFor(id); ok {
+		return Provider{}, "", false
+	}
+	entries := providerEntries()
+	p, m, ok := resolveIn(entries, id)
+	if !ok || len(p.Models) == 0 {
+		return Provider{}, "", false
+	}
+	find := func(pid, model string) int {
+		for i := range entries {
+			if entries[i].Provider.ID == pid && entries[i].Model == model {
+				return i
+			}
+		}
+		return -1
+	}
+	if unpicked(find, p, m) {
+		m = listedSpelling(entries, p.ID, m)
+	}
+	if !unpicked(find, p, m) {
+		return Provider{}, "", false
+	}
+	if !slices.ContainsFunc(p.Available(), func(l catalog.Model) bool { return strings.EqualFold(l.ID, m) }) {
+		return Provider{}, "", false // no box for it in the editor
+	}
+	if p.ModelKind(m) != "" || MakesOnly(p, m, nil) != "" {
+		return Provider{}, "", false // picked apart from the chat models
+	}
+	return p, m, true
 }
 
 // groupEntries are the catalog's groups: each with a member ready, named

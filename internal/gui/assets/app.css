@@ -3828,6 +3828,10 @@ body.window .ag-sk-icon { width: 22px; height: 22px; border-radius: 6px; }
 .row.pref .tray-windows { flex: 0 1 auto; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; min-width: 0; max-width: 55%; }
 .row.pref .tray-windows .proto.pick { max-width: 100%; margin-left: 0; }
 .row.pref .tray-windows .proto.pick > span { overflow: hidden; text-overflow: ellipsis; }
+/* card details: three of four parts named run past a phone's row; the name keeps its room, the pick ends in … */
+#cardDetailsPick { display: flex; justify-content: flex-end; min-width: 0; max-width: 60%; }
+#cardDetailsPick .proto.pick { flex: 0 1 auto; min-width: 0; max-width: 100%; }
+#cardDetailsPick .proto.pick > span { overflow: hidden; text-overflow: ellipsis; }
 /* Accent color and Background image (appearance.js): a row of swatches,
    the chosen one ringed; the last is a colour of the reader's own. The
    edge and the ring take a little of the text's ink, so black stays
@@ -3868,6 +3872,9 @@ body.window .ag-sk-icon { width: 22px; height: 22px; border-radius: 6px; }
 /* a font typed in a browser tab that it can't draw (webfonts.js) */
 .proto-menu .pm-item:disabled { background: none; }
 .proto-menu .pm-item:disabled .pm-name { color: var(--muted); }
+/* what a menu of ticks does with them, under them (openProtoMenu's go) */
+.proto-menu .pm-item.pm-go { margin-top: 4px; box-shadow: 0 -1px 0 var(--line-2); border-radius: 0 0 7px 7px; }
+.proto-menu .pm-go .pm-name { color: var(--mark); font-weight: calc(600 + var(--ui-shift, 0)); }
 .proto-menu .pm-tick { width: 14px; height: 16px; flex: none; display: grid; place-items: center; color: var(--fg); }
 /* a menu of actions, where nothing is or can be ticked, keeps no room for
    a tick: its items line up with its heading */
@@ -4461,6 +4468,9 @@ body:not(.side-nav) #addSheet > .row-head.stuck::before { opacity: 1; box-shadow
 .cli-shell button.text { font-size: 12px; height: 20px; line-height: 20px; padding-top: 0; padding-bottom: 0; }
 .cli-note { margin-top: 4px; font-size: 11px; color: var(--faint); }
 .opt:hover:not(.on) { color: var(--fg-2); }
+/* a choice drawn as a logo (Menu bar Claude logo) is the size of a word
+   beside it, not a row's 22px icon */
+.segs > .opt > .ic, .row .segs > .opt > .ic { width: 14px; height: 14px; vertical-align: middle; }
 .thumb {
   position: absolute; top: 2px; bottom: 2px; left: 0; width: 0; border-radius: 6px;
   background: var(--mark-fill, var(--card)); box-shadow: 0 1px 2px rgba(0, 0, 0, .12), 0 0 0 .5px rgba(0, 0, 0, .06);

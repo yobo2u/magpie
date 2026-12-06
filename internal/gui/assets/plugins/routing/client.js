@@ -534,21 +534,35 @@ function routingPage(part) {
   const setAttr = (e, k, v) => { if (e.getAttribute(k) !== v) e.setAttribute(k, v); };
   // rerun: a class's animation played again from its start. Taking the
   // class off and reading offsetWidth to start it again laid the whole page
-  // out, three or four times a request (gpboyer2, #3731): a running one is
-  // rewound, and the class comes off when it ends, so putting it on again
-  // starts it with no layout
-  const replaying = new WeakSet();
+  // out, three or four times a request (gpboyer2, #3731). The class comes
+  // off when its animation ends, or is cut short, so putting it on again
+  // starts it with nothing read. One still playing plays on: rewinding it
+  // asked the element for its animations, which works every style on the
+  // page out first, a few times a request, and with many accounts open and
+  // requests coming several a second that was the page's biggest cost
+  // (@shittosurunano on X: 账号很多且展开，高并发时很卡顿)
+  const replaying = new WeakMap(); // element → the animations rerun plays on it
   const rerun = (e, cls, name) => {
-    const a = e.getAnimations?.().find((x) => x.animationName === name);
-    if (a) { a.currentTime = 0; return; }
-    if (!replaying.has(e)) {
-      replaying.add(e);
-      e.addEventListener("animationend", (ev) => { if (ev.target === e && ev.animationName === name) e.classList.remove(cls); });
+    let names = replaying.get(e);
+    if (!names) replaying.set(e, names = new Set());
+    if (!names.has(name)) {
+      names.add(name);
+      const off = (ev) => { if (ev.target === e && ev.animationName === name) e.classList.remove(cls); };
+      e.addEventListener("animationend", off);
+      e.addEventListener("animationcancel", off);
     }
     e.classList.add(cls);
   };
   const tick = (e) => rerun(e, "tick", "rttick");
   const tagFor = new WeakMap(); // a row's failure tag: the timer that takes it down
+  // a row its tag lifted (routing.css .lift) is skipped again only once
+  // it is out of sight: one in sight went back to content-visibility: auto
+  // and, until the browser found it near the view, was painted for a frame
+  // with nothing in it, so the card blinked as the tag went (unscientific-9
+  // on Discord, a 429 every few requests)
+  const unlift = typeof IntersectionObserver === "function" ? new IntersectionObserver((es) => {
+    for (const e of es) if (!e.isIntersecting && !e.target.classList.contains("tagged")) { e.target.classList.remove("lift"); unlift.unobserve(e.target); }
+  }) : null;
 
   // ---------- words ----------
 
@@ -2675,7 +2689,8 @@ function routingPage(part) {
     const a = Math.max(0, Math.floor(s0 / 8) * 8 - 64), z = Math.ceil(s1 / 8) * 8 + 64;
     return a <= 0 && z >= len ? "" : `0 ${a} ${"3 5 ".repeat((z - a) / 8)}0 ${Math.ceil(len) + 64}`;
   };
-  $("#view-routing").addEventListener("scroll", (e) => { scrolled = e.currentTarget.scrollTop; flowSoon(); if (win) placeSoon(); }, { passive: true });
+  let scrollAt = -1e9; // when the reader last scrolled the page or its list (bird)
+  $("#view-routing").addEventListener("scroll", (e) => { scrolled = e.currentTarget.scrollTop; scrollAt = performance.now(); flowSoon(); if (win) placeSoon(); }, { passive: true });
 
   // with hundreds of keys open (#3164) only the keys near sight are in the
   // list: a run of the others is one gap as tall as they are, and a key in
@@ -3107,6 +3122,7 @@ function routingPage(part) {
       const li = el("li", "rt-sub"), name = el("b"), id = el("code", "mdl"), mode = el("i"), n = el("span", "n"), chev = el("span", "chev");
       const st = el("em"), tg = el("span", "tag");
       chev.append(svg(CHEV, 12, 1.7));
+      cutTip(st);
       // a route's heading has its provider's logo, a group's the fan
       li.append(info.route && info.icon ? icon(info.icon) : svg(FAN, 14, 1.5), name, id, n, mode, chev, st, tg);
       li.classList.toggle("rt-route", !!info.route);
@@ -3180,14 +3196,18 @@ function routingPage(part) {
       const li = el("li", "rt-fold"), b = el("b"), st = el("em"), tg = el("span", "tag");
       const n = el("span", "n"), chev = el("span", "chev"), bar = el("div", "bar quota-track"), bi = el("i");
       chev.append(svg(CHEV, 12, 1.7));
+      cutTip(st);
       bar.append(bi);
-      li.append(el("i", "dot"), b, st, chev, bar, tg);
+      // the lines a row has under its bar: its windows, then what the one
+      // picked did for the request (render's together)
+      const wn = el("div", "wins"), pk = el("div", "pick");
+      li.append(el("i", "dot"), b, st, chev, bar, tg, wn, pk);
       li.classList.add("nobar");
       li.tabIndex = 0;
       li.setAttribute("role", "button");
       li.onclick = () => toggleFold(f);
       li.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggleFold(f); } };
-      f = { li, b, st, tg, n, bi, wire: path(), key };
+      f = { li, b, st, tg, n, bi, wn, pick: pk, wire: path(), key };
       folds.set(key, f);
     }
     f.w = w;
@@ -3208,6 +3228,17 @@ function routingPage(part) {
     render();
   }
 
+  // what a row says, cut short on its one line (routing.css), is read
+  // whole over it (yi_time on Discord). Measured as the pointer comes, not
+  // on each render: hundreds of rows (#3164)
+  function cutTip(st) {
+    st.onpointerenter = () => {
+      const cut = st.scrollWidth > st.clientWidth + 1;
+      if (cut) st.dataset.cut = "1"; else delete st.dataset.cut;
+      if (cut && !st.title) st.title = st.textContent;
+    };
+    st.onpointerleave = () => delete st.dataset.cut;
+  }
   function makeRow(w) {
     const li = el("li"), b = el("b");
     b.append(icon(w.icon || (w.preset ? w.preset : "generic")));
@@ -3227,20 +3258,13 @@ function routingPage(part) {
     // its bar is Usage's .quota-track, coloured alike (normalcoder_ on X)
     const st = el("em"), bar = el("div", "bar quota-track"), bi = el("i"), tg = el("span", "tag");
     bar.append(bi);
-    // what the row says, cut short beside the model (routing.css), is read
-    // whole over it (yi_time on Discord). Measured as the pointer comes,
-    // not on each render: hundreds of rows (#3164)
-    st.onpointerenter = () => {
-      const cut = st.scrollWidth > st.clientWidth + 1;
-      if (cut) st.dataset.cut = "1"; else delete st.dataset.cut;
-      if (cut && !st.title) st.title = st.textContent;
-    };
-    st.onpointerleave = () => delete st.dataset.cut;
-    // every window the account has, as Usage reads them (the seat's windows line)
-    const wn = el("div", "wins");
-    li.append(el("i", "dot"), b, st, bar, tg, wn);
+    cutTip(st);
+    // every window the account has, as Usage reads them (the seat's windows
+    // line), then what it did for the request it was picked for (render)
+    const wn = el("div", "wins"), pk = el("div", "pick");
+    li.append(el("i", "dot"), b, st, bar, tg, wn, pk);
     li.title = w.id;
-    return { li, wire: path(), st, bi, tg, wn, w, provEl: prov, subEl: sub, nameEl: name, nameWas: name.textContent };
+    return { li, wire: path(), st, bi, tg, wn, pick: pk, w, provEl: prov, subEl: sub, nameEl: name, nameWas: name.textContent };
   }
   // keyLed: a key's row is headed by its provider's name, the key's
   // after it, muted: a key's name is often only its masked secret
@@ -3521,7 +3545,17 @@ function routingPage(part) {
     // route isn't folded away over it
     const mine = new Set([...folds.values(), ...subs.values()].filter((x) => keysOpen.has(x.pk)).map((x) => x.li));
     for (const e of m.els) e.style.contentVisibility = "visible";
-    const hs = m.els.map((e) => e.isConnected ? e.getBoundingClientRect().height : heightOf(e));
+    // a card's line for the last request's words (.pick, routing.css),
+    // kept empty on every card but the one picked, is left out: room held
+    // so no card grows as requests come (unscientific-9 on Discord), not
+    // a line of the list, and with it counted a stage of nine short rows
+    // folded where it had fitted
+    const held = (e) => {
+      const p = e.isConnected && e.querySelector(":scope > .pick:empty");
+      const r = p && p.getBoundingClientRect().height;
+      return r ? r + (parseFloat(getComputedStyle(e).rowGap) || 0) : 0;
+    };
+    const hs = m.els.map((e) => e.isConnected ? e.getBoundingClientRect().height - held(e) : heightOf(e));
     for (const e of m.els) e.style.contentVisibility = "";
     for (const w of new Set(m.elWay)) {
       if (w == null || tallOf.has(w) || (ways && !subs.get(w)?.open)) continue;
@@ -3732,32 +3766,43 @@ function routingPage(part) {
       // the session it answers or answered, by its title, so which one
       // has the account shows (connor_yang on Discord): the request's
       // own, not each request's words
-      let s, b, named = "";
+      // p: what the row did for the request it was picked for, on a line
+      // of its own under its windows (chen on Discord: beside the row's
+      // figure it ran to two lines on a fold of accounts); the row's own
+      // status stays what it has left, as on a row not picked
+      let s, b, p = "", named = "", figure = null, far = [];
+      if (!w.unlisted && !resting && !w.window) {
+        // a row another request weighed, answering that one: the header
+        // tells of this request, so it says the answer is not this one's
+        if (trying.has(id)) {
+          // this request's progress beside the account answering it; not
+          // when the account answers another request, whose numbers they are
+          const live = r.id === cur.id ? liveParts(r).map(([value]) => value).join(" · ") : "";
+          // gone quiet, it says the numbers only: "answering…" would read as
+          // the vendor still writing
+          const hushed = live && r.contentAt && Date.now() - r.contentAt >= liveQuietMs;
+          p = hushed ? live
+            : (r.id !== cur.id && agents.size <= 1 ? t("answering another request…") : t("answering…")) + (said && " · " + said) + (live ? " · " + live : "");
+          named = titleOf(trying.get(id));
+        } else if (answered.has(id)) { p = (agents.size > 1 ? t("answered {agent}", { agent: agentName(r.agent) }) : t("answered this request")) + (said && " · " + said); named = titleOf(r); }
+      }
+      // mine: the row says its own words, unless this request has it say
+      // what it did instead (a failure, the intent, spread past)
+      const sunkNow = w.sunk && !lifted(sunkKey(w), at(w.sunk));
+      const mine = !w.unlisted && !resting && !w.window && !w.noURL && !w.reserve && !sunkNow && !w.free;
       if (w.unlisted) s = unlistedWord(w);
       else if (resting) s = restSay(rest);
       else if (w.window) s = t("request longer than its {n} window · passed over", { n: ctxShort(w.window) });
-      // a row another request weighed, answering that one: the header
-      // tells of this request, so it says the answer is not this one's
-      else if (trying.has(id)) {
-        // this request's progress beside the account answering it; not
-        // when the account answers another request, whose numbers they are
-        const live = r.id === cur.id ? liveParts(r).map(([value]) => value).join(" · ") : "";
-        // gone quiet, it says the numbers only: "answering…" would read as
-        // the vendor still writing
-        const hushed = live && r.contentAt && Date.now() - r.contentAt >= liveQuietMs;
-        s = hushed ? live
-          : (r.id !== cur.id && agents.size <= 1 ? t("answering another request…") : t("answering…")) + (said && " · " + said) + (live ? " · " + live : "");
-        named = titleOf(trying.get(id));
-      }
-      else if (answered.has(id)) { s = (agents.size > 1 ? t("answered {agent}", { agent: agentName(r.agent) }) : t("answered this request")) + (said && " · " + said); named = titleOf(r); }
-      else if (gave.has(id)) s = t("{status} · {fail} · passed to {agent}", { status: gave.get(id).status, fail: failWord(gave.get(id).fail, gave.get(id).rest), agent: agentName(r.agent) });
-      else if (went.has(id)) s = wentSay(went.get(id));
-      else if (spreadPast(r, w)) s = w.known ? quota(v, "{n} used · other sessions on it · a new one went to one with fewer", "{n} left · other sessions on it · a new one went to one with fewer") : t("other sessions on it · a new one went to one with fewer");
+      // picked, it says its figure: what it tried before it answered is
+      // the log's, the intent is on its line (p)
+      else if (!p && gave.has(id)) s = t("{status} · {fail} · passed to {agent}", { status: gave.get(id).status, fail: failWord(gave.get(id).fail, gave.get(id).rest), agent: agentName(r.agent) });
+      else if (!p && went.has(id)) s = wentSay(went.get(id));
+      else if (!p && spreadPast(r, w)) s = w.known ? (figure = v, quota(v, "{n} used · other sessions on it · a new one went to one with fewer", "{n} left · other sessions on it · a new one went to one with fewer")) : t("other sessions on it · a new one went to one with fewer");
       else if (w.noURL) s = noURLWord(w);
       else if (w.reserve) s = t("in reserve · {n} at once", { n: w.reserve });
-      else if (w.sunk && !lifted(sunkKey(w), at(w.sunk))) s = t("rate limited at {time} · at the back", { time: clock(w.sunk) });
+      else if (sunkNow) s = t("rate limited at {time} · at the back", { time: clock(w.sunk) });
       // the row smart routing's intent put first says the intent instead
-      else if (said) s = said;
+      else if (!p && said) s = said;
       // a model its vendor serves at no cost is no share of the account's
       // allowance: the windows are what the rest of it costs, so "100%
       // used" and its bar said the seat that always can answer was spent
@@ -3769,6 +3814,7 @@ function routingPage(part) {
       // row says its own in red
       else if (w.known) {
         if ((w.creditsLast && !r.order[0]?.creditsLast) || (tiered(w) && group(w) !== "fine")) f = w;
+        figure = f;
         const soon = usedRenews(f);
         s = w.creditsLast && !r.order[0]?.creditsLast ? quota(f, "{n} used · on credits · after the others", "{n} left · on credits · after the others")
           : tiered(w) && group(w) === "spent" && w.credits ? quota(f, "{n} used · on credits", "{n} left · on credits")
@@ -3779,7 +3825,11 @@ function routingPage(part) {
           : b === "expires" && soon ? quota(f, "{n} used · renews in {d} · one whose credits expire sooner goes first", "{n} left · renews in {d} · one whose credits expire sooner goes first", { d: dur(soon - n) })
           : b === "sooner" ? quota(f, "{n} used · one renewing sooner goes first", "{n} left · one renewing sooner goes first")
           : soon ? quota(f, "{n} used · renews in {d}", "{n} left · renews in {d}", { d: dur(soon - n) }) : quota(f, "{n} used", "{n} left");
-      } else if (w.kind === "account") s = (!day && (winsOf(w, card)[0] || cardBalance(w) && t("{n} left", { n: cardBalance(w) }))) || (!day && cardError(w) ? t("Allowance unavailable — hover for why") : t("what's left not known yet"));
+      } else if (w.kind === "account") s = (!day && (winParts(w, card)[0]?.line || cardBalance(w) && t("{n} left", { n: cardBalance(w) }))) || (!day && cardError(w) ? t("Allowance unavailable — hover for why") : t("what's left not known yet"));
+      // another computer's magpie not weighed here: its card as the Usage
+      // page read it from there, or why it couldn't (Yi_timeL on X: its
+      // ChatGPT said "one key" under a Claude with its week)
+      else if (!day && (far = remoteWinsOf(w)).length) s = far[0].text;
       else if (w.routing === "usage") s = t("{n} tokens lately", { n: tokens(w.tokens || 0) });
       else if (w.aside) s = t("{api} only · after the others", { api: API[w.speaks] || w.speaks || t("any API") });
       else if (w.speaks) s = t("{api} only", { api: API[w.speaks] || w.speaks });
@@ -3798,21 +3848,23 @@ function routingPage(part) {
         const soon = usedRenews(f), renew = soon > n ? t("renews in {d}", { d: dur(soon - n) }) : "";
         if (renew && !s.includes(renew)) s += " · " + renew;
       }
-      // the title in a span of its own, one line cut short however the
-      // status wraps on a narrow stage (routing.css .ses)
-      const line = s + (named ? " · " : "");
-      if (row.st.textContent !== line + named) {
-        if (named) { const n = el("span", "ses", named); row.st.replaceChildren(line, n); } else row.st.textContent = s;
-      }
+      setText(row.st, s);
       // the intent and a session's title are the user's own words, of any
       // length: cut short on the row (routing.css), read whole over it
-      const full = said && s.includes(said) || named ? line + named : resting && !w.unlisted ? restTip(rest) : row.st.dataset.cut ? s : "";
+      const full = said && s.includes(said) ? s : resting && !w.unlisted ? restTip(rest) : row.st.dataset.cut ? s : "";
       if (row.st.title !== full) { if (full) row.st.title = full; else row.st.removeAttribute("title"); } // an empty title would hide the row's own
+      // what it did for the request, the session's title in a span of its
+      // own, the line cut short (routing.css .pick); empty, it is not shown
+      const line = p + (named ? " · " : "");
+      if (row.pick.textContent !== line + named) {
+        if (named) row.pick.replaceChildren(line, el("span", "ses", named)); else row.pick.textContent = p;
+      }
+      const pfull = said && p.includes(said) || named ? line + named : "";
+      if (row.pick.title !== pfull) { if (pfull) row.pick.title = pfull; else row.pick.removeAttribute("title"); }
       // an account's windows each, with when they reset, in its tooltip
-      // (#1835): the row says the fullest one while idle and what it is
-      // doing while it answers, and a second line on every seat would
-      // crowd the stage. Live only, as the list's are (winsOf).
-      const tip = [w.id, ...(day ? [] : [...winsOf(w, card), cardError(w)].filter(Boolean))].join("\n");
+      // (#1835), as the windows line under the bar says them. Live only, as
+      // the list's are (winsOf).
+      const tip = [w.id, ...(day ? [] : [...winsOf(w, card), cardError(w), ...far.map((x) => x.title || x.tip || x.text)].filter(Boolean))].join("\n");
       if (row.li.title !== tip) row.li.title = tip;
       // every window the account has, each with what it has left (or used,
       // as the Usage page's setting says) and when it starts again, in the
@@ -3820,7 +3872,18 @@ function routingPage(part) {
       // what they read the Usage page for). The one the row's status already
       // says is not told twice; a wallet's balance is its status; an account
       // not read says so there, not here. Live only, as winsOf.
-      const wp = day || w.balance != null ? [] : winParts(w, card).slice(s === winsOf(w, card)[0] ? 1 : 0).filter((p) => !gone.some((x) => x.name === p.x.name));
+      // The window its figure is of (figure: the plan's, or the one routing
+      // went by) is that one, by name or as the card's only window: chen
+      // on Discord, a month said on both lines of one card
+      // Which windows are left out goes by the row's own words, not by what
+      // a request has it say in their place: with a failure said there, the
+      // figure's window came onto this line and went again, request by
+      // request, and the card grew and shrank (unscientific-9 on Discord)
+      const all = day || w.balance != null ? [] : winParts(w, card);
+      const fig = figure || (mine && w.known ? v : null);
+      const told = fig && (fig.usedWindow || (all.length === 1 ? all[0].x.name : ""));
+      const lead = mine && !w.known && w.kind === "account" && !day;
+      const wp = all.slice(lead ? 1 : 0).filter((pt) => !gone.some((x) => x.name === pt.x.name) && pt.x.name !== told);
       const sig = wp.map((p) => p.k + "\u0000" + p.v + "\u0000" + p.r).join("\u0001");
       if (row.wn.dataset.sig !== sig) {
         row.wn.dataset.sig = sig;
@@ -3864,23 +3927,52 @@ function routingPage(part) {
       if (on) row.wire.style.setProperty("--agent", hueOf(by)); else row.wire.style.removeProperty("--agent");
       row.wire.classList.toggle("rest", !!resting || !!w.unlisted || !!w.window);
     }
-    // a fold tells of its keys together: the one answering or that
-    // answered, by name, then how many are there to route to and how many
-    // rest
+    // a fold tells of its keys together: what they have left (sum), then
+    // how many are there to route to and how many rest, and the one
+    // answering or that answered, by name, with what it did. A fold of
+    // accounts is a row as one account's is (chen on Discord): its figure
+    // as its status, its other windows and the counts on the line under
+    // its bar, and what the one picked did on a line under that, shown
+    // while folded (open, that one's own row says it). A group in the
+    // group heading them (no lines of its own) says it all in one.
     const together = (f, ms, sum) => {
       const has = (m, c) => m.li.classList.contains(c);
       const on = ms.find((m) => has(m, "now")) || ms.find((m) => has(m, "on")), resting = ms.filter((m) => has(m, "rest")).length;
       const held = ms.filter((m) => !has(m, "rest") && has(m, "left")).length; // at a cap, or used up (#2129)
-      const parts = [];
-      if (sum) parts.push(sum.text);
-      if (on) parts.push(`${f.w ? whoOnly(on.w) : who(on.w)}: ${on.st.textContent}`);
-      if (resting + held < ms.length) parts.push(t("{n} available", { n: ms.length - resting - held }));
-      if (resting) parts.push(t("{n} resting", { n: resting }));
-      if (held) parts.push(t("{n} held", { n: held }));
-      setText(f.st, parts.join(" · "));
-      // a title or an intent the row cut short is read whole over the fold too
-      const tip = tipLines(on?.st.title ? f.st.textContent : "", sum?.tip);
-      if (f.st.title !== tip) { if (tip) f.st.title = tip; else f.st.removeAttribute("title"); }
+      const counts = [];
+      // a fold's head says how many it has: "4 available" beside "4
+      // accounts" says it again, so it counts them only when some can't
+      // take requests
+      if (resting + held < ms.length && (!f.wn || resting + held)) counts.push(t("{n} available", { n: ms.length - resting - held }));
+      if (resting) counts.push(t("{n} resting", { n: resting }));
+      if (held) counts.push(t("{n} held", { n: held }));
+      const did = on ? on.pick?.textContent || (f.wn ? "" : on.st.textContent) : "";
+      const picked = on ? (did ? `${f.w ? whoOnly(on.w) : who(on.w)}: ${did}` : f.w ? whoOnly(on.w) : who(on.w)) : "";
+      if (f.wn) {
+        setText(f.st, sum ? sum.head : counts.join(" · "));
+        const ws = sum ? [...sum.wins, ...counts.map((c) => ({ k: "", v: "", r: c }))] : [];
+        const sig = ws.map((p) => p.k + "\u0000" + p.v + "\u0000" + p.r).join("\u0001");
+        if (f.wn.dataset.sig !== sig) {
+          f.wn.dataset.sig = sig;
+          f.wn.replaceChildren(...ws.map((p) => {
+            const e = el("span", "", "");
+            if (p.k) e.append(el("span", "k", p.k), " ", el("b", "", p.v), ...(p.r ? [" ", el("span", "r", p.r)] : []));
+            else e.append(p.r);
+            if (p.tip) e.title = p.tip;
+            return e;
+          }));
+        }
+        setText(f.pick, f.open ? "" : picked);
+        // a title or an intent the row cut short is read whole over the fold too
+        const ptip = !f.open && on?.pick?.title ? f.pick.textContent : "";
+        if (f.pick.title !== ptip) { if (ptip) f.pick.title = ptip; else f.pick.removeAttribute("title"); }
+        const tip = sum?.tip || (f.st.dataset.cut ? f.st.textContent : "");
+        if (f.st.title !== tip) { if (tip) f.st.title = tip; else f.st.removeAttribute("title"); }
+      } else {
+        setText(f.st, [picked, ...counts].filter(Boolean).join(" · "));
+        const tip = on?.pick?.title || on?.st.title || f.st.dataset.cut ? f.st.textContent : "";
+        if (f.st.title !== tip) { if (tip) f.st.title = tip; else f.st.removeAttribute("title"); }
+      }
       lightRow(f.li, f.wire, !!on, ms.some((m) => has(m, "now")));
       tint(f.wire, on?.wire);
       return !!ms.length && resting + held === ms.length;
@@ -5482,7 +5574,7 @@ function routingPage(part) {
     if (winSoon || !reqs.classList.contains("win")) return;
     winSoon = requestAnimationFrame(() => { winSoon = 0; if (reqs.classList.contains("win")) drawList(); });
   };
-  reqs.addEventListener("scroll", redrawList, { passive: true });
+  reqs.addEventListener("scroll", () => { scrollAt = performance.now(); redrawList(); }, { passive: true });
   new ResizeObserver(redrawList).observe(reqs);
   // morphRow makes old what neu is, keeping old's nodes wherever they are
   // of the same kind (context.js's morph); a row's handler is its own,
@@ -5814,7 +5906,9 @@ function routingPage(part) {
     const bar = barWindow(stops.length ? stops : shares);
     const top = bar || ws[0];
     const same = (w) => w.name === top.name && (w.pool || "") === (top.pool || "");
-    const line = (w) => winName(w) + " " + quotaText(w);
+    // (its figure by the window's short name, as every row: winLine; its
+    // whole name on hover)
+    const line = (w) => winName(w) + " " + quotaText(w), said = (w) => winShort(w) + " " + quotaText(w);
     const soon = ws.map((w) => w.firstReset).filter(Boolean).sort()[0];
     // when the figure's window starts again, the soonest of the accounts',
     // as an account's own row says it
@@ -5826,9 +5920,19 @@ function routingPage(part) {
     // named with when it is back, as the groups page says them (chen)
     const others = more.length ? [] : (stops.length ? stops : shares).filter((w) => !same(w));
     const gone = others.filter(usedUp);
+    // the figure is the fold's status (head), the rest its windows line,
+    // laid out as an account's own (winParts): one used up with when it
+    // is back, the shortest first (chen on Discord: all of it beside the
+    // figure ran to two lines)
+    const head = said(top) + (back > 0 ? " · " + t("renews in {d}", { d: dur(back) }) : "");
+    const part = (w) => {
+      const at = Date.parse(w.firstReset || w.resetsAt || ""), up = usedUp(w), v = up ? t("used up") : quotaText(w);
+      const r = !(at > now()) ? "" : up ? t("back in {d}", { d: dur(at - now()) }) : resetInText(new Date(at));
+      return { k: winShort(w), v, r, tip: tipLines(winName(w) + " " + v + (r ? " · " + r : ""), w.accounts > 1 && t(w.how === "p" ? "The mean of {n} accounts on one plan" : w.how === "u" ? "Unlimited on each of {n} accounts" : "Added up over {n} accounts", { n: w.accounts })) };
+    };
+    const wins = [...gone, ...more, ...others.filter((w) => !gone.includes(w))].sort((x, y) => windowHours(x) - windowHours(y)).map(part);
     return {
-      text: [line(top) + (back > 0 ? " · " + t("renews in {d}", { d: dur(back) }) : ""), ...gone.map(spentSay), ...more.map(line),
-        winsSay(others.filter((w) => !gone.includes(w)), quotaLeft)].filter(Boolean).join(" · "), bar,
+      head, wins, bar,
       tip: tipLines(...ws.map(line),
         t(top.how === "p" ? "The mean of {n} accounts on one plan" : top.how === "u" ? "Unlimited on each of {n} accounts" : "Added up over {n} accounts", { n: top.accounts }),
         soon && t("The first of them starts again {when}", { when: resetClock(new Date(soon)) }),
@@ -5837,21 +5941,31 @@ function routingPage(part) {
     };
   }
   // winsOf: each of an account's windows, as the Usage page's card names
-  // it: "5 hours 40% used · resets in 2h"
+  // it, for a tooltip: "5 hours 40% used · resets in 2h"
   function winsOf(w, q) {
     return winParts(w, q).map((p) => p.text);
   }
+  // winShort: a window's short name, the one every row on the page names it
+  // by (5h, 7d, 7d · Opus), as a weighed row's figure and the windows line
+  // under the bar do: a pool's by the pool and its span ("Gemini · 5h"),
+  // a group's as the user named it, never shortened or translated (winName)
+  function winShort(x) { return x.group ? x.name : x.pool && x.window ? x.pool + " · " + shortWindow(x.window) : shortWindow(x.name); }
+  // winLine: one window of a card in parts: its short name (k), what is
+  // used or left (v), when it resets (r); line as a row says it ("7d 40%
+  // used · resets in 2h"; Yi_timeL on X: a remote's ChatGPT said "7 天"
+  // under a Claude that said "7d"), text and tip by its whole name, for
+  // hover
+  function winLine(x) {
+    const at = x.resetsAt ? new Date(x.resetsAt) : null, v = quotaText(x), k = winShort(x), r = at ? resetInText(at) : "";
+    return { x, k, v, r, line: k + " " + v + (r ? " · " + r : ""),
+      text: winName(x) + " " + v + (r ? " · " + r : ""),
+      tip: winName(x) + " " + v + (at ? " · " + resetText(at) : "") };
+  }
   // winParts: the same windows in parts, for the accounts' list to lay out
   // alike on every row (zwm_vincent on X: one row said its 5 hours, the
-  // next its week): the window's short name, what is used or left, and
-  // when it resets. q: the card, cardOf(w) unless a seat's (seatCard)
+  // next its week). q: the card, cardOf(w) unless a seat's (seatCard)
   function winParts(w, q = cardOf(w)) {
-    return q ? (familyWindows(q.windows) || []).map((x) => {
-      const at = x.resetsAt ? new Date(x.resetsAt) : null, v = quotaText(x);
-      return { x, q, k: shortWindow(x.name), v, r: at ? resetInText(at) : "",
-        text: winName(x) + " " + v + (at ? " · " + resetInText(at) : ""),
-        tip: winName(x) + " " + v + (at ? " · " + resetText(at) : "") };
-    }) : [];
+    return q ? (familyWindows(q.windows) || []).map((x) => ({ ...winLine(x), q })) : [];
   }
 
   // remoteWinsOf: the windows of the accounts signed in on another
@@ -5859,27 +5973,47 @@ function routingPage(part) {
   // as the Usage page has read them from there: its cards are app.js's
   // quotas with `from`, their provider id the remote's, a slash, and the
   // card's. The computer that holds the account tells its usage, and the
-  // row says which account when the remote has more than one. A model of
-  // Claude's is told Claude's cards alone, ChatGPT's Codex's. A remote
-  // whose read failed says it is unknown, never 0 or nothing.
+  // row says which account when the remote has more than one. A model is
+  // told the cards of the provider serving it there, by its id's path as
+  // routing weighs it (RemoteSeat): "codex/gpt-6.2-sol" ChatGPT's,
+  // "relay/strata/m" relay/strata's, else relay's; any subscription,
+  // plan or key with windows, a Gemini's, a Kimi's or a GLM's as well as
+  // Claude's (Yi_timeL on X: a ChatGPT row said "one key"). A model with
+  // no path goes by its name. A remote whose read failed says it is
+  // unknown, never 0 or nothing.
   const REMOTE_FAMILY = [[/^claude/i, "claude"], [/^(gpt|codex|o\d)/i, "codex"]];
+  function remoteFamily(w, mine) {
+    const m = String(w.model || "");
+    let i = m.lastIndexOf("/");
+    if (i <= 0) {
+      const fam = REMOTE_FAMILY.find(([re]) => re.test(m))?.[1];
+      return fam ? w.provider + "/" + fam : "";
+    }
+    const own = w.provider + "/" + m.slice(0, i);
+    for (; i > 0; i = m.lastIndexOf("/", i - 1)) {
+      const id = w.provider + "/" + m.slice(0, i);
+      if (mine.some((q) => q.provider === id)) return id;
+    }
+    return own;
+  }
   function remoteWinsOf(w) {
     if (w.preset !== "remote-magpie" || w.kind === "account" || !Array.isArray(quotas)) return [];
-    const fam = REMOTE_FAMILY.find(([re]) => re.test(w.model || ""))?.[1];
-    const mine = quotas.filter((q) => q.from && q.kind === "subscription" && (q.provider === w.provider || q.provider.startsWith(w.provider + "/")));
-    const cards = mine.filter((q) => q.provider !== w.provider && !q.error && q.windows?.length && (!fam || q.provider === w.provider + "/" + fam));
+    const mine = quotas.filter((q) => q.from && (q.provider === w.provider || q.provider.startsWith(w.provider + "/")));
+    const fam = remoteFamily(w, mine), ofFam = (q) => q.provider !== w.provider && (fam ? q.provider === fam : q.kind === "subscription");
+    const cards = mine.filter((q) => ofFam(q) && !q.error && q.windows?.length);
     if (!cards.length) {
       // the remote's own card, saying why nothing was read from it, or
       // the account's card there saying its read failed (Usage shows it)
       const bad = mine.find((q) => q.provider === w.provider && q.error)
-        || mine.find((q) => q.provider !== w.provider && q.error && (!fam || q.provider === w.provider + "/" + fam));
+        || mine.find((q) => ofFam(q) && q.error);
       return bad ? [{ text: t("Allowance unavailable — hover for why"), title: bad.error }] : [];
     }
     const out = [];
     for (const q of cards) {
       const who = cards.length > 1 && q.user ? quotaShown(q).text + ": " : "";
       for (const x of familyWindows(q.windows) || []) {
-        out.push({ text: who + winName(x) + " " + quotaText(x) + (x.resetsAt ? " · " + resetInText(new Date(x.resetsAt)) : "") });
+        const p = winLine(x);
+        out.push({ text: who + p.line, tip: who + p.text });
       }
     }
     return out;
@@ -6106,8 +6240,8 @@ function routingPage(part) {
         // routing weighs no figure for it (every window of its card is set
         // aside, as a plugin's pooled Cursor plan is), but the Usage page
         // read what it has left: that is said, not "not known" (X)
-        const card = day ? [] : winsOf(w);
-        if (card.length) { st = card[0]; carded = true; }
+        const card = day ? [] : winParts(w);
+        if (card.length) { st = card[0].line; carded = true; }
         else if (!day && (readError = cardError(w))) st = t("Allowance unavailable — hover for why");
         else st = t("what's left not known yet");
       } else st = "";
@@ -6128,10 +6262,12 @@ function routingPage(part) {
       // the Usage page read them (#1833): the figure is the one window
       // routing went by, the others on hover and on the Usage page. Live
       // only: a kept day's requests were weighed by readings long gone.
-      const ws = day ? [] : [...(grid ? [] : winsOf(w).map((text) => ({ text }))), ...remoteWinsOf(w)];
+      // (each by its short name, its whole name on hover: tip; a title is
+      // why a remote's read failed)
+      const ws = day ? [] : [...(grid ? [] : winParts(w).map((p) => ({ text: p.line, tip: p.text }))), ...remoteWinsOf(w)];
       const figure = !!st && (resting || w.known || w.unlisted || w.noURL || carded);
       if (resting && restTip(a.rest)) stEl.title = restTip(a.rest);
-      else if (figure && (ws.length || asOf)) stEl.title = [...ws.map((x) => x.text), asOf].filter(Boolean).join("\n");
+      else if (figure && (ws.length || asOf)) stEl.title = [...ws.map((x) => x.tip || x.text), asOf].filter(Boolean).join("\n");
       else if (readError) stEl.title = readError;
       row.append(name, stEl);
       const balance = keyBalanceCard(w, balanceCards);
@@ -6173,8 +6309,8 @@ function routingPage(part) {
       // the line on hover
       if (ws.length && !figure) {
         const line = el("div", "wins");
-        line.append(...ws.map((x) => { const e = el("span", "", x.text); if (x.title) e.title = x.title; return e; }));
-        if (ws.length > 1) line.title = ws.map((x) => x.text).join("\n");
+        line.append(...ws.map((x) => { const e = el("span", "", x.text); if (x.title || x.tip) e.title = x.title || x.tip; return e; }));
+        if (ws.length > 1) line.title = ws.map((x) => x.tip || x.text).join("\n");
         row.append(line);
       }
       row.append(tally);
@@ -6359,9 +6495,21 @@ function routingPage(part) {
 
   // renderAll redraws once a frame, however many trace updates and plays
   // asked for it in between (#308), and not at all while nobody sees the
-  // page: coming back into sight redraws it (see resume)
-  let drawing = 0, painting = 0;
-  function renderAll() { if (!drawing) drawing = requestAnimationFrame(drawAll); }
+  // page: coming back into sight redraws it (see resume). A draw the
+  // gateway's answers ask for (paced) waits, after one that took long,
+  // twice as long as it took, so they never take more than a third of the
+  // page's time: with many accounts open and requests several a second,
+  // every frame drew the whole page again, and scrolling it stuttered
+  // (@shittosurunano on X). Any other draw (the reader's, a quota come
+  // in) is the next frame's, a paced one waiting included.
+  let drawing = 0, painting = 0, pacing = 0, drawnAt = -1e9, drawCost = 0;
+  function renderAll(paced) {
+    if (drawing) return;
+    const wait = paced ? Math.min(250, drawnAt + 3 * drawCost - performance.now()) : 0;
+    if (wait > 8) { if (!pacing) pacing = setTimeout(() => { pacing = 0; renderAll(); }, wait); return; }
+    clearTimeout(pacing); pacing = 0;
+    drawing = requestAnimationFrame(drawAll);
+  }
   // paintNumbers: a reply's running numbers, in its row and on the stage,
   // once a frame; a whole draw on its way paints them too
   function paintNumbers() {
@@ -6379,7 +6527,10 @@ function routingPage(part) {
   function drawAll() {
     drawing = 0;
     if (!shown()) return;
+    const t0 = performance.now();
     render(); renderLog(); renderHist();
+    drawnAt = performance.now();
+    drawCost = drawnAt - t0;
   }
   const newest = () => (day ? past : [...routes.values()]).filter(matchesPurpose).reduce((a, b) => (!a || b.id > a.id ? b : a), null);
   // told: the request the live card tells of. Following the newest, with
@@ -6412,22 +6563,44 @@ function routingPage(part) {
     + '<path class="bar" d="M-14.6 -5.6C-15.4 -10.4 -13.8 -14.4 -10.4 -17.2"/></g>'
     + "</g></g>";
 
+  // A magpie flies only while there is room in the sky and the reader
+  // isn't scrolling: with dozens of requests under way, each one's magpie
+  // beat its wings in every frame, and scrolling through the accounts the
+  // page stuttered and flashed (@shittosurunano on X: 喜鹊飞出的时候 页面
+  // 来回闪烁). The request's dot still flies its whole way, so every one is
+  // seen going and coming back; only the magpie carrying it is left out.
+  // With the sky full, the newest request's magpie flies all the same,
+  // and the one longest in the air lets go of its dot and flies off: left
+  // out, the newest went without, and with requests coming every 90ms
+  // the magpies looked to vanish at random (unscientific-9 on Discord).
+  // One flying off has let go: it isn't counted.
+  const ALOFT = 8, SCROLLED = 300;
+  const aloft = new Set(); // the magpies carrying, the oldest first
   function bird(kind) {
-    if (!shown()) return null;
+    if (!shown() || performance.now() - scrollAt < SCROLLED) return null;
+    for (const b of aloft) if (!b.isConnected) aloft.delete(b);
+    if (aloft.size >= ALOFT) away(aloft.values().next().value, true);
     const g = document.createElementNS(NS, "g");
     // with motion reduced the magpie doesn't fly or beat its wings: it fades
     // in where the dot is put and fades out (routing.css .calm)
     g.setAttribute("class", "rt-flier " + kind + (still() ? " calm" : ""));
     g.innerHTML = FLIER;
     sky.appendChild(g);
+    aloft.add(g);
     return g;
   }
   // off it goes, up and away, once it has let go of the dot
-  function away(b) {
-    if (!b) return;
+  // (now: making room for a newer one, it goes at once)
+  function away(b, now) {
+    if (!b || b._off) return; // on its way already
+    b._off = true;
+    aloft.delete(b);
     // a calm one has been put down, not flown: it stays a while to be seen
-    const wait = b.classList.contains("calm") ? 700 : 0;
-    setTimeout(() => b.classList.add("away"), wait);
+    // one not kept is away at once: with its class a frame late, a frame
+    // could show more than ALOFT carrying, the ones let go among them
+    const wait = b.classList.contains("calm") && !now ? 700 : 0;
+    if (wait) setTimeout(() => b.classList.add("away"), wait);
+    else b.classList.add("away");
     setTimeout(() => b.remove(), wait + 450);
   }
   // coin: what a route of a routing group saved, floating up from its
@@ -6486,7 +6659,7 @@ function routingPage(part) {
       const aside = asides(r).find((s) => s);
       if (aside) say(aside, true);
     }
-    renderAll();
+    renderAll(true);
     const who = srcOf(r);
     let A = agents.get(who);
     // an agent past the stage's four (staged) isn't drawn: its request is
@@ -6558,7 +6731,7 @@ function routingPage(part) {
           if (g !== gen) break;
           r = rt();
           say(answered(r, i), true);
-          renderAll();
+          renderAll(true);
           dot.classList.add("back");
           dot.setAttribute("r", 4);
           back = bird("res");
@@ -6580,10 +6753,10 @@ function routingPage(part) {
         clearTimeout(tagFor.get(row.li));
         tagFor.set(row.li, setTimeout(() => {
           row.li.classList.remove("tagged");
-          tagFor.set(row.li, setTimeout(() => row.li.classList.remove("lift"), 300));
+          tagFor.set(row.li, setTimeout(() => { if (!unlift) return row.li.classList.remove("lift"); unlift.unobserve(row.li); unlift.observe(row.li); }, 300));
         }, 1800));
         say(tryWhy(r, i));
-        renderAll();
+        renderAll(true);
         dot.classList.add("back", "err");
         back = bird("res");
         if (!tr.rest && !tr.credits && (!tr.again || tr.gone)) { // that was the answer: the agent gets the error, or has gone
@@ -6611,7 +6784,7 @@ function routingPage(part) {
       rests.delete(dot);
       dot.remove();
       if (playing.get(id) === g) playing.delete(id);
-      renderAll();
+      renderAll(true);
     }
   }
 
@@ -7105,22 +7278,26 @@ function routingPage(part) {
           if (numbers && !back) { wake(); paintNumbers(); continue; }
           // back in sight to requests that came while away: live again
           if (back) backToPick(true);
-          if (!pinned && !rp) {
-            cur = told();
-            if (cur) sync();
-            else empty();
-          }
           // played only in sight: coming back into it plays those still
           // under way, not all that came meanwhile (#302)
           const go = !back && !pinned && !rp && !day && shown() ? fresh.filter((id) => matchesPurpose(routes.get(id))) : [];
+          // the stage once for them all (#308), and once an answer: built
+          // for the card's request and again for those to fly, each of the
+          // gateway's answers read and moved every row twice
           for (const id of go) playing.set(id, gen);
-          if (go.length) sync(); // the stage once for them all (#308)
+          let synced = false;
+          if (!pinned && !rp) {
+            cur = told();
+            if (cur) { sync(); synced = true; }
+            else empty();
+          }
+          if (go.length && !synced) sync();
           for (const id of go) play(id, true);
           // back in sight, those still under way fly, not all that came
           for (const id of (back ? fresh.filter((id) => !routes.get(id).done) : fresh).slice(-4)) pPlay(id);
           if (back && seen && shown()) for (const u of underWay()) if (!playing.has(u.id)) play(u.id);
           wake();
-          renderAll();
+          renderAll(true);
         }
       } catch {
         await new Promise((r) => setTimeout(r, 3000));
@@ -7276,6 +7453,41 @@ function routingPage(part) {
   };
   window.routingGroupsHome();
   if (gHome()) byWidth(gHome(), { max520: (w) => w <= 520, max720: (w) => w <= 720 });
+  // the toolbar's buttons once the page has scrolled them away (chen on
+  // Discord): beside the sidebar they show in the title bar, between the
+  // page's name and its icons, as the Add sheet's tools do (addfloat.js);
+  // a narrow window has no room there, so its toolbar is held at the top
+  // instead (routing.css). The same buttons moved, never copies, so what
+  // they say and do stays one. The head is watched, not measured on
+  // every scroll
+  const gActs = el("span", "rt-gacts");
+  let gDocked = false, gSeen = false;
+  const gv = gView();
+  if (gv && typeof IntersectionObserver === "function") {
+    new IntersectionObserver((es) => {
+      const e = es[es.length - 1], seen = !gv.hidden;
+      const up = seen && !!e.rootBounds && document.body.classList.contains("side-nav") && gv.contains(gHead) && !e.isIntersecting && e.boundingClientRect.bottom <= e.rootBounds.top + 2;
+      const moved = seen && gSeen;
+      gSeen = seen;
+      if (up === gDocked) return;
+      gDocked = up;
+      gActs.classList.toggle("afloat", up);
+      self.sideTools?.();
+      // into the bar from a little below, back into the row from a little
+      // above; reduced motion keeps the fade. Not as the page comes or goes
+      // (each button: in its row the group draws no box of its own)
+      if (moved) for (const b of gActs.children) b.animate(still() ? [{ opacity: 0 }, { opacity: 1 }] : [{ opacity: 0, transform: `translateY(${up ? 4 : -4}px)` }, { opacity: 1, transform: "none" }], { duration: up ? 200 : 150, easing: "cubic-bezier(.23, 1, .32, 1)" });
+    }, { root: gv }).observe(gHead);
+    // held at the top of a narrow window, the toolbar is frosted once the
+    // groups pass under it
+    gv.addEventListener("scroll", () => gHead.classList.toggle("stuck", gv.scrollTop > 6), { passive: true });
+    // and Select's bar is held under it, however tall it wraps
+    new ResizeObserver(([e]) => gv.style.setProperty("--rt-ghead", Math.ceil(e.borderBoxSize?.[0]?.blockSize ?? gHead.offsetHeight) + "px")).observe(gHead);
+  }
+  // what a button opens at the list's top, from the title bar or the held
+  // toolbar, is brought into sight
+  const gAway = () => gDocked || (!document.body.classList.contains("side-nav") && gHead.classList.contains("stuck"));
+  const gReveal = (e) => { if (gAway() && window.scrollOnPurpose?.(e)) gView().scrollTo({ top: 0, behavior: still() ? "auto" : "smooth" }); };
   const SPARK = "M7 2.5l1.2 3.3 3.3 1.2-3.3 1.2L7 11.5 5.8 8.2 2.5 7l3.3-1.2zM12.5 10v4M10.5 12h4";
   const GLOBE = "M13.5 8a5.5 5.5 0 1 1-11 0a5.5 5.5 0 1 1 11 0M2.5 8h11M8 2.5c1.5 1.6 2.2 3.4 2.2 5.5S9.5 11.9 8 13.5M8 2.5C6.5 4.1 5.8 5.9 5.8 8s.7 3.9 2.2 5.5";
   const ROUTE_OPTS = [["", "Quota first"], ["order", "In order"], ["drain", "Until used up"], ["pace-drain", "Before expiry, one by one"], ["rotate", "In turn"], ["usage", "Least used first"], ["pace", "Use before expiry"], ["free", "Free first"], ["fast", "Speed first"]];
@@ -8004,6 +8216,12 @@ function routingPage(part) {
   // (/api/groups/savings: list prices, a plan's calls too), so routing's
   // worth is seen where it is set (Ramp's router.com shows the same sum);
   // none when it saved nothing
+  // savingsAway: what routing saved is put away on this page, by
+  // Settings › General's Routing savings Off (noSavings) or the page's
+  // panel's Hide (noSavingsPanel), and each group's line with it (chen in
+  // #help: "没必要"); routing.css hides a line drawn before, at once
+  const savingsAway = () => { const d = document.documentElement.dataset; return d.savings === "off" || d.savingsPanel === "off"; };
+  new MutationObserver(() => { if (!savingsAway()) askSavings(); }).observe(document.documentElement, { attributes: true, attributeFilter: ["data-savings", "data-savings-panel"] });
   function savingLine(g) {
     const s = gSavings?.[g.id];
     if (!s || !(s.calls > 0) || !(s.alone - s.cost >= 0.01)) return null;
@@ -8116,14 +8334,21 @@ function routingPage(part) {
     rest.sort((a, b) => windowHours(b) - windowHours(a) || (b.used || 0) - (a.used || 0)); // NaN, two endless, is a tie
     return [bar, ...rest];
   }
+  // binds: whether a window holds an account's tokens for planTokens:
+  // one of a day or longer (budgetSpan), credits that don't say too
+  function binds(w) { return !((w.period > 0 ? w.period / 3600 : windowHours(w)) < 24); }
   // planTokens: the tokens the group's members' plans hold and have
-  // left, together: each account's window that is its bar on the card
-  // (barWindow), as windowTokens has it, else the next of its windows
-  // that tells a figure (tokenWindows; chen in #help: Command Code's bar
-  // is its Credits, which told nothing, while its Weekly did), the one
-  // most of a provider's accounts tell by where they differ, added up
-  // over the accounts the group can send through, a provider once (as
-  // groupQuota's bars).
+  // left, together: each account by its window with the fewest tokens
+  // left, as windowTokens has them (tokenWindows: its bar first, a tie
+  // to it), since routing stops an account when any of its windows runs
+  // out (Allowance.Full). chen on Discord (v0.1.5805): Command Code's
+  // Credits told 2.7M left while its Weekly, used up, held every card,
+  // and OpenCode's Month 4.1M while its 7 days had 1.7M. Windows of a
+  // day or longer only (budgetSpan): a few hours' window is back before
+  // long, and its bar says so in red. One of those used up and telling
+  // no figure leaves the account at none left, out of the count with
+  // when it is back. Added up over the accounts the group can send
+  // through, a provider once (as groupQuota's bars).
   // Pay-as-you-go members hold no figure. Each provider keeps how many
   // of its accounts were counted (n of all), each one left out with why
   // (out), the windows counted (ws) and how they were told (how)
@@ -8138,7 +8363,7 @@ function routingPage(part) {
       seen.add(key);
       const rate = gTokens?.rates?.[g.id]?.[i.provider], cost = gTokens?.costs?.[g.id]?.[i.provider];
       const p = { name: i.cards ? subs[0].name || key : i.name || i.provider, whole: 0, left: 0, n: 0, all: 0, out: [], ws: [], how: new Set(), rate, cost };
-      const cards = [], told = new Map(); // each window name, the cards it tells a figure for
+      const cards = [];
       for (const q of subs) {
         // its windows as its plan bar has them: a model family's one
         // window (familyWindows), a balance alone no plan
@@ -8147,14 +8372,14 @@ function routingPage(part) {
         if (!q.error && ws.every((w) => w.unlimited)) continue; // nothing to count
         p.all++;
         const tries = (q.error ? [] : tokenWindows(ws)).map((w) => ({ w, got: windowTokens(w, rate, cost, q) }));
-        for (const x of tries) if (x.got) told.set(x.w.name, (told.get(x.w.name) || 0) + 1);
         cards.push({ q, tries });
       }
-      // a tie goes to the first told, cards in order and each one's bar first
-      let best = null;
-      for (const [name, n] of told) if (n > (told.get(best) || 0)) best = name;
       for (const { q, tries } of cards) {
-        const pick = tries.find((x) => x.got && x.w.name === best) || tries.find((x) => x.got);
+        const long = tries.filter((x) => binds(x.w)), spent = long.find((x) => usedUp(x.w) && !x.w.notReadSince && !(Date.parse(x.w.resetsAt) <= now()));
+        const told = (long.some((x) => x.got) ? long : tries).filter((x) => x.got);
+        const pick = spent?.got ? spent : spent ? null : told.reduce((a, x) => (!a || x.got.left < a.got.left ? x : a), null);
+        if (spent && !spent.got) { p.out.push({ who: q.user ? accountShownOf(provById(q.provider), q.user) : q.name || key, why: spentSay(spent.w) }); continue; }
+        if (told.length > 1 || spent) p.tight = true; // the tooltip says how the window was chosen
         const got = pick?.got, w = pick?.w;
         if (got) { p.whole += got.whole; p.left += got.left; p.n++; p.ws.push(w); p.how.add(got.how); if (got.split) p.split = true;
           if (got.lapse) { p.lapse = (p.lapse || 0) + got.lapse; p.lapseAt = Math.min(p.lapseAt || Infinity, got.lapseAt); } }
@@ -8177,6 +8402,12 @@ function routingPage(part) {
     if (w.period > 0) return w.period / 3600;
     const h = windowHours(w);
     return Number.isFinite(h) ? h : "name:" + (w.name || "");
+  }
+  // sinceText: the earliest since of xs (WindowSpend's, WindowHolds'), a
+  // date and time; "" with none
+  function sinceText(xs) {
+    const at = Math.min(...xs.map((x) => Date.parse(x.since || "")).filter((n) => n > 0));
+    return Number.isFinite(at) ? dateFmt({ month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", ...hourClock() }).format(new Date(at)) : "";
   }
   // sharedWith: how many other groups send through the accounts this
   // one counts: what is left is theirs as much as its own
@@ -8216,14 +8447,34 @@ function routingPage(part) {
           lines.push("   " + t(sp.every((x) => x.sure === "measured") ? "≈ {cost} a window at API prices: what magpie spent through it until it ran out"
             : sp.some((x) => x.sure === "medium") ? "≈ {cost} a window at API prices, a rough fit of magpie's spend through it against its share used"
               : "≈ {cost} a window at API prices, from magpie's spend through it against its share used", { cost: usd(whole) }));
-          lines.push("   " + (p.cost?.perM > 0 ? t("at ≈ {n} per 1M tokens, what {models} cost at API prices", { n: usd(p.cost.perM), models: (p.cost.models || []).join(", ") })
+          // groupRate.average: none of the group's models priced on this
+          // provider, so the price is every call's here together (chen)
+          lines.push("   " + (p.cost?.perM > 0 ? t(p.cost.average ? "at ≈ {n} per 1M tokens, what every call here cost together at API prices, as no call of {models} was priced here ({calls} calls)"
+            : "at ≈ {n} per 1M tokens, what {models} cost at API prices", { n: usd(p.cost.perM), models: (p.cost.models || []).join(", "), calls: p.cost.calls })
             : t("at ≈ {n} per 1M tokens, what its calls cost at API prices", { n: usd(sp[0].perM) })));
+          // how sure: the readings the fit stands on, since when, and its
+          // worst fit (chen: 13 readings since Dec 4 told a month's whole)
+          const reads = sp.reduce((a, x) => a + (x.readings || 0), 0);
+          if (reads > 0 && sinceText(sp)) lines.push("   " + t("from {n} readings since {when}, r² {r2}", { n: reads, when: sinceText(sp), r2: Math.min(...sp.map((x) => x.r2 ?? 1)).toFixed(3) }));
+          // the vendor's own count beside it: the dollars are no price of
+          // its credits (chen: "6.06 / 10 credits" was nowhere)
+          const counted = p.ws.filter((w) => w.spend?.cost > 0 && w.limit > 0);
+          if (counted.length) {
+            const limit = counted.reduce((a, w) => a + w.limit, 0), left = counted.reduce((a, w) => a + Math.max(0, w.limit - Math.max(0, w.amount || 0)), 0);
+            lines.push("   " + t("{count} left by its vendor's own count. The dollars are magpie's calls at API prices, not a price of its credits.",
+              { count: (countFormat.format(left) + " / " + countFormat.format(limit) + (counted[0].unit ? " " + t(counted[0].unit) : "")).trim() }));
+          }
         }
         if (p.lapse) lines.push("   " + t("at least {n} of the tokens left run out before it starts again, the first {when}", { n: fmtN(p.lapse), when: resetClock(new Date(p.lapseAt)) }));
-        if (p.how.has("holds")) lines.push("   " + t("from the tokens magpie sent through it over the share used: use outside magpie makes it low"));
+        if (p.how.has("holds")) {
+          lines.push("   " + t("from the tokens magpie sent through it over the share used: use outside magpie makes it low"));
+          const hs = p.ws.filter((w) => !(w.spend?.cost > 0) && w.holds?.tokens > 0).map((w) => w.holds), calls = hs.reduce((a, x) => a + (x.routed?.calls || 0), 0);
+          if (calls > 0 && sinceText(hs)) lines.push("   " + t(calls === 1 ? "from 1 call since {when}" : "from {n} calls since {when}", { n: calls, when: sinceText(hs) }));
+        }
         if (p.how.has("tokens")) lines.push("   " + t("counted in tokens by its vendor"));
         for (const o of p.out) lines.push("   " + o.who + ": " + o.why);
       }
+      if (est.by.some((p) => p.tight)) lines.push(t("Each account is counted by its window with the fewest tokens left, of those a day or longer: routing stops it when any runs out."));
       const spans = new Set(est.by.flatMap((p) => p.ws.map(windowSpan)));
       if (spans.size > 1) lines.push(t("The windows run for different lengths: the sum is what each has left now, before it starts again."));
       const others = sharedWith(g, est.keys);
@@ -8368,10 +8619,12 @@ function routingPage(part) {
   // askSavings: the groups' week, asked again at most once a minute as
   // the groups are drawn; drawn again only when it changed, and, as new
   // quotas are, not under an open editor or a field in use: kept for the
-  // next draw. The tray panel draws no cards, so never asks
+  // next draw. The tray panel draws no cards, so never asks; nor does a
+  // page whose savings are put away (savingsAway), and it asks as soon as
+  // they come back
   let gSavings = null, gSavingsAt = 0, gSavingsSaid = "";
   async function askSavings() {
-    if (!groups || document.body.classList.contains("panel") || Date.now() - gSavingsAt < 60000) return;
+    if (!groups || document.body.classList.contains("panel") || savingsAway() || Date.now() - gSavingsAt < 60000) return;
     gSavingsAt = Date.now();
     let got;
     try { got = await api("groups/savings"); } catch { return; }
@@ -8394,6 +8647,7 @@ function routingPage(part) {
       try { localStorage.setItem("magpie.routingGroupPlans", gPlansHid ? "hidden" : "shown"); } catch {}
       b.textContent = t(gPlansHid ? "Show plans" : "Hide plans");
       gList.classList.toggle("rt-noplans", gPlansHid);
+      if (gDocked) self.sideTools?.();
     };
     return b;
   }
@@ -8428,7 +8682,7 @@ function routingPage(part) {
       newBtn.dataset.feature = "groups"; // off with them, as the note says
       newBtn.append(svg(PLUS, 11, 1.8), el("span", "", t("New group")));
       newBtn.title = t("Make a routing group of any models you like — agents pick it as one model");
-      newBtn.onclick = () => newGroup();
+      newBtn.onclick = (e) => newGroup(gAway() ? e : undefined);
       gBack.lastChild.textContent = t("Routing"); // in the language now
       const head = [gBack];
       if (all.length > 1 || gQ.value) {
@@ -8438,12 +8692,15 @@ function routingPage(part) {
       }
       if (all.length) head.push(el("span", "note rt-gcount", t("{n} groups · {m} on", { n: all.length, m: all.filter((g) => !g.disabled).length })));
       head.push(el("span", "grow"));
-      if (!gSel) head.push(plansButton());
+      // the buttons on the right are one group (gActs), which follows the
+      // reader down into the title bar
+      const acts = [];
+      if (!gSel) acts.push(plansButton());
       // templates: a group for a common need made of the user's own models
       // in a click (provider.Templates). Cards while the user has no group of
       // their own, a menu by New group after
       if (!gSel) {
-        if (own && tpls.length) head.push(templateButton(tpls));
+        if (own && tpls.length) acts.push(templateButton(tpls));
         // the groups others shared, on their own page (galSec), beside
         // Import (a globe alone where the toolbar is tight: max720)
         const gal = el("button", "text rt-togallery", "");
@@ -8452,13 +8709,13 @@ function routingPage(part) {
         gal.setAttribute("aria-label", gal.title);
         gal.append(svg(GLOBE, 13, 1.5), el("span", "", gal.title));
         gal.onclick = () => window.show("gallery");
-        head.push(gal);
+        acts.push(gal);
         const imp = el("button", "text rt-gimportbtn", t("Import"));
         imp.type = "button";
         imp.title = t("Add a routing group someone shared from their magpie");
         imp.setAttribute("aria-expanded", gImport ? "true" : "false");
-        imp.onclick = () => gImport ? closeImport() : openImport();
-        head.push(imp);
+        imp.onclick = (e) => gImport ? closeImport() : openImport().then(() => gImport && gReveal(e));
+        acts.push(imp);
         // smart create: a group from what the user says they want
         const smart = el("button", "text rt-gsmartbtn");
         smart.type = "button";
@@ -8467,8 +8724,8 @@ function routingPage(part) {
         smart.title = t("Say what you want and magpie drafts the group from your models");
         smart.setAttribute("aria-label", t("Smart create"));
         smart.setAttribute("aria-expanded", gSmart && !gSmart.of ? "true" : "false");
-        smart.onclick = () => gSmart && !gSmart.of ? closeSmart() : openSmart();
-        head.push(smart);
+        smart.onclick = (e) => gSmart && !gSmart.of ? closeSmart() : openSmart().then(() => gSmart && gReveal(e));
+        acts.push(smart);
         // several removed at once: pick them, then Remove
         if (all.length > 1) {
           const pick = el("button", "text rt-gselect", t("Select"));
@@ -8477,13 +8734,16 @@ function routingPage(part) {
             if (groupDirty() && !(await confirmDiscard())) return;
             gEdit = null; gSel = new Set(); renderGroups();
           };
-          head.push(pick);
+          acts.push(pick);
         }
-        head.push(newBtn);
+        acts.push(newBtn);
       }
+      replaceKeeping(gActs, acts);
+      if (acts.length) head.push(gActs);
       // the filter stays in the page as the rest of the row is drawn again,
       // so the key being typed into it lands once (#1055)
       replaceKeeping(gHead, head);
+      if (gDocked) self.sideTools?.();
       drawFound();
       drawOne();
       drawNames();
@@ -8759,7 +9019,7 @@ function routingPage(part) {
   // Compare — and Restore saves it as a new version, so going back can be
   // undone too.
   const HIST_ICON = "M2.6 8a5.4 5.4 0 1 0 1.6-3.8M2.6 2.6v2.6h2.6M8 5.2v3l2 1.3";
-  const HIST_KIND = { before: "Before the first change", created: "Created", changed: "Changed", renamed: "Renamed", restored: "Restored v{n}", removed: "Removed" };
+  const HIST_KIND = { before: "Before the first change", created: "Created", changed: "Changed", renamed: "Renamed", restored: "Restored v{n}", removed: "Removed", found: "Restored magpie's auto-discovered group" };
   // each field as the editor labels it; a list is told apart item by item
   const HIST_FIELDS = [["name", "Name"], ["note", "Note"], ["members", "Models", "list"], ["match", "Patterns", "list"], ["rules", "Rules", "list"],
     ["routing", "Routing"], ["affinity", "Stays"], ["unlists", "Model lists"], ["sink", "Rate limited"], ["firstToken", "Slow to start"], ["patience", "Every member busy"],
@@ -11151,6 +11411,14 @@ function routingPage(part) {
       { name: "Smart edit", icon: SPARK, tip: t("Say what to change and magpie drafts it from your models"), run: () => openSmart(g) },
       // each version kept, to compare and go back to
       { name: "History…", icon: HIST_ICON, tip: t("Each version of {name} saved, to compare and go back to", { name: g.name }), run: () => openHistory(g) },
+      // a found group the user changed, magpie's again; their version
+      // stays in its history (chen on Discord)
+      ...g.refind ? [{ name: "Restore magpie's auto-discovered group", icon: "M3 8a5 5 0 1 0 1.5-3.6M3 2.5V5h2.5",
+        run: async () => {
+          if (!await confirmAction(t("Restore {name} to magpie's auto-discovered group?", { name: g.name }),
+            t("Your changes are replaced by the group magpie finds now, which follows what it finds again. History keeps your version to go back to."), t("Restore"))) return;
+          groupAction("refind", { id: g.id }, t("{name} is magpie's auto-discovered group again", { name: g.name }));
+        } }] : [],
       { name: "Move up", icon: MOVE_UP, sep: true, key: ALT + "↑", off: up < 0, run: () => moveGroup(g.id, up, true) },
       { name: "Move down", icon: MOVE_DOWN, key: ALT + "↓", off: down < 0, run: () => moveGroup(g.id, down, true) },
       // the group as it is, models, routing and rules, listed after it, to
