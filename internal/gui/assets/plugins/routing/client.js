@@ -2701,6 +2701,10 @@ function routingPage(part) {
   let gapOf = new Map(), win = null, laid = [], listAt = 0, viewH = 0, listGap = 7, placeAsked = 0;
   const laidHs = new WeakMap(), usual = new Map(); // a li → { h, nobar } as last laid out; nobar → a key's height
   const isKey = (e) => !e.classList.contains("rt-fold") && !e.classList.contains("rt-sub");
+  // saying: a card shows what it did for the last request (its .pick, the
+  // last of its parts, has words) or still holds the room for it (li.hold,
+  // lineMoved), a line taller than when it doesn't
+  const saying = (e) => { const p = e.lastElementChild; return !!(p?.classList.contains("pick") && (p.firstChild || e.classList.contains("hold"))); };
   const heightOf = (e) => {
     const nobar = e.classList.contains("nobar"), m = laidHs.get(e);
     return m && m.nobar === nobar ? m.h : usual.get(nobar) ?? usual.get(!nobar) ?? 38;
@@ -2831,8 +2835,10 @@ function routingPage(part) {
     const h = hubBox = b(hub), low = b(srcs).b;
     // a key off screen is not drawn, and its content is as tall as a drawn
     // key's (routing.css, #3164); a slide changes no height
+    // (one saying what it did for the last request is a line taller
+    // than the rest: .pick, nudge)
     let row = !quick && list.firstElementChild;
-    while (row && (row.matches(".rt-fold, .rt-sub, .idle") || !row.firstElementChild?.checkVisibility?.({ contentVisibilityAuto: true }))) row = row.nextElementSibling;
+    while (row && (row.matches(".rt-fold, .rt-sub, .idle") || saying(row) || !row.firstElementChild?.checkVisibility?.({ contentVisibilityAuto: true }))) row = row.nextElementSibling;
     const pad = row && getComputedStyle(row), rowH = row && Math.round((b(row).b - b(row).t - parseFloat(pad.paddingTop) - parseFloat(pad.paddingBottom) - parseFloat(pad.borderTopWidth) - parseFloat(pad.borderBottomWidth)) * 100) / 100;
     for (const a of agents.values()) {
       const s = b(a.node), mx = (s.r + h.l) / 2;
@@ -2886,7 +2892,7 @@ function routingPage(part) {
         if (e.classList.contains("rt-gap") || e.classList.contains("idle")) continue;
         const x = b(e), nobar = e.classList.contains("nobar");
         laidHs.set(e, { h: x.b - x.t, nobar });
-        if (isKey(e) && e.firstElementChild?.checkVisibility?.({ contentVisibilityAuto: true })) usual.set(nobar, x.b - x.t);
+        if (isKey(e) && !saying(e) && e.firstElementChild?.checkVisibility?.({ contentVisibilityAuto: true })) usual.set(nobar, x.b - x.t);
       }
       sight = { at: r.top, scroll: scrolled, lo: Math.max(0, v.top), hi: Math.min(innerHeight, v.bottom) };
       lastRead = { w: r.width, h: r.height, boxes: read };
@@ -3546,12 +3552,10 @@ function routingPage(part) {
     const mine = new Set([...folds.values(), ...subs.values()].filter((x) => keysOpen.has(x.pk)).map((x) => x.li));
     for (const e of m.els) e.style.contentVisibility = "visible";
     // a card's line for the last request's words (.pick, routing.css),
-    // kept empty on every card but the one picked, is left out: room held
-    // so no card grows as requests come (unscientific-9 on Discord), not
-    // a line of the list, and with it counted a stage of nine short rows
-    // folded where it had fitted
+    // on the cards picked only, is left out: which card says it changes
+    // request by request, and a route folds or not by its rows alone
     const held = (e) => {
-      const p = e.isConnected && e.querySelector(":scope > .pick:empty");
+      const p = e.isConnected && e.querySelector(":scope > .pick");
       const r = p && p.getBoundingClientRect().height;
       return r ? r + (parseFloat(getComputedStyle(e).rowGap) || 0) : 0;
     };
@@ -3717,6 +3721,22 @@ function routingPage(part) {
     // what each request found, read once a pass: hundreds of a route's
     // keys each read their route's whole list again (#3164)
     const found = new Map();
+    // the cards whose last request's line (.pick) came or went this pass:
+    // only those change height, and nudge slides the cards under them
+    const grew = [];
+    let lineGone = false;
+    // a line that came takes a line's room, unless its card still holds
+    // it; one another card took over leaves its room held (li.hold) until
+    // the lines have been still a while (unhold): with requests coming
+    // every few hundred ms the line moves card to card on each, and the
+    // cards stay where they are instead of sliding with every one (chen:
+    // 鸟多的时候). A fold opened gives its line's room back at once.
+    const lineMoved = (li, had, has, now) => {
+      if (had === has) return;
+      if (has) { if (li.classList.contains("hold")) li.classList.remove("hold"); else grew.push(li); }
+      else if (now) grew.push(li);
+      else { li.classList.add("hold"); lineGone = true; }
+    };
     const findings = (r) => {
       let f = found.get(r);
       if (f) return f;
@@ -3857,7 +3877,9 @@ function routingPage(part) {
       // own, the line cut short (routing.css .pick); empty, it is not shown
       const line = p + (named ? " · " : "");
       if (row.pick.textContent !== line + named) {
+        const had = !!row.pick.firstChild;
         if (named) row.pick.replaceChildren(line, el("span", "ses", named)); else row.pick.textContent = p;
+        lineMoved(row.li, had, !!row.pick.firstChild);
       }
       const pfull = said && p.includes(said) || named ? line + named : "";
       if (row.pick.title !== pfull) { if (pfull) row.pick.title = pfull; else row.pick.removeAttribute("title"); }
@@ -3962,7 +3984,9 @@ function routingPage(part) {
             return e;
           }));
         }
+        const had = !!f.pick.firstChild;
         setText(f.pick, f.open ? "" : picked);
+        lineMoved(f.li, had, !!f.pick.firstChild, f.open);
         // a title or an intent the row cut short is read whole over the fold too
         const ptip = !f.open && on?.pick?.title ? f.pick.textContent : "";
         if (f.pick.title !== ptip) { if (ptip) f.pick.title = ptip; else f.pick.removeAttribute("title"); }
@@ -4009,8 +4033,66 @@ function routingPage(part) {
       tint(s.wire, lit?.wire);
     }
     for (const [id, a] of agents) a.wire.classList.toggle("live", busy.has(id));
+    if (grew.length) nudge(grew);
+    if (lineGone) { clearTimeout(unholdT); unholdT = setTimeout(unhold, HOLD); }
     flowSoon();
     if (tallSoon) measureTall();
+  }
+  // the room held for lines gone, given back together once no line has
+  // moved for HOLD ms: one slide when the requests stop, none while they
+  // come
+  const HOLD = 1500;
+  let unholdT = 0;
+  function unhold() {
+    const back = [];
+    for (const li of list.querySelectorAll(":scope > li.hold")) {
+      li.classList.remove("hold");
+      if (!li.querySelector(":scope > .pick")?.firstChild) back.push(li);
+    }
+    if (back.length) nudge(back);
+  }
+  // nudge: a card whose last request's line came or went (render) is a
+  // line taller or shorter at once, and each card under it slides from
+  // where it was to where it is now, by transform alone (li.nudge,
+  // routing.css), as rebuild's rows slide: the wires follow by slid(), and
+  // nothing is laid out again each frame. Only a card that had no line and
+  // has one, or the other way round, is measured; a new request to a card
+  // already saying something changes its words, not its size
+  function nudge(changed) {
+    const was = changed.filter((li) => li.isConnected && laidHs.has(li)).map((li) => [li, laidHs.get(li).h]);
+    if (!was.length || still() || !shown()) { layout(); return; }
+    const by = new Map();
+    for (const [li, h] of was) {
+      const d = li.getBoundingClientRect().height - h; // laid out once, here
+      if (Math.abs(d) >= 0.5) by.set(li, d);
+    }
+    if (!by.size) { layout(); return; }
+    let off = 0;
+    const go = [];
+    for (const li of list.children) {
+      if (off && !li.classList.contains("rt-gap")) {
+        const s = slides.get(li), dy = -off + (s ? slid(s) : 0);
+        li.classList.add("nudge");
+        li.style.transition = "none";
+        li.style.transform = `translateY(${dy}px)`;
+        go.push([li, dy]);
+      }
+      off += by.get(li) || 0;
+    }
+    if (!go.length) { layout(); return; }
+    void list.offsetWidth;
+    for (const [li] of go) { li.style.transition = ""; li.style.transform = ""; }
+    for (const [li, dy] of go) {
+      const a = li.getAnimations().find((x) => x.transitionProperty === "transform");
+      if (!a) { slides.delete(li); li.classList.remove("nudge"); continue; }
+      const s = { a, dy };
+      slides.set(li, s);
+      const end = () => { if (slides.get(li) === s) { slides.delete(li); li.classList.remove("nudge"); } };
+      a.addEventListener("finish", end);
+      a.addEventListener("cancel", end);
+    }
+    layout();
+    kick();
   }
 
   // ---------- the log: how one request was routed ----------
@@ -8219,9 +8301,37 @@ function routingPage(part) {
   // savingsAway: what routing saved is put away on this page, by
   // Settings › General's Routing savings Off (noSavings) or the page's
   // panel's Hide (noSavingsPanel), and each group's line with it (chen in
-  // #help: "没必要"); routing.css hides a line drawn before, at once
-  const savingsAway = () => { const d = document.documentElement.dataset; return d.savings === "off" || d.savingsPanel === "off"; };
-  new MutationObserver(() => { if (!savingsAway()) askSavings(); }).observe(document.documentElement, { attributes: true, attributeFilter: ["data-savings", "data-savings-panel"] });
+  // #help: "没必要"), or the lines alone by their own Hide this line
+  // (noGroupSavings, below; chen, 12-07, who kept the panel); routing.css
+  // hides a line drawn before, at once
+  const savingsAway = () => { const d = document.documentElement.dataset; return d.savings === "off" || d.savingsPanel === "off" || d.groupSavings === "off"; };
+  new MutationObserver(() => { if (!savingsAway()) askSavings(); }).observe(document.documentElement, { attributes: true, attributeFilter: ["data-savings", "data-savings-panel", "data-group-savings"] });
+  // hideSavingLines: a line's right-click menu, Hide this line, puts every
+  // group's line away (settings.NoGroupSavings), the panel and the small
+  // cards kept; the status line says where it comes back. Not the card's
+  // own menu: the line is what is pointed at
+  function savingLineMenu(e) {
+    e.preventDefault();
+    e.stopPropagation();
+    const again = agentMenu?.anchor === e.currentTarget;
+    closeAgentMenu();
+    if (again) return;
+    openRowMenu(e.currentTarget, [{ name: "Hide this line", icon: EYE_OFF, run: hideSavingLines }], { x: e.clientX, y: e.clientY });
+  }
+  async function hideSavingLines() {
+    const root = document.documentElement.dataset;
+    root.groupSavings = "off";
+    try {
+      prefs = await writingPrefs(api("settings/savings", { groups: false }));
+      state.settings = prefs;
+    } catch (err) {
+      delete root.groupSavings;
+      statusTErr(err);
+      return;
+    }
+    window.routingSavedShown?.();
+    status(t("Line hidden; Savings on group cards in Settings › General › Advanced brings it back"), "ok", 6000);
+  }
   function savingLine(g) {
     const s = gSavings?.[g.id];
     if (!s || !(s.calls > 0) || !(s.alone - s.cost >= 0.01)) return null;
@@ -8229,6 +8339,7 @@ function routingPage(part) {
     const line = el("div", "mem rt-gsave", t("{cost} in 7 days, {saved} less than on {model} alone", { cost: usd(s.cost), saved: usd(s.alone - s.cost), model }));
     line.title = t("What the group's calls of the last 7 days cost at list prices, a plan's calls too, against {alone} for the same calls on {model}, its priciest member.", { alone: usd(s.alone), model })
       + (s.unpriced > 0 ? " " + t(s.unpriced === 1 ? "{n} call had no known price and is not counted" : "{n} calls had no known price and are not counted", { n: s.unpriced }) + "." : "");
+    line.oncontextmenu = savingLineMenu;
     return line;
   }
   // creditParts: the windows set aside that w, a whole counted in
@@ -8378,7 +8489,10 @@ function routingPage(part) {
         const long = tries.filter((x) => binds(x.w)), spent = long.find((x) => usedUp(x.w) && !x.w.notReadSince && !(Date.parse(x.w.resetsAt) <= now()));
         const told = (long.some((x) => x.got) ? long : tries).filter((x) => x.got);
         const pick = spent?.got ? spent : spent ? null : told.reduce((a, x) => (!a || x.got.left < a.got.left ? x : a), null);
-        if (spent && !spent.got) { p.out.push({ who: q.user ? accountShownOf(provById(q.provider), q.user) : q.name || key, why: spentSay(spent.w) }); continue; }
+        // used up with no figure: none left, and why its whole isn't
+        // told beside it (chen on Discord: Meoo's four accounts each said
+        // only "Credits used up", which reads as the reason)
+        if (spent && !spent.got) { p.out.push({ who: q.user ? accountShownOf(provById(q.provider), q.user) : q.name || key, why: spentSay(spent.w) + " · " + notCounted(q, spent.w, rate) }); continue; }
         if (told.length > 1 || spent) p.tight = true; // the tooltip says how the window was chosen
         const got = pick?.got, w = pick?.w;
         if (got) { p.whole += got.whole; p.left += got.left; p.n++; p.ws.push(w); p.how.add(got.how); if (got.split) p.split = true;
@@ -10198,11 +10312,20 @@ function routingPage(part) {
       gComm.list = [...(page ? gComm.list || [] : []), ...(r.groups || []).filter((c) => !had.has(c.id))];
       gComm.more = !!r.more;
       gComm.page = page;
+      gComm.of = ask.sort + "\n" + ask.q;
       gComm.err = "";
       gComm.at = Date.now();
     } catch (e) {
       if (gComm.busy !== ask) return;
       gComm.err = e.message;
+      // a search's first page that failed: the groups shown are another
+      // search's, and its error is said in their place (ManTouMT, #9122),
+      // not their cards or "No shared group matches"; the same search
+      // read again keeps what it had
+      if (!page && gComm.of !== ask.sort + "\n" + ask.q) {
+        gComm.list = null;
+        gComm.at = 0;
+      }
     }
     gComm.busy = null;
     renderGallery();

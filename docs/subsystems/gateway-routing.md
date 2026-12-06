@@ -369,7 +369,14 @@ can't be read is never written over, and the save goes through.
 `POST /api/groups/history` lists a group's versions;
 `POST /api/groups/restore` (`RestoreGroup`) saves version `version` as a
 new `restored` version, so going back can be undone, keeping whether the
-group is on and its pick when the version has that model. The Routing
+group is on and its pick when the version has that model. The version is
+saved whole (`saveGroup(g, true)`): what it left unset is unset again
+(masking that follows Settings, no gateway `Keys`, no `Placed` order),
+where `SaveGroup` reads `""` and nil as a caller that doesn't know of
+them and keeps the saved group's (#9101,
+`TestRestoreGroupClearsWhatTheVersionLeftUnset`). `Former` is kept from
+the group, since a version from before a rename never knew its old ids.
+The Routing
 page opens it from History in a group's row menu or editor heading
 (`historySheet`): the versions newest first, each with the fields it
 changed, and the picked one told apart field by field from Now (or Now
@@ -379,7 +386,7 @@ empty (`match`, `levels`, `accounts`, `keys` and the others marked
 `omitempty`) is an empty list there, and adding or removing one is told
 item by item (`histVal`; #9083, where the sheet threw and never opened).
 `TestGroupHistory*`, `TestUnreadableGroupHistoryLeftAlone`,
-`group-history.test.cjs`.
+`TestRestoreGroupClearsWhatTheVersionLeftUnset`, `group-history.test.cjs`.
 
 ## Codex titles, descriptions, summaries and predictions
 
@@ -2777,13 +2784,28 @@ the whole page's style again. With many accounts open and many requests
 at once the page stuttered and flickered under the wheel
 (@shittosurunano on X); `routing-busy-scroll.test.cjs`.
 
-No account card changes height with a request, so no card under it
-moves, and with it its wires and the magpies flying on them (unscientific-9
-on Discord: WorkBuddy's eight accounts and WorkBuddy AI's eight in one
+An account card changes height with a request only by the last
+request's line (`.pick`), and no card jumps for it (unscientific-9 on
+Discord: WorkBuddy's eight accounts and WorkBuddy AI's eight in one
 smart group, four requests at once, the cards "repeatedly stretched and
-resized", and magpies missing). A card that can be picked keeps the
-last request's line (`.pick`, `min-height` in `routing.css`) empty when
-another card has it, and an open fold hides its own. The figure beside
+resized", and magpies missing). That line is on the cards it is about
+only: empty, it is not shown (`.pick:empty`), so the others end under
+their windows with no blank row (chen on Discord, v0.1.5834; it was held
+by `min-height` before). When it comes or goes, render notes that card
+(`grew`) and `nudge` measures it once and slides the cards under it from
+their old place by transform (`li.nudge`, 180 ms), as rebuild's slides,
+so the wires follow by `slid` with no layout a frame; the line fades in
+(`rtpick`, a fade only with reduced motion), and new words on a line
+already shown change neither size nor animation. A card the line left
+keeps its room, empty (`lineMoved` sets `li.hold`), until no line has
+moved for 1.5 s (`HOLD`, `unhold`), when every held card gives it back
+in one `nudge`: with requests coming every few hundred ms the line moves
+card to card and the cards stay put (chen: "鸟多的时候"; eight streams
+in both engines, the line sliding the cards each time cost WebKit's p95
+frame and Chromium's layouts, the hold doesn't). A fold opened gives its
+room back at once. Measurements that stand for every card leave a
+saying or holding card out (`saying`: `--rt-row`, `usual`, and
+`measureTall`'s `held`), and an open fold hides its own. The figure beside
 the name (`em`) is one line at every width, cut short with its whole
 text over it (`cutTip`). The windows line under the bar (`.wins`) leaves
 out the window the card's own words say (`mine`, `fig`), not the one a
@@ -2797,7 +2819,12 @@ went back was skipped for a frame, painted empty and as tall as
 `--rt-row`, so a card of two lines blinked and shrank by one and every
 card under it jumped. `routing-stable-cards.test.cjs` watches ten
 seconds of four streams at once, in both engines, zh and en, narrow and
-wide, at both depths.
+wide, at both depths: each card has at most two heights a line apart,
+moves only by such lines, Chromium's layout shifts are those lines, and
+cards are laid out elsewhere at most 32 times in all (each held room
+keeps them put); `routing-card-rows.test.cjs` checks no card but the
+picked one, and the one the line just left until the lines are still,
+holds a row for the line.
 
 ### A session's output speed
 
@@ -3416,7 +3443,7 @@ answers as that API does (#1580). Empty is the vendor's own
 takes only an `http://` or `https://` URL with a host and no `?query` or
 `#fragment`, since `askSearchAPI` puts the vendor's path after it
 (`/search`, `/res/v1/web/search`, `/v2/search`, `/v1/tools/search`,
-`/api/web_search`, `/search_api/web_search`, `/SearchPro`, the root `/` for TinyFish and Jina;
+`/api/web_search`, `/search_api/web_search`, `/SearchPro`, `/v1/web/search`, the root `/` for TinyFish and Jina;
 `SearchVendor.Paths`) with the slash at its end trimmed. A URL given ending in that path (`…/search` for Tavily, any
 case) is its base: `SetSearchAPI` saves it without the path, and
 `SearchAPI.Base` drops it from one saved with it before, so it is asked
@@ -3627,7 +3654,19 @@ about 10, cut to the count. Jina (`jina`, `https://s.jina.ai`, `POST /` with
 Ollama (`ollama`, `https://ollama.com`, `POST /api/web_search` with
 `{"query": …, "max_results": …}` and the ollama.com account key as
 Bearer) gives at most 10 results a call, so it is asked for the count up
-to 10 and its `results[]` are cut to the count (`TestOllamaSearchAPI`). A resting key is not dropped:
+to 10 and its `results[]` are cut to the count (`TestOllamaSearchAPI`).
+Context.dev (`contextdev`, `https://api.context.dev`, `POST /v1/web/search`
+with `{"query": …, "numResults": …}`, the query cut to its 500
+characters, the key as Bearer, #9260) is key-optional: with no key it is
+asked with no `Authorization`, its keyless search, rate limited and never
+billed. Its results' `markdown` and `highlights` are objects, so
+`readContextDevSearch` reads only `url`, `title` and `description`. 401
+(a wrong key, one turned off, or a keyless refusal), 402
+`USAGE_EXCEEDED`, 403 and 429 `RATE_LIMITED`/`KEYLESS_LIMIT_REACHED`
+rest the key as any other API's; a 401 `NOT_FOUND` to a key, which can
+say only that an endpoint wasn't found, says the key is wrong, and a 400's
+`message` list of issues is said as `path: message`
+(`contextDevMessage`, `TestContextDevSearchAPI`). A resting key is not dropped:
 it is asked after every key that isn't, the one back soonest first, so a
 search still has every key to fall back on. A key that answers wakes.
 Rests are held by vendor and a hash of the key (`searchKeyID`), never the
@@ -3892,12 +3931,47 @@ win over another provider's copy of the model.
 
 With no describer (Image recognition off, or nothing that sees), going on
 to a candidate whose copy sees is the only way to answer, so that is kept
-on purpose (`TestRefusedImageWithNoDescriberGoesToOneThatSees`).
+on purpose (`TestRefusedImageWithNoDescriberGoesToOneThatSees`). It was
+kept only when the refusal's words were also a shape refusal
+(`shapeWords`). CatPaw's plugin answers an image with 400 "this provider
+cannot take images through the text-only conversation prompt", which is
+`imageRefused` but not retryable, so a group's turn ended at that first
+member (aaron0x10 on X). Its plugin gives its models no modalities, so
+magpie knew nothing of them, and models.dev may say an id of theirs sees.
+Now, with no describer, a try that carried an image and was refused that
+way goes like this:
+
+- If every image it carried is a tool result's or an earlier turn's (a
+  Codex session's screenshot), the same candidate is asked again at once
+  with them omitted (`textOnlyBody`, `failSight`). From then on it is sent
+  them omitted up front, as a model its list calls text-only is: a model
+  that turned one away (`sightRefused`) is put through `textOnlyBody` per
+  candidate. Before, the screenshot in the history had every later turn of
+  the session refused.
+- If it carried a new image of the latest turn, the next candidate is
+  asked, and the refusing one doesn't rest (the loop rests only a
+  `retryable` failure). The same model's other accounts aren't sent it
+  (`notMates`, as for `imageSizeLimitRefused`). On the last candidate, the
+  vendor's 400 goes back to the client.
+- A group's next new image skips that member: #756's filter no longer
+  counts a member that turned an image away among those it knows nothing
+  of, so with no member left that sees, magpie answers the 400 itself,
+  without asking it again.
+
+The signal is narrow: `imageRefused`'s words, at 400, 415 or 422, on a try
+whose body held an image (`hasImage`). Any other 400 still ends the group at
+the member that gave it, and so do an image refusal's words on a request
+that has no image (`TestImageRefusalMovesOnOnlyForAnImage`).
 
 Covered by `TestPickedModelThatRefusesAnImageIsGivenItDescribed` (direct,
 user group and auto group, over Chat, Responses and Messages) and
 `TestImageRefused`
-([`vision_refused_test.go`](../../internal/gateway/vision_refused_test.go)).
+([`vision_refused_test.go`](../../internal/gateway/vision_refused_test.go)),
+and with no describer by `TestGroupMemberThatRefusesAnImageGoesToTheNext`,
+`TestTextOnlyMemberGivenScreenshotsOmitted` (a group and a direct pick),
+`TestLoneTextOnlyMemberRefusingAnImageDoesntRest` and
+`TestCatPawRefusalIsAnImageRefused`
+([`vision_member_test.go`](../../internal/gateway/vision_member_test.go)).
 
 ## A video the client gives the model
 
@@ -5160,7 +5234,7 @@ go test -tags nogui ./internal/gateway -run 'TestCreditsExhaustedIsOutOfCredit|T
 go test -tags nogui ./internal/gateway ./internal/usage -run 'TestRetriedRequestCountsOnce|TestRequestsCountedOnceWithTheirRetries'
 go test -tags nogui ./internal/gateway -run 'TestRemoteMagpie|TestRedactedKinds|TestKeyLimitTellsOnlyTheCaller'
 go test -tags nogui ./internal/gateway -run 'TestSearchMCP|TestVisionMCP|TestWorkBuddySearchesForItsModels|TestWorkBuddyPluginSearches|TestAutoVisionPassesOverOneOut|TestAutoVisionTierAmongThoseWithAllowance|TestSpentModelAcrossAccounts|TestVisionDoesNotAskSpentDescriber|TestSearcherPassesOverOneOut'
-go test -tags nogui ./internal/gateway ./internal/gui . -run 'TestSearchAPIAtItsOwnBaseURL|TestSearchKeyStaysAtItsBaseURL|TestSearchAPIBaseURLFromSettings|TestSearchCLI|TestJinaSearchAPI'
+go test -tags nogui ./internal/gateway ./internal/gui . -run 'TestSearchAPIAtItsOwnBaseURL|TestSearchKeyStaysAtItsBaseURL|TestSearchAPIBaseURLFromSettings|TestSearchCLI|TestJinaSearchAPI|TestContextDevSearchAPI'
 go test -tags nogui ./internal/redact ./internal/gui -run 'TestMoreKinds|TestCategoryDefaults|TestRedactKindsAreRedacts|TestRedactRuleEdit'
 go test -tags nogui ./internal/provider -run 'TestCodexCompressed|TestCodexWarmGoesZstd'
 go test -tags nogui ./internal/gateway -run 'TestCodexAccountTextTurnGoesZstd|TestCodexRelayedTextTurnGoesZstd|TestCodexTurnAskedAgainGoesZstdAgain|TestCodexCompactAndAPIKeyStayPlain|TestKeyProviderTurnStaysPlain|TestCodexResetJudgedByTheBytesSent'

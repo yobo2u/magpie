@@ -103,6 +103,14 @@ type Settings struct {
 	// /api/settings/savings only; Routing savings turned On clears it, as
 	// it does NoSavingsCard.
 	NoSavingsPanel bool `json:"noSavingsPanel,omitempty"`
+	// NoGroupSavings keeps the line under each routing group's Tokens row,
+	// what the group's last 7 days saved, away and leaves the panel and
+	// the small cards as they are: the line's right-click Hide this line,
+	// or Settings › General › Advanced (chen, 12-07, who wanted the line
+	// gone and the panel kept). Set by /api/settings/savings only, and
+	// on its own: Routing savings turned On leaves it, as it has its own
+	// row to bring the line back. Routing savings Off hides the line too.
+	NoGroupSavings bool `json:"noGroupSavings,omitempty"`
 	// Contrast is Increase contrast, as the system's: darker text, edges
 	// that read at 3:1 and plainer selection, for low vision
 	// (usrname1833 on Discord). "" follows the system's
@@ -917,7 +925,8 @@ type Settings struct {
 	PageReader string `json:"pageReader,omitempty"`
 	// TrayUsages are the subscriptions and plans whose windows are shown
 	// beside the tray icon, in the order shown, each by its provider and
-	// account ("claude|a@b.c"); none when empty.
+	// account ("claude|a@b.c"), or a key's fingerprint on the card of one
+	// of a provider's keys (provider.QuotaCardID, #9103); none when empty.
 	TrayUsages []string `json:"trayUsages,omitempty"`
 	// TrayUsage is TrayUsages' first, all a magpie before them read: a file
 	// with it and no TrayUsages shows that one, and it is kept written for
@@ -1396,7 +1405,8 @@ type Settings struct {
 	UsageAgentsHidden []string `json:"usageAgentsHidden,omitempty"`
 	// UsageCardsHidden are the allowance cards the Usage page's Overview
 	// leaves out (whqtian_07012 on Discord), each as its tray card id (the
-	// provider id, then "|" and the account when there is one) and "|plan"
+	// provider id, then "|" and the account when there is one, or a key's
+	// fingerprint: provider.QuotaCardID, #9103) and "|plan"
 	// or "|balance", so StepFun's balance card goes while its plan card
 	// stays. Only what is shown: the tray panel's Allowances tab, the menu
 	// bar's cells, tooltip and Windows' tray figure, and the TUI's Usage
