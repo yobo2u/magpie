@@ -236,7 +236,12 @@ type Provider struct {
 	// ThisDevice keeps the provider on this computer: sync never sends it
 	// out, and what another computer's sync brings neither replaces nor
 	// removes it. For a local model that exists only here (treydtw on X).
+	// A provider served on this computer's loopback is kept here without
+	// it, unless SyncLocal (OnThisDevice).
 	ThisDevice bool `json:"thisDevice,omitempty"`
+	// SyncLocal syncs a provider served on loopback all the same: the user
+	// turned Only on this device off for it (OnThisDevice).
+	SyncLocal bool `json:"syncLocal,omitempty"`
 
 	// MaxConcurrency is how many requests may be out at the vendor at once
 	// on each of its keys or accounts (Discord, Lemon: a Codex account is
@@ -596,12 +601,16 @@ type Provider struct {
 	// TakesResolve is; a plugin's requests are made by its host, which has
 	// no way to be told. See netproxy.WithResolve and CheckResolve.
 	Resolve map[string][]string `json:"resolve,omitempty"`
-	// Addresses are a Remote magpie's other addresses: the same
-	// computer's magpie reached another way (evjohnicu on X: at home its
-	// LAN address, from outside through Tailscale or EasyTier). A request
-	// goes to the one that last answered first, and to the next when it
-	// takes no connection; an answer, a refusal too, is the remote's own.
-	// Each is a root as the base URL is (remoteMagpieEndpoints). See
+	// Addresses are the provider's other addresses: a Remote magpie's,
+	// the same computer's magpie reached another way (evjohnicu on X: at
+	// home its LAN address, from outside through Tailscale or EasyTier),
+	// and those of one the user added with a base URL of their own, its
+	// backup base URLs (acezan on Discord). A request goes to the one that
+	// last answered first, and to the next when it takes no connection; an
+	// answer, a refusal or a 5xx too, is the provider's own. A Remote
+	// magpie's are each a root as the base URL is (remoteMagpieEndpoints);
+	// a custom provider's are kept as typed and mapped onto its URLs when
+	// asked (customRoots). Taken where TakesAddresses is. See
 	// netproxy.WithFailover.
 	Addresses []string `json:"addresses,omitempty"`
 
@@ -2402,6 +2411,9 @@ func normalize(p Provider) Provider {
 	// a pick whose URL is gone (cleared from the CLI) is no pick
 	if p.BaseAPI != "" && p.baseOf(p.BaseAPI) == "" {
 		p.BaseAPI = ""
+	}
+	if !p.IsRemoteMagpie() {
+		p.customAddresses() // against its base URL as written above
 	}
 	p.Models = cleanList(p.Models)
 	if p.ID == "devin" {

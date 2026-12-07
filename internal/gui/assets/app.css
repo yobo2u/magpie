@@ -724,6 +724,10 @@ body.side-nav .crumb { display: flex; align-items: baseline; gap: 7px; min-width
 .crumb > span { color: var(--muted); }
 .crumb > i { font-style: normal; color: var(--faint); }
 .crumb > b { font-weight: calc(600 + var(--ui-shift, 0)); color: var(--fg); overflow: hidden; text-overflow: ellipsis; }
+/* the tab a sub-page is under (app.js renderCrumb): back to it, a click
+   away however far the page is scrolled */
+.crumb > .crumb-up { padding: 0; color: var(--muted); cursor: pointer; transition: color .15s ease; --wails-draggable: no-drag; }
+@media (hover: hover) and (pointer: fine) { .crumb > .crumb-up:hover { color: var(--fg); } }
 body.side-nav :is(#usageTab, #view-library .lib-tabs, #view-plugins .lib-tabs, #setTabs) { display: none !important; }
 /* the sidebar's button (app.js toggleSideNav), in the title bar where a Mac
    app has it: the drawing's left pane filled while the sidebar shows */
@@ -1884,9 +1888,6 @@ body.masked :hover > .acct-eye, body.masked .pq-card:hover .acct-eye, body.maske
 .led-rank .rk { display: block; width: 100%; padding: 6px 8px 7px; border: 0; border-radius: 8px; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .led-rank .rk:hover { background: var(--pill); }
 .led-rank .rk.on { background: var(--accent-soft); }
-.led-rank .rk-nm > .chev { display: inline-flex; flex: none; align-self: center; margin-left: 2px; color: var(--muted); transition: transform .15s cubic-bezier(.23, 1, .32, 1); }
-.led-rank .rk-other[aria-expanded="true"] .chev { transform: rotate(90deg); }
-@media (prefers-reduced-motion: reduce) { .led-rank .rk-nm > .chev { transition: none; } }
 /* a name keeps its model whole beside the figure, " · provider" cut first;
    a model too long for both keeps the line, and the figure goes under it
    (tmr11235 on X: the model was cut to "claud…"). The provider's part is
@@ -3170,7 +3171,7 @@ body.window .ag-sk-icon { width: 22px; height: 22px; border-radius: 6px; }
 /* the providers in no group under an Ungrouped header among the groups
    (pv-gnone, chen on Discord). A group's grip, in the margin before its
    name, is drawn as a row's is, with the pointer on the header (always on
-   a touch screen); held, the header stays under the pointer with its rows
+   a touch screen); it or the name (from a mouse) held, the header stays under the pointer with its rows
    tucked away, and a row can be taken into another group or onto a folded
    one's header (pv-drop) */
 #view-providers .pv-ghead { position: relative; }
@@ -3181,7 +3182,7 @@ body.window .ag-sk-icon { width: 22px; height: 22px; border-radius: 6px; }
 }
 #view-providers.pv-picking .pv-ggrip { display: none; }
 #view-providers .pv-ghead.dragging { border-radius: 6px; background: var(--card); box-shadow: 0 0 0 6px var(--card), 0 0 0 7px var(--line), 0 8px 20px 4px rgba(20, 22, 30, .12); }
-#view-providers.pv-lifting, #view-providers.pv-lifting .pv-ggrip { cursor: var(--grabbing); user-select: none; -webkit-user-select: none; }
+#view-providers.pv-lifting, #view-providers.pv-lifting :is(.pv-ggrip, .pv-ghead .fold) { cursor: var(--grabbing); user-select: none; -webkit-user-select: none; }
 #view-providers.pv-lifting .list { overflow: visible; }
 #view-providers.pv-lifting .list:not(:has(> :not(.dragging, [hidden]))) { border-color: transparent; background: none; }
 #view-providers.pv-lifting :is(#pvGroups > *, #providers, #offHead, #offProviders, .list > .row.provider) { transition: transform .2s cubic-bezier(.23, 1, .32, 1); }
