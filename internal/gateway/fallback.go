@@ -781,7 +781,14 @@ func planFallbackGroup(g provider.Group, ms []provider.Member, from provider.Pro
 // too, within its own order (#2255), before g's Sink orders the whole.
 // A member's fallbacks are not the group's.
 func (s *Server) planGroup(g provider.Group, ms []provider.Member, from provider.Protocol) ([]candidate, planned) {
-	pl := planned{routing: g.Routing, grouped: true}
+	return planGroupAs(g, ms, from, false)
+}
+
+// planGroupAs is planGroup, dry for a preview (PlanGroup): every pool's
+// strategy, the group's and each member's, orders from its state and
+// changes none of it (weighAs).
+func planGroupAs(g provider.Group, ms []provider.Member, from provider.Protocol, dry bool) ([]candidate, planned) {
+	pl := planned{routing: g.Routing, grouped: true, dry: dry}
 	var asides []candidate
 	var wAsides []Weighed
 	out := planLevel(g, ms, 0, from, &pl, &asides, &wAsides, nil)
@@ -924,7 +931,7 @@ func planLevel(g provider.Group, ms []provider.Member, depth int, from provider.
 				for j < len(ms) && len(ms[j].Path) > depth+1 && ms[j].Path[depth] == m.Path[depth] {
 					j++
 				}
-				var sub planned
+				sub := planned{dry: pl.dry}
 				cs := planLevel(m.Via[depth], ms[i:j], depth+1, from, &sub, asides, wAsides, hold)
 				cs, sub.order = sinkOwn(m.Via[depth], cs, sub.order)
 				pl.left = append(pl.left, sub.left...)
@@ -942,7 +949,7 @@ func planLevel(g provider.Group, ms []provider.Member, depth int, from provider.
 				// in the group does: weighed as one by the first it
 				// would try, and tried whole in its own order (kchen0x
 				// on X: Antigravity in order inside a Smart group)
-				cs, wg := weigh(m.Provider, keys(m), m.Model, from)
+				cs, wg := weighAs(m.Provider, keys(m), m.Model, from, pl.dry)
 				var order []Weighed
 				for k, c := range cs {
 					w := weighed(c, m.Provider, wg, false, from)
@@ -967,7 +974,7 @@ func planLevel(g provider.Group, ms []provider.Member, depth int, from provider.
 				members[i] = u.member
 			}
 			var out []candidate
-			for i, k := range weightedUnits(g, members, heads) {
+			for i, k := range weightedUnits(g, members, heads, pl.dry) {
 				u := units[k]
 				seat := wrrSeat{round: provider.GroupPrefix + g.ID, member: u.member}
 				for _, c := range u.cs {
@@ -986,7 +993,7 @@ func planLevel(g provider.Group, ms []provider.Member, depth int, from provider.
 		if routing == provider.Manual {
 			routing = "" // the member picked, its keys or accounts weighed smartly
 		}
-		weighedHeads, wg := weigh(provider.Provider{ID: provider.GroupPrefix + g.ID, Routing: routing}, heads, "", from)
+		weighedHeads, wg := weighAs(provider.Provider{ID: provider.GroupPrefix + g.ID, Routing: routing}, heads, "", from, pl.dry)
 		var out []candidate
 		for i, c := range weighedHeads {
 			k := at[c.seat()][0]
@@ -1025,7 +1032,7 @@ func planLevel(g provider.Group, ms []provider.Member, depth int, from provider.
 			i = j
 			continue
 		}
-		cs, wg := weigh(m.Provider, keys(m), m.Model, from)
+		cs, wg := weighAs(m.Provider, keys(m), m.Model, from, pl.dry)
 		for k, c := range cs {
 			w := weighed(c, m.Provider, wg, false, from)
 			w.Turn = k == 0 && goesRound(m.Provider.Routing) && len(cs) > 1
@@ -1673,7 +1680,7 @@ func quotaHeld(cs []candidate) (Rest, time.Time, bool) {
 	now := time.Now()
 	for i, c := range cs {
 		r, ok := restingOf(c)
-		if !ok || c.p.Account != nil || r.there || r.Why != failQuota && r.Why != failCredit || !quotaStatus(r.Status) || r.said == "" {
+		if !ok || c.p.Account != nil && !copilotHeld(c, r) || r.there || r.Why != failQuota && r.Why != failCredit || !quotaStatus(r.Status) || r.said == "" {
 			return Rest{}, time.Time{}, false
 		}
 		at := r.asksAt(now)
@@ -1688,6 +1695,15 @@ func quotaHeld(cs []candidate) (Rest, time.Time, bool) {
 		}
 	}
 	return first, back, len(cs) > 0
+}
+
+// copilotHeld says c, a Copilot account, rests on GitHub's 402 for its
+// allowance (copilotQuotaOut): held as a key is, as it spends no resets
+// by itself, and asked again before its rest ends it is refused the same
+// (AlanOpsLab, plugins#2123: a lone copilot/auto asked on every request,
+// 6 to 12 seconds each, its Codex WebSocket again every quarter hour).
+func copilotHeld(c candidate, r Rest) bool {
+	return copilotAccount(c.p) && r.Why == failQuota && r.Status == http.StatusPaymentRequired
 }
 
 // timedHeld is, when every candidate of cs rests on a 429 for as long as
@@ -5555,7 +5571,14 @@ func streamStatus(msg string) int {
 		return 400
 	case strings.Contains(l, "overloaded"):
 		return 529
-	case creditWords.MatchString(msg) && !strings.Contains(l, "rate"):
+	case demanded(wordsOf([]byte(msg))):
+		// the vendor too busy for anyone just now ("We're experiencing
+		// high demand right now … or upgrade to a monthly subscription"),
+		// as overloaded, never a 402 (煮酒 on Discord, 12-07)
+		return 529
+	case creditWords.Match(wordsOf([]byte(msg))) && !strings.Contains(l, "rate"):
+		// the words without a plugin's own (pluginGloss): AutoClaw's
+		// "credits route" is how the plugin checked the sign-in
 		return 402
 	case strings.Contains(l, "rate_limit"), strings.Contains(l, "rate limit"), strings.Contains(l, "too many"), quotaSaid(msg):
 		return 429

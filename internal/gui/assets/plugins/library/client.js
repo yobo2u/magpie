@@ -1188,15 +1188,15 @@ magpie.plugin("library", (ctx) => {
     } else if (owns.size > 1) {
       // every agent's settled the same way at once, one write for them all
       // (zysicyj on X: ten agents of forty each, a click each); Claude
-      // Desktop's own are only ever kept
+      // Desktop's own are only ever kept. Two buttons, as on each agent's
+      // line: behind a menu called All agents they read as a filter
+      // (aromxLee on X)
       const own = Object.fromEntries(owns);
       const ids = [...owns.keys()], taking = ids.filter((id) => id !== "claude-desktop");
-      const all = menuButton(t("All agents"), "lib-problems-all", () => openProtoMenu(all, [
-        ...(taking.length ? [{ v: "use", name: "Use the library's", note: "" }] : []),
-        { v: "keep", name: "Keep each agent's own", note: "" },
-      ], "", (v) => v === "use"
-        ? change("skills/use-library-all", { own }, t("Every agent listed has the library's skills now; their own are kept with the backups"), taking)
-        : change("skills/keep-own-all", { own }, t("Every agent listed keeps its own skills"), ids), "For every agent listed", "", "right"));
+      const all = el("div", "lib-problems-all");
+      if (taking.length) all.append(button(t("Use the library's for all"), "action", () => change("skills/use-library-all", { own }, t("Every agent listed has the library's skills now; their own are kept with the backups"), taking)));
+      all.append(button(t("Keep each agent's own"), "action", () => change("skills/keep-own-all", { own }, t("Every agent listed keeps its own skills"), ids)));
+      for (const b of all.children) b.title = t("For every agent listed");
       ttl.append(all);
     }
     card.append(ttl);
@@ -3749,7 +3749,8 @@ magpie.plugin("library", (ctx) => {
     // took the row's width (CyberCaius on Discord)
     // one picked for some (x.picked) shows them, none included: switched
     // on beside another, it is for none until given some (CyberCaius)
-    const forSome = x.on && (given.length || x.picked && readers().length) ? [agentChips(readers(), given, giveSet(x))] : [];
+    // All ahead of them, as every other row's chips have (xMopf7RF on X)
+    const forSome = x.on && (given.length || x.picked && readers().length) ? [agentChips(readers(), given, giveSet(x), { all: true })] : [];
     if (forSome.length) forSome[0].classList.add("lib-setfor");
     const tags = el("div", "lib-tags");
     if (x.file) tags.append(tag(t("Your file"), "", t("Kept in {path}, not in the library: edits there reach the agents, and Save writes there", { path: tilde(x.file) })));
@@ -3802,7 +3803,7 @@ magpie.plugin("library", (ctx) => {
       const lit = given.length || x.picked ? given : all.map((a) => a.id);
       const r = el("div", "row lib-row lib-setagents");
       r.append(el("div", "who"));
-      r.append(agentChips(all, lit, giveSet(x)));
+      r.append(agentChips(all, lit, giveSet(x), { all: true }));
       det.append(r);
     }
     const acts = el("div", "lib-acts");
