@@ -39,7 +39,7 @@ var kept = map[string]bool{
 // Lark grammar's rule name ("pd" in update_hunk) left a grammar the vendor
 // turned away with 400 "Invalid lark grammar" (#1911).
 func keepIn(path, key, s string, args, defs []string) bool {
-	if strings.HasPrefix(s, "data:") {
+	if dataURL(s) {
 		return true
 	}
 	if under(path, args) {
@@ -49,6 +49,47 @@ func keepIn(path, key, s string, args, defs []string) bool {
 		return key != "description"
 	}
 	return kept[key] || isID(key)
+}
+
+// dataURL says s is a file's encoded data, a base64 data: URL
+// (data:image/png;base64,iVBOR…), which goes as written. Only that: a
+// string that merely starts with "data:", a tool's output of a stream's
+// events ("data: {…}") or a line the user wrote, is masked like any other
+// (it went out as written before).
+func dataURL[T string | []byte](s T) bool {
+	const pre = "data:"
+	if len(s) < len(pre) || string(s[:len(pre)]) != pre {
+		return false
+	}
+	comma := -1
+	for i := len(pre); i < len(s); i++ {
+		c := s[i]
+		if c == ',' {
+			comma = i
+			break
+		}
+		if !mediaTypeByte(c) {
+			return false
+		}
+	}
+	if comma < 0 || !strings.HasSuffix(string(s[len(pre):comma]), ";base64") {
+		return false
+	}
+	for i := comma + 1; i < len(s); i++ {
+		if !base64Byte(s[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func mediaTypeByte(c byte) bool {
+	return 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || strings.IndexByte("!#$&^_.+-/;=", c) >= 0
+}
+
+// base64Byte is a byte of standard or URL-safe base64, padding too.
+func base64Byte(c byte) bool {
+	return 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || c == '+' || c == '/' || c == '=' || c == '-' || c == '_'
 }
 
 // isID says a key holds an identifier the vendor matches against another:
@@ -873,7 +914,7 @@ func buildRootIndex(signed, args, defs []string) rootIndex {
 }
 
 func keepFlags(flags uint8, key, s string) bool {
-	if strings.HasPrefix(s, "data:") {
+	if dataURL(s) {
 		return true
 	}
 	if flags&flagArgs != 0 {
@@ -916,6 +957,141 @@ func walk(b []byte, fn func(path, key, s string) string) (out []byte, ok bool) {
 		out = bytes.Clone(out)
 	}
 	return out, true
+}
+
+// walkNoPath is walk for callers that do not use the dotted path.
+// Unescaped key and s values alias b via unsafe.String and must not be
+// retained past fn's return.
+func walkNoPath(b []byte, fn func(key, s string) string) (out []byte, ok bool) {
+	w := walkerNoPath{in: b, fn: fn}
+	i, good := w.value(w.ws(0), "")
+	if !good || w.ws(i) != len(b) {
+		return b, false
+	}
+	if w.last == 0 {
+		return b, true
+	}
+	w.out.Write(b[w.last:])
+	out = w.out.Bytes()
+	if cap(out)-len(out) > len(out)/8 {
+		out = bytes.Clone(out)
+	}
+	return out, true
+}
+
+type walkerNoPath struct {
+	in   []byte
+	out  bytes.Buffer
+	last int
+	fn   func(key, s string) string
+}
+
+func (w *walkerNoPath) ws(i int) int {
+	for i < len(w.in) && (w.in[i] == ' ' || w.in[i] == '\t' || w.in[i] == '\n' || w.in[i] == '\r') {
+		i++
+	}
+	return i
+}
+
+func (w *walkerNoPath) value(i int, key string) (int, bool) {
+	if i >= len(w.in) {
+		return i, false
+	}
+	switch w.in[i] {
+	case '{':
+		i = w.ws(i + 1)
+		if i < len(w.in) && w.in[i] == '}' {
+			return i + 1, true
+		}
+		for {
+			if i >= len(w.in) || w.in[i] != '"' {
+				return i, false
+			}
+			end, esc, ok := scanStr(w.in, i)
+			if !ok {
+				return i, false
+			}
+			var k string
+			if !esc {
+				raw := w.in[i+1 : end-1]
+				k = unsafe.String(unsafe.SliceData(raw), len(raw))
+			} else if k, ok = unquoteJSONString(w.in[i:end]); !ok {
+				return i, false
+			}
+			i = w.ws(end)
+			if i >= len(w.in) || w.in[i] != ':' {
+				return i, false
+			}
+			if i, ok = w.value(w.ws(i+1), k); !ok {
+				return i, false
+			}
+			i = w.ws(i)
+			if i < len(w.in) && w.in[i] == ',' {
+				i = w.ws(i + 1)
+				continue
+			}
+			if i < len(w.in) && w.in[i] == '}' {
+				return i + 1, true
+			}
+			return i, false
+		}
+	case '[':
+		i = w.ws(i + 1)
+		if i < len(w.in) && w.in[i] == ']' {
+			return i + 1, true
+		}
+		for {
+			var ok bool
+			if i, ok = w.value(i, key); !ok {
+				return i, false
+			}
+			i = w.ws(i)
+			if i < len(w.in) && w.in[i] == ',' {
+				i = w.ws(i + 1)
+				continue
+			}
+			if i < len(w.in) && w.in[i] == ']' {
+				return i + 1, true
+			}
+			return i, false
+		}
+	case '"':
+		end, esc, ok := scanStr(w.in, i)
+		if !ok {
+			return i, false
+		}
+		var s string
+		if !esc {
+			raw := w.in[i+1 : end-1]
+			s = unsafe.String(unsafe.SliceData(raw), len(raw))
+		} else if s, ok = unquoteJSONString(w.in[i:end]); !ok {
+			return i, false
+		}
+		if t := w.fn(key, s); t != s {
+			if w.out.Cap() == 0 {
+				w.out.Grow(len(w.in) + len(w.in)/16 + 64)
+			}
+			w.out.Write(w.in[w.last:i])
+			w.out.WriteByte('"')
+			writeJSONEscaped(&w.out, t)
+			w.out.WriteByte('"')
+			w.last = end
+		}
+		return end, true
+	default:
+		j := i
+		for j < len(w.in) {
+			c := w.in[j]
+			if c == ',' || c == ']' || c == '}' || c == ' ' || c == '\t' || c == '\r' || c == '\n' {
+				break
+			}
+			j++
+		}
+		if j == i {
+			return i, false
+		}
+		return j, true
+	}
 }
 
 type walker struct {
@@ -1093,7 +1269,7 @@ func (w *flagWalker) value(i int, key string, flags uint8) (int, bool) {
 			(w.excludeMask&flagSigned != 0 && flags&flagSigned != 0) ||
 			(w.excludeMask&flagDefs != 0 && flags&flagDefs != 0 && flags&flagArgs == 0) ||
 			skipKeyEarly(flags, key) ||
-			bytes.HasPrefix(w.in[i+1:end-1], []byte("data:"))
+			dataURL(w.in[i+1:end-1])
 		if skip {
 			if esc && !validJSONStrBody(w.in[i+1:end-1]) {
 				return i, false
@@ -1373,7 +1549,7 @@ func MaskJSON(body []byte, o Options) ([]byte, int) {
 	// the definitions after the rest, so a value the model found in what
 	// is said is masked in them too, as known
 	out, ok := walkFlags(body, &ri, 0, flagSigned|flagDefs, func(flags uint8, key, s string) string {
-		if strings.HasPrefix(s, "data:") || flags&flagSigned != 0 {
+		if dataURL(s) || flags&flagSigned != 0 {
 			return s
 		}
 		if o.Secrets && flags&flagArgs != 0 && namedSecret(key, s) {

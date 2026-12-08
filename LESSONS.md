@@ -906,6 +906,28 @@ the tests run each order it can pick.**
   -count=N on a random path only shows that a common outcome passed.
 - Seen 1× (2026-12-07).
 
+**A test leaves process-wide state as it found it, and a red that comes
+only in a shuffled whole-package run is found by that run's seed.**
+- CI's provider run (-shuffle, -count=2) went red on three tests from
+  one seed, each on origin/main too (12-09). All three were state an
+  earlier test left: ForgetCopilotForTest reset every Copilot cache but
+  copilotRefusals, so a 401 for signIn's shared gho_x signed the next
+  Copilot test out for five minutes (7f393fe295; five tests red under
+  -shuffle 4 and 5). TestNoteCodexCreditsKeepsThem wrote settings into
+  the package's HOME, and its own second round read them back
+  (e7d8da17b1). TestCodexSubagentModelsKept measured a path
+  that copies os.Environ, whose slots grow with every t.Setenv the
+  binary has run (8e35643da8, #5435).
+- A reset helper names every cache of the thing it resets. A test that
+  writes settings or files gets its own HOME (ownHome), not isolate
+  alone. An allocation or timing bound measures only what it is about:
+  subtract a shared path whose cost grows with the run's history.
+- Reproduce with CI's seed on the whole package
+  (`-shuffle=<seed> -count=2`), then narrow it with `-run` and a few
+  seeds. A diagnostic before a fix: the stamp printed unchanged showed
+  nothing was rebuilt, which ruled out the first guess.
+- Seen 1× (2026-12-09).
+
 **A wait for work a test leaves running reaches every package that
 starts that work.**
 - b684308c61 (#3174) counted the allowance and usage reads a call leaves
@@ -1882,6 +1904,15 @@ standards since 10-18, widened to a worktree and its logs. See
   the monotonic clock instead, red 4 DATA RACE with the swap injected
   on the old code and green on the new. The test itself still swaps
   time.Local.
+  - 12-08, the same evening: a third reader. At 78afec70b6 the test
+    raced provider's sweepStale timer (time.Now in staleArmLocked) on
+    ubuntu CI -race. 920c7a474c's body had named that very pair, "only
+    pre-existing testenv.Zone vs provider.staleArmLocked", and filed
+    nothing. 97ef2a9c92 gives the history's fallback zone a gateway
+    variable (systemZone), so the test swaps no time.Local at all; the
+    other 17 testenv.Zone callers stay on #4360. A race a body calls
+    pre-existing is checked against the open issue for its class, and
+    noted there, in the same commit.
 - **An edit to a file a cache is keyed by costs every user a rebuild**
   (11-27, 12-06, 12-08). On 12-08 570cf7fa7c, a 9,187-line perf commit,
   unrolled rowChunk's 38 string slots in request_page.go, a rowSource

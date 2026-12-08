@@ -509,6 +509,9 @@ type host struct {
 	proxyAt time.Time
 	// addr is the gateway's address the host was told (hostAddr)
 	addr string
+	// started is when its child was started; zero in the tests' fake
+	// hosts (staleWait)
+	started time.Time
 	// output is the child's stdout and stderr, read apart from its Wait,
 	// and waited gives what that Wait said; both are nil in the tests'
 	// fake hosts, which have no child
@@ -641,6 +644,9 @@ type Loaded struct {
 	Tools []Tool `json:"tools,omitempty"`
 	// Searches are the web search APIs its search hook gives (search.go)
 	Searches []SearchDef `json:"searches,omitempty"`
+	// Files are, for a plugin added by its path, the files of its folder
+	// the host loaded as modules (withFiles in host.js); none is unknown
+	Files []string `json:"files,omitempty"`
 }
 
 // Clash is a provider id more than one plugin signs in to. The host runs
@@ -1114,9 +1120,18 @@ func get(ctx context.Context) (*host, error) {
 // getLocked requires hostMu. Gateway hooks bound both the lock wait and
 // startup with their request-hook budget.
 func getLocked(ctx context.Context) (*host, error) {
-	if hostStale.Swap(false) && current != nil {
-		go current.retire()
-		current = nil
+	if current == nil {
+		hostStale.Store(false)
+	} else if hostStale.Load() {
+		if wait := staleWait(current); wait > 0 {
+			// the plugins keep changing: this host goes on until it has
+			// lived its wait (staleWait), then the change is taken
+			staleLater(wait)
+		} else if hostStale.Swap(false) {
+			staleRetired(current)
+			go current.retire()
+			current = nil
+		}
 	}
 	if current != nil && current.alive() && current.proxyMoved() {
 		go current.retire()
@@ -1131,6 +1146,97 @@ func getLocked(ctx context.Context) (*host, error) {
 	}
 	current = h
 	return h, nil
+}
+
+// stale counts the hosts in a row a change to the plugins replaced
+// young (staleRetired), and holds the timer that takes a change once the
+// host has lived its wait (staleLater). Under hostMu.
+var stale struct {
+	n     int
+	timer *time.Timer
+}
+
+// staleYoung is how long after its wait a host must have lived for its
+// replacement not to count as one more in a row; staleFloor is the first
+// wait, from the third host in a row on, doubled each one after, up to
+// staleCap. A var for the tests.
+var (
+	staleYoung = 15 * time.Second
+	staleFloor = 5 * time.Second
+	staleCap   = 5 * time.Minute
+)
+
+// staleNeed is how long a host must live before a change to the plugins
+// replaces it, after n hosts in a row replaced young: none for the first
+// two, so an edit to a plugin is taken at once.
+func staleNeed(n int) time.Duration {
+	if n < 2 {
+		return 0
+	}
+	d := staleFloor
+	for i := 2; i < n && d < staleCap; i++ {
+		d *= 2
+	}
+	return min(d, staleCap)
+}
+
+// staleWait is how much longer h goes on before a change to the plugins
+// replaces it. A plugin that writes into its own files as it starts, or
+// anything else that changes them each time the host starts, had a new
+// host started every few seconds for as long as magpie ran, every other
+// plugin with it (lzyleo on Discord). A host not started here (the
+// tests' fakes) has none.
+func staleWait(h *host) time.Duration {
+	if h.started.IsZero() {
+		return 0
+	}
+	return staleNeed(stale.n) - time.Since(h.started)
+}
+
+// staleRetired counts h, replaced by a change to the plugins.
+func staleRetired(h *host) {
+	if !h.started.IsZero() && time.Since(h.started) < staleNeed(stale.n)+staleYoung {
+		stale.n++
+	} else {
+		stale.n = 0
+	}
+	if stale.timer != nil {
+		stale.timer.Stop()
+		stale.timer = nil
+	}
+}
+
+// staleLater takes the change to the plugins once wait has passed, the
+// host asked for again then.
+func staleLater(wait time.Duration) {
+	if stale.timer != nil {
+		return
+	}
+	log.Printf("plugin: the plugins keep changing (%d hosts in a row); the next host starts in %s", stale.n, wait.Round(time.Second))
+	var t *time.Timer
+	t = time.AfterFunc(wait, func() {
+		hostMu.Lock()
+		mine := stale.timer == t
+		if mine {
+			stale.timer = nil
+		}
+		hostMu.Unlock()
+		if mine {
+			changed()
+		}
+	})
+	stale.timer = t
+}
+
+// staleStop forgets the hosts replaced in a row, and the change waiting.
+func staleStop() {
+	hostMu.Lock()
+	if stale.timer != nil {
+		stale.timer.Stop()
+		stale.timer = nil
+	}
+	stale.n = 0
+	hostMu.Unlock()
 }
 
 func start(ctx context.Context) (*host, error) {
@@ -1228,6 +1334,8 @@ func startOn(ctx context.Context, bun string) (*host, bool, error) {
 			}
 		}()
 	}
+	// what the host is about to load from, for noteFiles to rebase on
+	seen, seenParts := seenStampParts()
 	// the host outlives the request that started it
 	proxy := hostProxy(env()) // what bunCommand gives it
 	cmd := bunCommand(context.Background(), bun, settings.Dir(), "run", "--preload", opens, js)
@@ -1274,6 +1382,7 @@ func startOn(ctx context.Context, bun string) (*host, bool, error) {
 		cancel:   hcancel,
 		proxy:    proxy,
 		proxyAt:  time.Now(),
+		started:  time.Now(),
 		addr:     addr,
 		output:   output,
 		waited:   waited,
@@ -1299,6 +1408,8 @@ func startOn(ctx context.Context, bun string) (*host, bool, error) {
 		Target  string         `json:"target"`
 		Options map[string]any `json:"options,omitempty"`
 		Gateway string         `json:"gateway,omitempty"`
+		// Path asks the host which of its files it loaded (Loaded.Files)
+		Path bool `json:"path,omitempty"`
 	}
 	var items []item
 	var held []Loaded
@@ -1316,7 +1427,7 @@ func startOn(ctx context.Context, bun string) (*host, bool, error) {
 			held = append(held, Loaded{Spec: e.Spec, Error: why})
 			continue
 		}
-		items = append(items, item{e.Spec, Target(e.Spec), hostOptions(Target(e.Spec), e.Options), Gateway(Target(e.Spec))})
+		items = append(items, item{e.Spec, Target(e.Spec), hostOptions(Target(e.Spec), e.Options), Gateway(Target(e.Spec)), IsPath(e.Spec)})
 	}
 	var res struct {
 		Plugins []Loaded `json:"plugins"`
@@ -1353,6 +1464,7 @@ func startOn(ctx context.Context, bun string) (*host, bool, error) {
 	}
 	res.Plugins = append(res.Plugins, held...)
 	h.loaded = res.Plugins
+	noteFiles(res.Plugins, seen, seenParts, h.started)
 	noteLoaded(res.Plugins)
 	noteHanded(opts)
 	noteTools(res.Plugins)
@@ -1698,6 +1810,123 @@ func fetchLine(id int64, r FetchRequest) ([]byte, error) {
 	return append(b, tail...), nil
 }
 
+// callLine is the line of call id: params marshalled with it, or, when
+// they were built as a line's already (paramsBuf), the call's head
+// written into the room left before them, the body not copied again.
+func callLine(id int64, method string, params any) ([]byte, error) {
+	p, ok := params.(lineParams)
+	if !ok {
+		b, err := json.Marshal(map[string]any{"id": id, "method": method, "params": params})
+		return append(b, '\n'), err
+	}
+	m, err := json.Marshal(method)
+	if err != nil {
+		return nil, err
+	}
+	var at [lineHead]byte
+	head := strconv.AppendInt(append(at[:0], `{"id":`...), id, 10)
+	head = append(append(head, `,"method":`...), m...)
+	head = append(head, `,"params":`...)
+	if len(head) > lineHead {
+		return slices.Concat(head, p.b[lineHead:], []byte("}\n")), nil
+	}
+	start := lineHead - len(head)
+	copy(p.b[start:], head)
+	return append(p.b, "}\n"...)[start:], nil
+}
+
+// lineHead is the room a paramsBuf leaves before its params for a call's
+// head: {"id":…,"method":"gatewayRequest","params": fits in it.
+const lineHead = 64
+
+// lineParams is a call's params object as JSON, compacted, after
+// lineHead bytes of room for the head of the line it goes in.
+type lineParams struct{ b []byte }
+
+// paramsBuf builds a call's params with raw JSON values written straight
+// into the line they go in, compacted: json.Marshal took a RawMessage
+// through a buffer grown to it twice over, copied it out, and once more
+// for the line's newline, so a hook's request and reply were some five
+// times their size on every request a gateway hook saw.
+type paramsBuf struct{ b []byte }
+
+// newParams is a paramsBuf with room for size bytes of raw values.
+func newParams(size int) *paramsBuf {
+	b := make([]byte, lineHead+1, lineHead+size+512)
+	b[lineHead] = '{'
+	return &paramsBuf{b: b}
+}
+
+// raw puts key's value v in, compacted, as json.Marshal puts a
+// RawMessage (a nil one is null). It says false, and puts nothing in,
+// when v isn't JSON.
+func (p *paramsBuf) raw(key string, v []byte) bool {
+	if v == nil {
+		v = []byte("null")
+	}
+	mark := len(p.b)
+	p.b = append(append(append(p.b, '"'), key...), `":`...)
+	buf := bytes.NewBuffer(p.b)
+	if json.Compact(buf, v) != nil {
+		p.b = p.b[:mark]
+		return false
+	}
+	p.b = append(escapeSeps(buf.Bytes(), mark), ',')
+	return true
+}
+
+// escapeSeps writes each U+2028 and U+2029 in b[from:] as \u2028 and
+// \u2029, as json.Marshal does, so no reader of the host's lines takes
+// either for the end of one. It moves the bytes after each one along in
+// place, from the end, and copies nothing when there are none.
+func escapeSeps(b []byte, from int) []byte {
+	n := bytes.Count(b[from:], lineSep) + bytes.Count(b[from:], paraSep)
+	if n == 0 {
+		return b
+	}
+	r := len(b)
+	b = slices.Grow(b, 3*n)[:r+3*n]
+	w := len(b)
+	for n > 0 {
+		i := from + bytes.LastIndex(b[from:r], lineSep[:2])
+		if b[i+2] != lineSep[2] && b[i+2] != paraSep[2] {
+			// another character with these two bytes: keep looking before it
+			k := r - i
+			copy(b[w-k:w], b[i:r])
+			w, r = w-k, i
+			continue
+		}
+		last := b[i+2]
+		k := r - (i + 3)
+		copy(b[w-k:w], b[i+3:r])
+		w -= k + 6
+		copy(b[w:], `\u2028`)
+		if last == paraSep[2] {
+			b[w+5] = '9'
+		}
+		r = i
+		n--
+	}
+	return b
+}
+
+var lineSep, paraSep = []byte("\u2028"), []byte("\u2029")
+
+// with is the params: what raw put in, then small's members.
+func (p *paramsBuf) with(small map[string]any) (lineParams, error) {
+	rest, err := json.Marshal(small)
+	if err != nil {
+		return lineParams{}, err
+	}
+	if len(rest) == 2 { // {}
+		if p.b[len(p.b)-1] == ',' {
+			p.b = p.b[:len(p.b)-1]
+		}
+		return lineParams{append(p.b, '}')}, nil
+	}
+	return lineParams{append(p.b, rest[1:]...)}, nil
+}
+
 // enqueueLine is enqueueOwned for a call already a line.
 func (h *host) enqueueLine(ctx context.Context, line []byte, done chan error, c *call, state callState) error {
 	req := writeReq{b: line, done: done}
@@ -2005,7 +2234,11 @@ func (h *host) call(ctx context.Context, method string, params, out any) error {
 	// interrupt its own load.
 	c.cancellable = method != "init"
 	c.mu.Unlock()
-	if err := h.enqueueCall(ctx, map[string]any{"id": id, "method": method, "params": params}, nil, c); err != nil {
+	line, err := callLine(id, method, params)
+	if err == nil {
+		err = h.enqueueLine(ctx, line, nil, c, callSending)
+	}
+	if err != nil {
 		c.settle(err)
 		return err
 	}
