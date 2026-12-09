@@ -607,25 +607,6 @@ back every line after it, and the log moves in bursts.
   can't explain a silence.
 - Seen 1× (2026-11-15).
 
-**A new GUI test file runs the guard tests that read every GUI file.**
-- 265217bf4, a10ac7bb0 and e5c0c23de (11-18) each added a test file
-  with `page.setDefaultTimeout(5000)` and no 60s navigation timeout, and
-  ran only their own file. nav-timeout.test.cjs (#4787's guard) failed
-  CI's cli job from cf20df721 for ~2h until 2acc2660e.
-- 12-02: 40f1d7728 (focus-ring-room) and 62ccc5d52 (font-weight-follows)
-  did it again with a 10s default; the cli job was red from da9782739
-  until 9ce54e4d8. Both were pushed with the whole GUI suite still
-  queued or running, and nav-timeout, which takes under a second, was
-  not among the files they ran.
-- Later on 12-02, a third time: 922882660 (modal-centred-resize) ran
-  78 GUI tests and the 24 files that resize a dialog, but not
-  nav-timeout. The cli job was red from 2e5267ae6 until a771504c9.
-  Three files in one day means the rule in this file is not holding;
-  a GUI run that leaves out these guards should be refused.
-- Run `node --test internal/gui/tests/nav-timeout.test.cjs` and the
-  other whole-folder guards with any new file there.
-- Seen 2× (2026-11-18, 2026-12-02).
-
 **A new test, a ported one too, runs with -count on every OS it can
 fail on before it lands.**
 - qq01-hub's TestClaudeSandboxIgnoresMachineClaude (#8274) was green
@@ -1276,6 +1257,55 @@ test that reaches it, not only the new feature's own.**
   them where the binary isn't (mote has no opencode).
 - Seen 1× (2026-12-04).
 
+**An allocation budget runs once under -race before it lands, and a run
+promised for after the push is not a run.**
+- 3ae84cf1f6 (12-09) added TestSticksWrittenAConversationAtATime with a
+  2 MB budget. Under -race sync.Pool drops a quarter of what is put back,
+  so json.Encoder's state is made afresh and the write takes 2.6 MB on
+  every run. Its own CI run was cancelled by the next push, and the
+  "full gateway package runs on mote after the push" never came back
+  with a result. The race job was red at 2f1cc94532 until the budget
+  was gated on raceOn, as TestMarshalBodyAllocatesTwoBodies already was.
+- A test that counts bytes or allocations runs with -race once. Anything
+  that goes through a sync.Pool is checked only where raceOn is false.
+- fd9ea28470 (12-09, the plugin request body) said the full gateway
+  package and suite would run after the push, "the result goes on the
+  release". v0.1.5973's notes carry no run, and its own CI run was
+  cancelled by the next push; it was first run whole by 5c0eff209d's
+  CI, green by luck. Run it before the push, or write "not run".
+- Two hours after this lesson was written, ba0ab5f203 and 930558481f
+  added TestChatPromptSizesCopyNoTexts and
+  TestResponsesPromptSizesCopyNoTexts, TotalAlloc budgets of 3/4 the
+  body, with no pool in the path. Under -race the window took 2.2 to
+  2.9 MB against 0.4 and 0.9 (5 of 5 red alone on WSL), and the race
+  job was red at 930558481f until d7db4d6c9d. Neither body ran -race.
+  The cause is not only a pool: -race allocates for itself, so every
+  byte or allocation count needs its one -race run.
+- The same day, a third time: 948db44e76 read request bodies into pooled
+  chunks and added TestRequestBodyChunksCopiedOnce, a budget that needs
+  the pool warm, with no -race run; it was red in the race job. Its
+  body also said "the existing readSized tests pass unchanged" from a
+  `-run` subset on WSL. On CI the pool was empty after a shard's
+  earlier GCs, and TestRequestBodyNotCopiedForItsLastBytes went red on
+  all three gateway jobs (8.59 MB against 8.52). Every push for ~50
+  minutes went out on that red until 1c61ae20fa.
+- A budget whose number depends on a pool or cache holds with it empty,
+  or warms it inside the test. Check it with the pool empty, not only
+  in the order one `-run` happens to give.
+- Seen 1× (2026-12-09).
+
+**A deferred write keeps the destination it was armed for.**
+- redact's redact-sent save waits 5s on a timer and wrote wherever the
+  package-level path pointed when it fired. Each gateway test points it
+  at its own HOME, so an earlier test's timer wrote into a later test's
+  folder during its cleanup. That red was filed three times (#9474, #9485,
+  #9506, plus 920c7a474c's body) before aa395d6eaf (12-09) fixed it.
+  testenv.TempDir's goroutine dump had named the writer
+  (sentChanged.func1 -> FlushSent) on the first red.
+- A timer, a debounce or a background flush takes its path when it is
+  armed. When a global it reads changes, it is stopped or written first.
+- Seen 1× (2026-12-09).
+
 ## Red tests and releases
 
 **An injection that turns the old test red shows the cause could happen,
@@ -1894,6 +1924,14 @@ standards since 10-18, widened to a worktree and its logs. See
 
 ## Moved to the code standards
 
+- **A new GUI test file runs the guards that read every GUI file**
+  (11-18, 12-02, 12-09). On 12-09 257285d337 (#8670) and be5f4dca76
+  (#9157) each added a routing test file with `page.setDefaultTimeout(10000)`
+  and no navigation timeout, and ran their own file beside other routing
+  files, but not nav-timeout.test.cjs. CI's cli job was red at
+  cfa7838ad6 and fe75e9dea1 (~1h) until decf35d977. The guards are the
+  files in test.yml's "GUI guards that need no browser" step; they take
+  under a second.
 - **A test never swaps time.Local** (11-12, 12-07, 12-08). On 12-07
   5216611303 made TestHistoryDaysInTheZoneSet wait for a leftover
   narrowWhenRead, and said the history code still reads time.Local, so
@@ -2034,6 +2072,11 @@ each one.
 - **A fix reaches every sibling of the bug** (10-05, 10-06, 10-07). Seen
   six times on 10-05. On 10-07 cd8d64a9's sub2api balance URL was left out
   of the hint shown after a failed read.
+  On 12-09 a92ae5902c (#8278) gave TestCodexKeptSocketGoneWhileKeptIsLetGo
+  a second for a loaded runner's late pong and left its sibling
+  TestCodexSocketThinkingIsNotDead at 200ms. That one went red on macOS
+  CI at f6b8c4b240 until bffa0e1308. When a timing bound is widened,
+  grep the other tests that use the same fake for that bound.
 - **A change re-derives everything built on what it changes** (10-05,
   10-06, 10-07). On 10-07: click-scroll red since 5d871723, four GUI tests
   left red by page-only test runs, and ee2588c2's test race (3e38bd76).
