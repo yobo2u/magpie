@@ -225,6 +225,21 @@ for each pair of entry kinds; never try one entry on the other's text.**
   not use. When containment can't be shown, refuse it.
 - Seen 1× (2026-11-11).
 
+**A parser of text anyone can submit is timed on hostile shapes before
+it ships: long runs, deep nesting and openers never closed.**
+- 690a9a0fe3 (12-10) drew shared rules and instructions with a new
+  site/md.js on every view of usemagpie.ai's /i/ and /r/ pages, and in
+  the app through pluginmd.js. Its tests were ordinary markdown. "# a"
+  then 30K spaces ran past 2 minutes in the heading's regex, 100K ">"
+  overflowed the stack, and 50K "![" took 3.8s, so one share could hold
+  the Worker's CPU on each view and freeze the app's window. a0ee1b3f45
+  bounded it 45 minutes later.
+- Before it lands, time each pattern and each recursion on its largest
+  input built to backtrack: a run of the character after a lazy group,
+  an opener repeated with no closer, nesting as deep as the size limit
+  allows. Keep a test that fails over a time bar.
+- Seen 1× (2026-12-10).
+
 **A security gap a doc names is an open bug, not a description.**
 - docs/subsystems/gateway-routing.md said "There is no `Host` check, so a
   page whose own name resolves to 127.0.0.1 (DNS rebinding) counts as
@@ -680,7 +695,14 @@ that system's code the day before the red first came.
   0 off. 0522bf84f dropped the flag.
 - A system flag that watches more than it needs is a cost: WatchRoot's
   one job (word of a root renamed) is an os.SameFile on the next Watch.
-- Seen 1× (2026-11-16).
+- 12-10: 3273233ae5's new TestWatchOpensOnlyWhatItFollows counted
+  descriptors with os.ReadDir("/dev/fd") and passed on mote (macOS 27).
+  CI runs macOS 26, where a kqueue's /dev/fd entry can't be lstat'd, so
+  it was red on the next two main runs. A 15-line probe on HQ (macOS
+  26.2) showed it at once; fc5470a032 counts names only. A test that
+  reads a system folder (/dev/fd, /proc, devfs) is tried on CI's OS
+  version before it lands, or names that version as not tried.
+- Seen 2× (2026-11-16, 2026-12-10).
 
 **A CI cache change is judged on the second run after it, by its
 post step, not on the first run's save.**
@@ -906,6 +928,15 @@ holds reads both under the lock that moves them.**
   usage, and is red at once without the lock.
 - When a fix closes a flake, ask what other interleaving reaches the same
   wrong pair before closing the issue.
+- The same day, the other side of it: a reset is a write to what reads
+  see. sessions.Reset cleared most of its caches under their own locks
+  before it took mu. Turning gateway mode off forgets twice, the second
+  time late from ownTurned's goroutine, and that Reset landed inside the
+  next listing and emptied the folders it read. The Sessions page then
+  listed none of this computer's sessions (#7064's line 237, CI run
+  48393898412). Reset now takes storeMu, as Delete and the moves do
+  (5afa59eee0). A reset or forget takes the lock its readers take, not
+  only the one its own fields have.
 - Seen 1× (2026-12-10).
 
 **Randomness added to a timing decision is a variable a test can set, and
@@ -1019,6 +1050,14 @@ Two habits from them:
   timeout panic is not a hang until its stacks show one.
 - Reproduce a timing flake by injecting the delay, not by rerunning until
   it fails (0f8e4ebc, 229ce19a, 9e35eef3).
+- A `-race` run of a package is also shuffled (`-shuffle=on`), and a
+  timer a test arms is stopped by the test, not only forgotten. 12-10:
+  maskrec's checked tests flushed by hand, flushChecked forgot the
+  timer Checked armed without stopping it, and it fired five seconds
+  later in another test's sandbox, or between two in the real config
+  folder. 35ef0196f7 ran `-race -count=3` unshuffled and passed; the
+  shuffled run was red at once (716d9597f6). CI races only gateway
+  and redact, so a race elsewhere shows only when someone looks.
 - Wait for the state, or count what the test is about, never a duration.
   On 10-14 five tests went red on CI for a fixed wait:
   TestClaudeRunEndsAfterStructuredOutput (c4c3cafa2),
@@ -1331,7 +1370,12 @@ promised for after the push is not a run.**
 - A budget whose number depends on a pool or cache holds with it empty,
   or warms it inside the test. Check it with the pool empty, not only
   in the order one `-run` happens to give.
-- Seen 1× (2026-12-09).
+- 12-10: 9430d7a180 added TestDrawersCopyTheListOnce, a TotalAlloc
+  budget of two lists, run on Windows and mote without -race. Under
+  -race Drawers took 138768 B against the plain run's 73232, past the
+  budget's 126400, 20 of 20 red on mote, and CI's Race step runs every
+  gateway test. 6ab44ac858 gates the budget on raceOn.
+- Seen 2× (2026-12-09, 2026-12-10).
 
 **A deferred write keeps the destination it was armed for.**
 - redact's redact-sent save waits 5s on a timer and wrote wherever the
@@ -1838,7 +1882,14 @@ assets and the Latest mark are.**
 - Check `Formula/magpie.rb` on magpie-releases' main names the Latest
   version, and read a red release run's failed step even when the
   release itself is published.
-- Seen 1× (2026-12-06).
+- 12-10: #6156 (editor-hints, webkit, every language) was red from
+  cec267f902 (11-10) for a month, and was commented "still red" on
+  12-09. Taken, it took twenty minutes: macOS WebKit tabs past a
+  checkbox, and account-eye, panel-quota-refresh and six more files
+  already pressed Option+Tab there (1545d446ec). A new test that
+  presses Tab reuses the suite's own pattern for its engine, or it is
+  born red.
+- Seen 2× (2026-12-06, 2026-12-10).
 
 **A GUI suite with hundreds of known reds is not a baseline.** "The same
 files fail at base" passes any change while main carries that many.

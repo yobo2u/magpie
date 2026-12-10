@@ -886,7 +886,10 @@ function routingPage(part) {
   const KEYS_SMART = "Quota first: keys that suit the request go first — one made for the model's own API — then in their order. One resting after a failure goes last.";
   const LONE = "Only one account or key is on for this, so routing has nothing to choose between. Turn on a second in the provider's editor, and how it routes is set under Several accounts or keys below.";
 
-  const agentOf = (id) => (state.clients || state.agents).find((a) => a.id === id);
+  // a client the user named on the Requests page (settings.clientLooks)
+  // after the agents magpie knows, which it never stands over
+  const agentOf = (id) => (state.clients || state.agents).find((a) => a.id === id)
+    || (state.settings?.clientLooks?.[id] && { id, name: state.settings.clientLooks[id].name, icon: state.settings.clientLooks[id].icon || "generic" });
   // uaName is a client as the gateway names one it doesn't know
   // (usage.AgentOf): its User-Agent's product name, before the first / or
   // space, in lower case as a rule keeps it. "SillyTavern/1.12" is
@@ -2333,12 +2336,21 @@ function routingPage(part) {
   let capQ = [], capAt = -1e9, capLo = false, sliding = false;
   const capHold = { w: 0, h: 0, t: 0 }; // the caption's height held (show)
   // the frame loop's own state; see frame below
-  let seen = false, lastFrame = 0, ticking = 0;
-  // busy: something on the stage still moves — a flight, a caption waiting
-  // its turn, rows sliding to their new places. Only then does the loop
-  // ask for frames; an idle stage asks for none (#2827: a frame every
-  // vsync, nothing drawn, cost a renderer without a GPU a core and more)
-  const busy = () => trips.length > 0 || capQ.length > 0 || slides.size > 0 || sliding;
+  let seen = false, lastFrame = 0, ticking = 0, capTimer = 0;
+  // moving: something on the stage still moves — a flight, rows sliding to
+  // their new places. Only then does the loop ask for frames; an idle stage
+  // asks for none (#2827: a frame every vsync, nothing drawn, cost a
+  // renderer without a GPU a core and more). A caption waiting its turn
+  // (up to 1.7s, and three may wait) is not motion: a timer wakes the loop
+  // when it is due (capLater). Asking for a frame every vsync until then
+  // kept the Routing page busy with motion reduced, where nothing flies
+  // (氘氚 on Discord)
+  const moving = () => trips.length > 0 || slides.size > 0 || sliding;
+  const capGap = () => capLo && !capQ[0].lo ? 500 : 1700;
+  function capLater() {
+    clearTimeout(capTimer);
+    capTimer = setTimeout(() => { capTimer = 0; kick(); }, Math.max(0, capAt + capGap() - performance.now()) + 8);
+  }
   // kick wakes the loop for new motion. Waking from idle is not a gap in
   // the frames — the page was in sight and still — so the gap resume()
   // looks for counts from now
@@ -2655,33 +2667,30 @@ function routingPage(part) {
   // five requests in flight the Routing page took a quarter of a core and
   // more in WebView2 (chenxiang, #5467). The timer runs only while a wire
   // flows or a dot is held and in sight.
-  // With motion reduced (the system's or Settings')
-  // nothing moves, but what is in flight still shows: the flowing wires
-  // fade to .45 and back each 1.2s instead (the opacity of flows), and the
-  // held dot fades as it does with motion on. Standing still, a request
-  // in flight read as one over, and the Windows app's Routing page as
-  // having lost its animation (vantiboolean).
+  // With motion reduced (the system's or Settings') it doesn't run at all:
+  // a request in flight shows as it stands, its wire dashed in its agent's
+  // colour (one over is whole, or grey) and its dot held at the account
+  // answering, and its magpie fades in and out (bird). The wires and the
+  // dot fading in a loop instead (50eec4994, vantiboolean) kept the timer
+  // going 15 times a second with "Reduce motion" on: 氘氚 on Discord turned
+  // animations off and the Routing page still moved and kept the CPU busy.
   const SLOW_EVERY = 1000 / 15;
   let slowTimer = 0;
-  const slowNeeded = () => (flowing.size > 0 || holds.size > 0) && shown();
+  const slowNeeded = () => (flowing.size > 0 || holds.size > 0) && shown() && !still();
   function slowTick() {
     if (!slowNeeded()) {
       // stopped where it was, a dot held on would stay faded and still
       clearInterval(slowTimer); slowTimer = 0;
       flows.style.removeProperty("--rt-dash");
-      flows.style.removeProperty("opacity");
       heldG.style.removeProperty("opacity");
       return;
     }
     const now_ = performance.now(), fade = (1 - .55 * (1 - Math.cos(2 * Math.PI * (now_ % 1200) / 1200)) / 2).toFixed(3);
-    // a fade is the opacity of the one layer or group it fades: a custom
-    // property set on the layer is inherited, and Chromium worked out the
-    // style of every wire and dot under it again 15 times a second, a
-    // cost that grew with the requests in flight (9Unscientific on X)
-    if (flowing.size) {
-      if (still()) { flows.style.opacity = fade; flows.style.removeProperty("--rt-dash"); }
-      else { flows.style.setProperty("--rt-dash", (-(now_ % 700) / 700 * 8).toFixed(2) + "px"); flows.style.removeProperty("opacity"); }
-    }
+    // a fade is the opacity of the one group it fades: a custom property
+    // set on the layer is inherited, and Chromium worked out the style of
+    // every wire and dot under it again 15 times a second, a cost that
+    // grew with the requests in flight (9Unscientific on X)
+    if (flowing.size) flows.style.setProperty("--rt-dash", (-(now_ % 700) / 700 * 8).toFixed(2) + "px");
     if (holds.size) heldG.style.opacity = fade;
     else heldG.style.removeProperty("opacity");
   }
@@ -3574,6 +3583,7 @@ function routingPage(part) {
     // a route gone from the stage took its rows with it: the list keeps its
     // room, read with the rows just read, before anything is moved (once
     // what it reads is there: storyW is declared further down)
+    const room = [listHold.key, listHold.hs];
     if (listHold.on) holdList();
     // each slides from there by its transform's transition (routing.css),
     // which says how far it has come (slid) without the page being laid
@@ -3605,7 +3615,7 @@ function routingPage(part) {
     header(cur, ags.length);
     layout();
     // a route the reader folded is measured once they open it
-    tallSoon = !openTo && [...byWay.keys()].some((w) => !tallOf.has(w) && (!ways || subs.get(w)?.open)) ? { rs, els, elWay } : null;
+    tallSoon = !openTo && [...byWay.keys()].some((w) => !tallOf.has(w) && (!ways || subs.get(w)?.open)) ? { rs, els, elWay, room } : null;
   }
   // after render has filled the rows in (a row is drawn empty first, and
   // its words decide its height): each route not measured yet and shown
@@ -3645,7 +3655,17 @@ function routingPage(part) {
       tallOf.set(w, tall);
       again ||= tall;
     }
-    if (again) { steady(() => rebuild(m.rs, false)); render(); }
+    // the room the list held is put back as it was before these rows,
+    // which are never painted: holdList read them open, and kept the
+    // stage that tall for a minute with the route folded (#9527: it
+    // reads them once the stage's width is known, which a trace
+    // answering late, on a loaded machine, lets come first)
+    if (again) {
+      listHold.hs = listHold.key === m.room[0] ? m.room[1] : [];
+      list.style.minHeight = "";
+      steady(() => rebuild(m.rs, false));
+      render();
+    }
   }
 
   // header tells of the route the log tells of: its provider or group,
@@ -7323,13 +7343,17 @@ function routingPage(part) {
         sliding = true;
         layout(true);
       } else if (sliding) { sliding = false; layout(); }
-      if (capQ.length && ts - capAt > (capLo && !capQ[0].lo ? 500 : 1700)) show(capQ.shift());
+      if (capQ.length && ts - capAt > capGap()) show(capQ.shift());
     } else pause();
-    if (vis && busy() && !ticking) ticking = requestAnimationFrame(frame);
+    if (vis && !ticking) {
+      if (moving()) ticking = requestAnimationFrame(frame);
+      else if (capQ.length) capLater();
+    }
   }
   function pause() {
     if (ticking) cancelAnimationFrame(ticking);
     ticking = 0;
+    clearTimeout(capTimer); capTimer = 0;
     seen = false;
     endReplay(true);
     leftPick();
@@ -7770,7 +7794,28 @@ function routingPage(part) {
   // what a button opens at the list's top, from the title bar or the held
   // toolbar, is brought into sight
   const gAway = () => gDocked || (!document.body.classList.contains("side-nav") && gHead.classList.contains("stuck"));
-  const gReveal = (e) => { if (gAway() && window.scrollOnPurpose?.(e)) gView().scrollTo({ top: 0, behavior: still() ? "auto" : "smooth" }); };
+  // The box opens as the page goes up to it, and WebKit's scroll anchoring
+  // held the groups under it in place: the page stopped short of the top,
+  // further down than it started, the box out of sight (#9385). Anchoring
+  // is off till the page is at its top or the reader takes the scroll.
+  let gRevealDone = null;
+  const gReveal = (e) => {
+    if (!gAway() || !window.scrollOnPurpose?.(e)) return;
+    gRevealDone?.();
+    const v = gView(), was = v.style.overflowAnchor, took = ["wheel", "pointerdown", "keydown", "touchstart"];
+    const done = () => {
+      if (gRevealDone === done) gRevealDone = null;
+      v.style.overflowAnchor = was;
+      v.removeEventListener("scroll", atTop);
+      for (const k of took) v.removeEventListener(k, done);
+    };
+    const atTop = () => { if (v.scrollTop <= 0) done(); };
+    gRevealDone = done;
+    v.style.overflowAnchor = "none";
+    v.addEventListener("scroll", atTop, { passive: true });
+    for (const k of took) v.addEventListener(k, done, { passive: true });
+    v.scrollTo({ top: 0, behavior: still() ? "auto" : "smooth" });
+  };
   const SPARK = "M7 2.5l1.2 3.3 3.3 1.2-3.3 1.2L7 11.5 5.8 8.2 2.5 7l3.3-1.2zM12.5 10v4M10.5 12h4";
   const GLOBE = "M13.5 8a5.5 5.5 0 1 1-11 0a5.5 5.5 0 1 1 11 0M2.5 8h11M8 2.5c1.5 1.6 2.2 3.4 2.2 5.5S9.5 11.9 8 13.5M8 2.5C6.5 4.1 5.8 5.9 5.8 8s.7 3.9 2.2 5.5";
   const ROUTE_OPTS = [["", "Quota first"], ["order", "In order"], ["drain", "Until used up"], ["pace-drain", "Before expiry, one by one"], ["rotate", "In turn"], ["usage", "Least used first"], ["pace", "Use before expiry"], ["free", "Free first"], ["fast", "Speed first"]];
