@@ -565,6 +565,10 @@ const (
 	// asked again with the request's images described (refuseSight), or
 	// with a tool's or an earlier turn's omitted, or the next is asked
 	failSight = "sight"
+	// failToolImages: the model turned away an image in a tool's output
+	// (toolImageRefused), and is asked again with the tool's images in a
+	// user turn after it (refuseToolImages)
+	failToolImages = "toolimages"
 	// failUpdate: the upstream turned away the configuration_update items
 	// a changed effort went as (#617), and the request is sent again
 	// without them
@@ -1251,14 +1255,18 @@ func eased(agent, user string, room func(model string) bool) {
 	defer restingUntil.Unlock()
 	now := time.Now()
 	for k, r := range restingUntil.note {
-		if r.agent != agent || !strings.EqualFold(r.user, user) || !(r.Why == failQuota || r.Why == failCredit && agent == "codex") || r.By != "resets" && r.By != "retry-after" {
-			continue
-		}
-		if !room(r.Model) {
+		if !easedAsks(r, agent, user) || !room(r.Model) {
 			continue
 		}
 		askOnRenewalLocked(k, r, now)
 	}
+}
+
+// easedAsks is whether r is a rest of user of agent that an eased reading
+// with room for its model asks again: out of quota (or a ChatGPT
+// account's credit), till a time the vendor gave.
+func easedAsks(r Rest, agent, user string) bool {
+	return r.agent == agent && strings.EqualFold(r.user, user) && (r.Why == failQuota || r.Why == failCredit && agent == "codex") && (r.By == "resets" || r.By == "retry-after")
 }
 
 // restarted lifts what a reading's word alone may not: the rests the
