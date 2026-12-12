@@ -2383,6 +2383,13 @@ func (s *Server) restAfterMarked(c candidate, status int, header http.Header, bo
 	} else if a == nil && why != failOther && why != failVerify && why != failRestricted && why != failSuspended {
 		staleKeyAllowance(c.p) // a key that reads its windows, too
 	}
+	if most := c.p.LimitRestMost(); most > 0 && d > most && (why == failQuota || why == failCredit || why == failRate || r.By == "window") {
+		// the user set the most a limit rests it (provider.LimitRestCap,
+		// #1421, LoneFireBlossom): a time the vendor named, a window read
+		// full or magpie's own guess, each held to it. A key refused, a
+		// model not served or a failure that keeps on is as before
+		d = most
+	}
 	r.Until = onWall(now.Add(d))
 	if a := c.p.Account; a != nil {
 		r.agent, r.user = a.UsageAgent(), a.User
@@ -3433,8 +3440,10 @@ func (c candidate) allowanceKey() allowanceKey {
 type left struct {
 	used float64
 	// freePlan: a Remote magpie's member whose card is of an account
-	// signed in to a free plan there (provider.RemoteSeat); this
-	// magpie's own accounts are told by Account.Plan
+	// signed in to a free plan there (provider.RemoteSeat), or any
+	// account holding free quota not used up, on whatever plan
+	// (provider.Allowance.FreeLeft); this magpie's own accounts' plans
+	// are told by Account.Plan
 	freePlan bool
 	// weekLow: used is at lowShare or more for its budget windows alone,
 	// no rate cap of it near full (Allowance.CapUsed, routes.Seat.WeekLow)
@@ -3607,7 +3616,7 @@ func weighRouted(p provider.Provider, cs []candidate, model string, from provide
 				// provider's in the same unit (routes.Seat.LeftIn)
 				l.bal, l.balUnit, l.balIn = b, bu, whose+"\x00"+bu
 			}
-			l.freePlan = free
+			l.freePlan = free || a.FreeLeft(m)
 			wg.lefts[c.allowanceKey()] = l
 		}
 	}
@@ -3724,7 +3733,7 @@ func weighRouted(p provider.Provider, cs []candidate, model string, from provide
 		// candidate says so, for affinity to take it back (speedKept)
 		if counted, probed := routes.Probing(seats, order); counted {
 			for i := range out {
-				out[i].probes = append(slices.Clip(out[i].probes), speedProbe{pool: pool, probed: probed})
+				out[i].probes = append(slices.Clip(out[i].probes), speedProbe{pool: pool, probed: probed, lead: probed && i == 0})
 			}
 		}
 	}

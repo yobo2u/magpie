@@ -500,22 +500,9 @@ next start does with it.
   test's stderr: run the test binary, or -v, to see what it logs.
 - Seen 1× (2026-12-01).
 
-**A fixed date in a test is checked against every clock the code reads.**
-- 3c4b4dc97 (#1591) held usage's clock at 2026-10-15 12:00 and wrote its
-  rollouts then, but /api/sessions/overview counts seven days up to the
-  real today. In UTC+8 it passed; on CI, in UTC on 10-14, the fixture was
-  tomorrow and main went red (21aa40285). From 10-23 it would have been
-  red everywhere.
-- Hold every clock the path reads, or write the fixture at time.Now(). Run
-  it once with TZ=UTC and once in a far zone.
-- time.Now() minus a span is not "at time.Now()" when the test counts
-  days. #8606: TestCodexConversationIsSummedWhole wrote rollouts 5 to 50
-  minutes back, so in the first 50 minutes after local midnight one
-  conversation fell on two days and the overview counted it twice. It
-  was red on CI at 00:30 UTC (run 47002495895). b7b166d52 puts the
-  fixture at noon of yesterday, local time. Inject a "now" just after
-  midnight to see the red before fixing it.
-- Seen 2× (2026-10-15, 2026-12-03).
+**A test that counts days holds every clock it reads** is in the code
+standards since 12-12. See
+[Moved to the code standards](#moved-to-the-code-standards).
 
 **A test never swaps time.Local** is in the code standards since 12-08.
 See [Moved to the code standards](#moved-to-the-code-standards).
@@ -654,6 +641,16 @@ fail on before it lands.**
   red; that found the caller in one run.
 - Seen 1× (2026-12-02).
 
+**An alloc budget's rounds each start from the state the bug needs.**
+- f80fd4585a measured one HasYAML call's TotalAlloc. The code standards
+  ask for the least of several rounds, but repeating the call on one file
+  hides the bug: the old code parsed a second tree on a file's first
+  HasYAML and kept it, so rounds after the first cost 352 B on old and
+  new code alike. 67a22164dc gives each round its own file; the old
+  yaml.go is red at 3.6 MB.
+- Break it by hand with the rounds in place, not only with one round.
+- Seen 1× (2026-12-11).
+
 **A suite's log is kept whole until its reds are named.**
 - 5b12407e8 (10-17) piped a full run through tail, lost which
   internal/gateway test failed at 2559s, and shipped with an unnamed red.
@@ -719,18 +716,11 @@ post step, not on the first run's save.**
 - Seen 1× (2026-11-30).
 
 **Windows CI only compiles the tests, so a Windows-only red shows
-nowhere.** Run the package on the Windows box before calling a Windows
-failure "the same on main".
-- TestCursor was red on Windows for 3 days, from 585f7f7d until #1248.
-- 5d0c1dca's 16 and 76 Windows failures were called the same as main.
-  Neither was filed. #923 is the open work to run more of the suite there.
-- 11-16: filed is not owned. 023a56373 and c6a67dd41 each ran
-  internal/gui on the Windows box and shipped past 10 or 11 reds,
-  "red the same at origin/main" and open. #5928 had sat six days with
-  no comment; it was a one-line test fix (5bd13b802). Before naming a
-  Windows red as filed, read its issue: if nobody has it and the fix is
-  small, it is yours.
-- Seen 2× (2026-10-08, 2026-11-16).
+nowhere** is in the code standards since 12-11 (criterion 3). See
+[Moved to the code standards](#moved-to-the-code-standards). One habit
+from it (11-16): filed is not owned. Before naming a Windows red as
+filed, read its issue: if nobody has it and the fix is small, it is
+yours (#5928 sat six days; it was a one-line test fix, 5bd13b802).
 
 **What telemetry sends is an allow-list, and a change to what is sent
 re-derives every place that discloses it.**
@@ -1033,6 +1023,20 @@ had when it was taken, not when it is looked at.**
   hook placed inside the lock it is testing hides the gap: the first
   cut's test was green with the fix taken out.
 - Seen 1× (2026-11-17).
+
+**A change that starts goroutines runs its packages under -race before
+it lands.**
+- a2804582a7 (12-11) started goroutines in ToldOwner and relayTold
+  around a package-level sync.WaitGroup, and its record ran
+  `go test ./internal/gateway/ ./internal/provider/` on mote without
+  -race. relayTold's Add(1) from zero could run while ToldOwner's
+  goroutine sat in Wait, which WaitGroup forbids, and a timed-out
+  ToldOwner left that Wait behind for the next call. ubuntu's -race job
+  went red at 20c5993ee1 (run 48777228493, #9848).
+- A WaitGroup is for a known set of goroutines, started before Wait.
+  Work that can start at any time is counted under a mutex with a
+  channel closed at zero.
+- Seen 1× (2026-12-11).
 
 **A goroutine that outlives its request takes the swappable values it
 reads when it starts.**
@@ -2053,6 +2057,19 @@ standards since 10-18, widened to a worktree and its logs. See
 
 ## Moved to the code standards
 
+- **A test that counts days holds every clock it reads** (10-15,
+  12-03, 12-12). On 12-12 TestGLM54UsageRowPriced stamped its calls a
+  minute before the real now and summed Today; CI reached it at 00:01
+  UTC, the minute was yesterday, and Today read $0 (run 48899253004).
+  e3bd55a65c holds usage's Clock at noon; held at 00:00:30 it fails with
+  CI's message. The same day 89110cb677's new
+  TestScanClaudeNestedRefusals went red on its first Linux CI run, most
+  likely from a file's mtime read against a scan's time.Now() (#9893):
+  a file's mtime is a clock too.
+- **Windows CI only compiles the tests, so a Windows change runs on the
+  Windows box** (10-08, 11-16, 12-11). On 12-11 118c3563d7 (#9712)
+  ran internal/agent's Orca tests on Windows, and internal/gui's
+  TestOrcaAndCodexSwitchTogetherSaidAPI was red there until d401241b15.
 - **A new GUI test file runs the guards that read every GUI file**
   (11-18, 12-02, 12-09). On 12-09 257285d337 (#8670) and be5f4dca76
   (#9157) each added a routing test file with `page.setDefaultTimeout(10000)`

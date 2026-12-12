@@ -321,7 +321,7 @@ magpie quota                             <span class="c"># acme · Pro · 5h 37%
 <span class="c">// options: plugins.json 中这一项的 "options"，没有则为 undefined</span>
 <span class="c">// hooks:   { config?, auth?, provider?, "chat.headers"? }</span></pre>
     </div>
-    <p>导出多个函数，一个插件就能提供多个供应商，每个函数的钩子互不相干。两个插件为同一个供应商提供了 <code>auth</code> 钩子时，后加载的生效，和 OpenCode 一样。</p>
+    <p>导出多个函数，一个插件就能提供多个供应商，每个函数的钩子互不相干。两个插件为同一个供应商提供了 <code>auth</code> 钩子时，后加载的生效，和 OpenCode 一样；只是第三方的包不会因为后添加就从社区插件（<code>@magpie-community/</code>）手里接走这个供应商。</p>
     <h3>package.json 里 magpie 的字段</h3>
     <p>OpenCode 会忽略 <code>magpie</code> 对象，所以给 OpenCode 插件加上它是安全的。</p>
     <div class="table-wrap"><table>
@@ -654,6 +654,7 @@ magpie quota                             <span class="c"># acme · Pro · 5h 37%
     aside: false,               <span class="c">// true：用完也不影响账号使用</span>
     runsOutAt: <span class="s">"2026-10-05T00:00:00Z"</span>, runsOut: 120, <span class="c">// 剩余额度中最早作废的一笔何时作废、作废多少</span>
     outlasts: 80,               <span class="c">// 剩余额度中有多少（以 unit 计）在重置后仍然保留（随套餐重置的总额度里的加量包积分）</span>
+    free: false,                <span class="c">// true：剩余额度是免费送的（签到或每月赠送的积分）；免费额度优先的分组会把该账号算作免费</span>
     balance: 6291,              <span class="c">// 预付钱包：剩余多少（按 unit 计），不写 used 和 limit</span>
     balanceText: <span class="s">"6,291"</span>,        <span class="c">// 和 balance 一起：显示这句话，代替“剩余 6,291 积分”</span>
     marker: 28.2,               <span class="c">// 一个已用比例（0–100），在额度条上画一条线：供应商标出的某个位置</span>
@@ -791,7 +792,7 @@ magpie quota                             <span class="c"># acme · Pro · 5h 37%
       <li>agent 用 <code>&lt;id&gt;/&lt;model&gt;</code> 指代插件的模型，id 就是插件的 <code>auth.provider</code>。</li>
       <li>这个 id 在 magpie 里已被占用时，比如内置订阅、预设（<code>google</code>、<code>openai</code>、<code>anthropic</code> 等）或 <code>magpie</code> 本身，插件的供应商会叫 <code>&lt;id&gt;-plugin</code>。请选一个只属于你的 id。</li>
       <li>社区为 magpie 已弃用的内置订阅做的插件是例外。它们用内置订阅的 id（<code>cursor</code>、<code>zed</code> 等），用户迁移到插件后就接管这个 id，agent 无需任何改动。</li>
-      <li>两个已安装的插件登录同一个 id 时（比如已发布的插件和你自己的副本），只由其中一个提供：选定的那个，否则是后添加的那个。两个插件都留在<span class="ui">插件 → 已安装</span>里，各自那一行会写明由哪个提供。在另一行点<span class="ui">用于 …</span>，或运行 <code>magpie plugin use &lt;名字&gt; &lt;id&gt;</code>，即可改选。</li>
+      <li>两个已安装的插件登录同一个 id 时（比如已发布的插件和你自己的副本），只由其中一个提供：选定的那个，否则是后添加的那个；但后添加的第三方包不会从社区插件手里接走这个 id。两个插件都留在<span class="ui">插件 → 已安装</span>里，各自那一行会写明由哪个提供。在另一行点<span class="ui">用于 …</span>，或运行 <code>magpie plugin use &lt;名字&gt; &lt;id&gt;</code>，即可改选。</li>
     </ul>
 
     <h2 id="test"><a class="anchor" href="#test">测试</a></h2>

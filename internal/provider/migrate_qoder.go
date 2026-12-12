@@ -24,7 +24,7 @@ func init() {
 func qoderMover(id string) *mover {
 	return &mover{
 		pkg:    "@magpie-community/opencode-qoder-auth",
-		min:    "0.2.95", // 0.2.95: a 403 "Daily allowance exhausted" is the plan's quota (429, sign-in kept, no renewal), not a lapsed sign-in (plugins#2332); the reasons for earlier mins are in this line's git history
+		min:    "0.2.99", // 0.2.99: add-on credits left mark their usage window free, so "Free quota by expiry" spends them first (Jiabubu on Discord, 56b2cb01a4); the reasons for earlier mins are in this line's git history
 		agents: []string{id},
 		out: func() ([]Moving, error) {
 			// nothing else writes the pairs while they are read
