@@ -11,7 +11,7 @@ three.
 
 | Part | Responsibility | Source |
 | --- | --- | --- |
-| Native host | `Run` starts the Wails v3 app: the tray icon, the panel, the main window, single-instance handover, `magpie://` import and plugin links (`magpie://plugin?name=` opens Plugins on the package's sheet, `pluginView`) and open at login. magpie claims `magpie://` only. v0.1.3981 to v0.1.4454 also claimed CC Switch's `ccswitch://` (Info.plist, `HKCU\Software\Classes\ccswitch`, `magpie-ccswitch.desktop`), and a start leaves what they wrote. A `ccswitch://` link that still reaches magpie that way (`magpie ccswitch://…` on Windows and Linux, before anything is read or started; the URL event on the Mac) is opened with CC Switch when it is installed, and the claim goes back to it: Launch Services registers magpie's bundle again from its Info.plist (`lsregister -f`), the per-user handler that runs this magpie is pointed at CC Switch's exe as its MSI writes it, and the desktop default that is `magpie-ccswitch.desktop` goes to CC Switch's entry, with magpie's entry removed while it runs this magpie or a gone one. With no CC Switch the link and the claim are left as they are (`ccswitchlink.ErrNotInstalled`; [`ccswitchlink`](../../internal/ccswitchlink/link.go)). `host` implements `Windows` for the API: show and hide, open URLs and folders, copy to the clipboard, fit and tint the panel, and set the text size. A copy on Linux sets PRIMARY before CLIPBOARD, since GTK 3 serves CLIPBOARD empty when PRIMARY is set after it on a compositor with no primary selection (KDE Plasma with middle-click paste off, #1881); on Wayland the copy is read back through the compositor, and one that doesn't read back whole answers `/api/copy` with 501, so the page tries its clipboard API, then the copy command, then says the copy failed with the text to copy by hand (`copy-fallback.test.cjs`). On Windows, Wails reads the screens again on each display change (`WM_DISPLAYCHANGE`, and `WM_SETTINGCHANGE` for the work area) through `w32.GetAllScreens`, which makes a new Win32 callback each time; Go never frees one and throws past about 2000, killing the app and its gateway after hours of display changes (1111_13879 on Discord). `screensWndProc`, the app's `WndProcInterceptor`, takes those messages on Wails' main-thread window first and reads the screens with one callback made once (`allScreens`), then hands them to `Screen.LayoutScreens` as Wails would; see `TestScreensReadFarPastTheCallbackLimit`, `TestDisplayChangesAreReadOnWailsWindowOnly` (Windows) and `TestWailsScreensAreReadOnTheMainThreadWindow`, which fails when a Wails upgrade changes what that relies on. On Windows `appWndProc` also installs a thread-local `WH_CBT` hook (`hookNoActivate`, `noActivateCBT` in `noactivate_windows.go`) on Wails' main thread to turn down `HCBT_ACTIVATE` for hidden windows and windows shown quietly (`showQuietly`, `showMinimised`), and unhooks it (`unhookNoActivate`) when the main-thread window is destroyed or the app shuts down so `ExitProcess`'s FLS cleanup (`msctf!CicFlsCallback`) cannot call back into Go while `runtime.exit` holds `runtime.finlock` (#6705, `TestUnhookNoActivatePreventsExitDeadlock`). On Windows battery power or Energy Saver (`proc.PowerNow` via `GetSystemPowerStatus`), while none of magpie's visible unminimised windows is in the foreground (`windowInForeground` across `WM_POWERBROADCAST`, `WM_ACTIVATEAPP`, `WM_ACTIVATE`, `WM_SHOWWINDOW` and `WM_SIZE` in `appWndProc`), `startEfficiencyMode` puts `magpie` and running `magpie-bun` plugin hosts in Windows Efficiency Mode (`SetProcessInformation` with `ProcessPowerThrottling` / `PROCESS_POWER_THROTTLING_EXECUTION_SPEED`, leaving process priority unchanged and child processes unthrottled) and lifts it on AC or when a GUI window comes to the front (`TestEfficiencyActivePolicy`, `TestSetEfficiencyModeMarksEcoQoSWithoutChangingPriority`, `TestChildrenStartedInEfficiencyModeRunNormally`, `TestPluginHostEfficiencyModeFollowsLiveAndRestartedHosts`, `TestEfficiencyCoordinatorAppliesTransitionsOnce`, `TestWindowInForeground`). | [`app.go`](../../internal/gui/app.go), [`screens_windows.go`](../../internal/gui/screens_windows.go), [`noactivate_windows.go`](../../internal/gui/noactivate_windows.go), [`efficiency_windows.go`](../../internal/gui/efficiency_windows.go), [`clipboard_gtk3.go`](../../internal/gui/clipboard_gtk3.go), [`clipboard_gtk3.h`](../../internal/gui/clipboard_gtk3.h), [`mainwindow.go`](../../internal/gui/mainwindow.go), [`traymenu.go`](../../internal/gui/traymenu.go) |
+| Native host | `Run` starts the Wails v3 app: the tray icon, the panel, the main window, single-instance handover, `magpie://` import and plugin links (`magpie://plugin?name=` for an npm package or `github:owner/repo` opens Plugins on the plugin's sheet, `pluginView`; a plugin's detail sheet copies a `https://usemagpie.ai/p/…` share link through `pluginlink.js`, whose landing page in `site/pluginpage.js` opens that `magpie://plugin` link automatically) and open at login. magpie claims `magpie://` only. v0.1.3981 to v0.1.4454 also claimed CC Switch's `ccswitch://` (Info.plist, `HKCU\Software\Classes\ccswitch`, `magpie-ccswitch.desktop`), and a start leaves what they wrote. A `ccswitch://` link that still reaches magpie that way (`magpie ccswitch://…` on Windows and Linux, before anything is read or started; the URL event on the Mac) is opened with CC Switch when it is installed, and the claim goes back to it: Launch Services registers magpie's bundle again from its Info.plist (`lsregister -f`), the per-user handler that runs this magpie is pointed at CC Switch's exe as its MSI writes it, and the desktop default that is `magpie-ccswitch.desktop` goes to CC Switch's entry, with magpie's entry removed while it runs this magpie or a gone one. With no CC Switch the link and the claim are left as they are (`ccswitchlink.ErrNotInstalled`; [`ccswitchlink`](../../internal/ccswitchlink/link.go)). `host` implements `Windows` for the API: show and hide, open URLs and folders, copy to the clipboard, fit and tint the panel, and set the text size. A copy on Linux sets PRIMARY before CLIPBOARD, since GTK 3 serves CLIPBOARD empty when PRIMARY is set after it on a compositor with no primary selection (KDE Plasma with middle-click paste off, #1881); on Wayland the copy is read back through the compositor, and one that doesn't read back whole answers `/api/copy` with 501, so the page tries its clipboard API, then the copy command, then says the copy failed with the text to copy by hand (`copy-fallback.test.cjs`). On Windows, Wails reads the screens again on each display change (`WM_DISPLAYCHANGE`, and `WM_SETTINGCHANGE` for the work area) through `w32.GetAllScreens`, which makes a new Win32 callback each time; Go never frees one and throws past about 2000, killing the app and its gateway after hours of display changes (1111_13879 on Discord). `screensWndProc`, the app's `WndProcInterceptor`, takes those messages on Wails' main-thread window first and reads the screens with one callback made once (`allScreens`), then hands them to `Screen.LayoutScreens` as Wails would; see `TestScreensReadFarPastTheCallbackLimit`, `TestDisplayChangesAreReadOnWailsWindowOnly` (Windows) and `TestWailsScreensAreReadOnTheMainThreadWindow`, which fails when a Wails upgrade changes what that relies on. On Windows `appWndProc` also installs a thread-local `WH_CBT` hook (`hookNoActivate`, `noActivateCBT` in `noactivate_windows.go`) on Wails' main thread to turn down `HCBT_ACTIVATE` for hidden windows and windows shown quietly (`showQuietly`, `showMinimised`), and unhooks it (`unhookNoActivate`) when the main-thread window is destroyed or the app shuts down so `ExitProcess`'s FLS cleanup (`msctf!CicFlsCallback`) cannot call back into Go while `runtime.exit` holds `runtime.finlock` (#6705, `TestUnhookNoActivatePreventsExitDeadlock`). On Windows battery power or Energy Saver (`proc.PowerNow` via `GetSystemPowerStatus`), while none of magpie's visible unminimised windows is in the foreground (`windowInForeground` across `WM_POWERBROADCAST`, `WM_ACTIVATEAPP`, `WM_ACTIVATE`, `WM_SHOWWINDOW` and `WM_SIZE` in `appWndProc`), `startEfficiencyMode` puts `magpie` and running `magpie-bun` plugin hosts in Windows Efficiency Mode (`SetProcessInformation` with `ProcessPowerThrottling` / `PROCESS_POWER_THROTTLING_EXECUTION_SPEED`, leaving process priority unchanged and child processes unthrottled) and lifts it on AC or when a GUI window comes to the front (`TestEfficiencyActivePolicy`, `TestSetEfficiencyModeMarksEcoQoSWithoutChangingPriority`, `TestChildrenStartedInEfficiencyModeRunNormally`, `TestPluginHostEfficiencyModeFollowsLiveAndRestartedHosts`, `TestEfficiencyCoordinatorAppliesTransitionsOnce`, `TestWindowInForeground`). | [`app.go`](../../internal/gui/app.go), [`screens_windows.go`](../../internal/gui/screens_windows.go), [`noactivate_windows.go`](../../internal/gui/noactivate_windows.go), [`efficiency_windows.go`](../../internal/gui/efficiency_windows.go), [`clipboard_gtk3.go`](../../internal/gui/clipboard_gtk3.go), [`clipboard_gtk3.h`](../../internal/gui/clipboard_gtk3.h), [`mainwindow.go`](../../internal/gui/mainwindow.go), [`traymenu.go`](../../internal/gui/traymenu.go) |
 | Backend | `startBackend` starts the gateway this process serves, unless another magpie already serves it. In that case this process only shows the other one's status (`gw` is nil), and `watchGateway` looks at it again every 15 s (`gatewayWatch`). A magpie of another version there (`otherServes` in `gateway_older.go`) is told the page as `gatewayOther` in `/api/state` and said over the Agents list (`gatewaySkewLine` in `plugins/gateway/client.js`), in the panel and the window: pi got 404 for a model the newer app had written it while an older copy of the app kept the gateway, and only the Gateway page said so (matrix0487 on Discord). An older released copy of the app (`serves` app or tray, with a pid) is this app's own predecessor: once its `/v1/magpie/concurrency` says nothing is in flight (`gateway.ServedBusy`; unknown is never idle) the app quits it as the Gateway page's button does (`quitMagpieOnPort`, a magpie only) and serves the gateway, so no stream is cut; at most three times a run (`replaceMost`), and a quit that fails is left to the button. Any other (magpie serve or the service, `magpie web`, a TUI, a newer magpie, a build of its own) is left running, with what to do; a dev build of this magpie says nothing. A request that starts between the idle read and the quit gets the older app's short drain. See `TestAppReplacesItsOlderGatewayOnceIdle`, `TestGatewaySkewOfAnotherIsSaidNotQuit` and `gateway-skew.test.cjs`. `magpie serve` (the service's, launchd's `com.yetone.magpie.serve` or systemd's) does the same beside a magpie serving or another program holding the port: before it moves or starts anything (`startUp`), it waits, looking every 15 s, and serves once the port is free (`awaitGatewayFree` in [`serve_wait.go`](../../internal/cli/serve_wait.go); `--web` excepted, which shows the other one). Before, it ran the start-up moves, the plugin host and every account's model fetch, failed to bind, exited 1 and was started again by the service, 6,035 times in two days with a 279MB serve.log and requests 504 behind it (#4938, `TestServeWaitsForTheGatewayBeforeStartingUp`). `stopServing` drains requests in flight. A restart to update can hand the listening socket to the new version instead (see [A restart to update hands the gateway over](#a-restart-to-update-hands-the-gateway-over)). | [`backend.go`](../../internal/gui/backend.go), [`gateway_older.go`](../../internal/gui/gateway_older.go) |
 | API and assets | `Handler` serves `assets/` (embedded with `//go:embed assets`) and the `/api/*` routes, such as `/api/state`, `/api/set`, `/api/agents/{action}/{id}` and `/api/agents/restart/{id}` (a desktop app's Restart, after the row's confirm). `held` lets one API request's reads share one catalog build (`provider.Hold`), and drops it after any write. `revalidated` and `versionedPage` name each script by its content hash, so a cache never serves an old `app.js` under a new page; a file asked for under its current hash (`?v=`) is cached for good (`immutable`), anything else is revalidated by its ETag. | [`api.go`](../../internal/gui/api.go) |
 | Settings from the terminal | `POST /api/settings` saves through `settingsapi.Apply` (`internal/settingsapi`, outside the GUI so the `nogui` build has it): the carry of keys a page leaves out (`Merge`), the vision, image and searcher checks, `settings.Save`'s own checks, and `catalog.Touched`. `magpie settings list\|get\|set\|reset` (#4745) builds the same body with `settingsapi.Body` (the whole file with one key changed, so a key the save keeps when it isn't sent is set even to off) and calls the same `Apply`; a refused value writes nothing. `settingsapi.Keys` names what the save writes; `TestKeysAreWhatTheSaveWrites` fails when a field of `settings.Settings` is saved without it, `TestSettingsCLISetsWhatTheWindowSaves` when a key the page's `savePrefs` sends isn't one, and `TestEveryRouteHasACommandOrIsNamed` when an `/api` route has neither a command nor a reason in `notYet` (`internal/cli/settings_parity_test.go`). The running app's in-process follow-ups (fonts, Dock, tray menu, alerts, language, update check) run only from the window's save; a change from the terminal is read from the file. | [`internal/settingsapi/settingsapi.go`](../../internal/settingsapi/settingsapi.go), [`settings_cli.go`](../../internal/cli/settings_cli.go) |
@@ -145,6 +145,25 @@ Once prepared, the row slides to its full height; reduced motion opens it
 at once. Later openings reuse the settings and controls already loaded.
 `agent-details-ready.test.cjs` holds both responses and checks the final
 animation frame against the natural height in both engines and five languages.
+
+### Room for the agent's model list
+
+`openAgentModels` in [`app.js`](../../internal/gui/assets/app.js) measures
+the list with its current switches and provider rail. When neither side of
+Pick fits the controls and about five rows, the list can span the button
+within the window, below its title bar. `agent-models-only-picked.test.cjs`
+checks both widths with the extra switch visible (#10185).
+
+### Why an agent's model list is missing a provider
+
+`GET /api/agent-models/{id}` also lists providers switched off or used only
+for Usage in `left`, with `reason` set to `off` or `usage`. `agentLeftOut`
+reads those flags without fetching their models. The list links to each
+provider's editor. At the top of All, `disabledRules` counts the rules in
+Settings › Models, since a wildcard can cover several models. A row excluded
+by `magpie visible` carries *Outside scope* until a pick widens that scope
+(`#10181`, `TestAgentModelsExplainMissingProviders`, `agent-models-left.test.cjs`,
+`desktop-model-kept.test.cjs`).
 
 ### Allowance card refreshes
 
@@ -708,6 +727,12 @@ a token of another ChatGPT account names none (see
 missing or over a minute old), never `?asked=1`. A kept day's list shows
 none, since those requests were weighed by readings long gone. See
 `routing-account-windows.test.cjs`.
+
+A live key or provider row with a local plan card shows each allowance
+window and reset time in the same grid as a subscription account, including
+when the key is resting (#1016). It uses the existing `cardFor` match by
+provider and key fingerprint or name. Kept days omit those live readings
+(`routing-plan-windows.test.cjs`).
 
 A live key or provider row shows the balance already read for its Usage
 card (#7466, WangHunter). The row takes the card of its provider whose
@@ -1391,6 +1416,11 @@ each place is drawn again once it is in. All three come from
   three items, keeps it. A routing group's line counts an account with
   a balance and no window among its provider's others (`memberCards`);
   a provider of keys with balances alone still has no line.
+  ChatGPT seats of one workspace each tell the workspace's credits, not
+  a share of their own: `creditsPool` (`setCreditsPools`, matched on the
+  sign-ins' workspace id, which no card says) counts them once, as last
+  read, and the tooltip says so. Two seats' 16,723.7 read 33,447.4
+  (`TestCodexSeatsShareTheWorkspacesCredits`, `usage-merge.test.cjs`).
 
 No account is named in it, and each account stays below it as it was.
 There is no switch: it is additive, and the figure follows used or left
@@ -2284,13 +2314,27 @@ See `TestWhatsNewSinceLastUpdateSurvivesRestart`,
 `TestWhatsNewUnreadableRangeMarkerKeepsFiles` and
 `TestWhatsNewRangeWriteFailureKeepsLastVersion`.
 
-Settings' Show what's new after updates, under the What's new row, turned
-off (`noWhatsNew`) keeps the notes from opening by themselves after an
-update (Alex on Discord). `whatsNew.get` answers the start's ask with
-`show` false, so the window and magpie web's page both stay quiet, and
-asks with `all` (the What's new row) still have the notes. Settings that
-can't be read count as off. A save that doesn't send the switch keeps it
-(`settingsapi.Merge`). See `TestWhatsNewSwitchOffKeepsItShut` and
+Settings' When to show what's new (`whatsNew`), under the What's new row,
+is a menu of Off, Before updating and After updating (humorce on Discord).
+`Settings.WhatsNewWhen` reads it; not chosen, the old switch `noWhatsNew`
+on reads as Off (Alex on Discord), and anything else as Before updating,
+the default. Before updating puts the notes in the ask before a restart to
+update (`confirmUpdate` in whatsnew.js, which reads the same rule as
+`wnWhen` and restarts at once on the other two; the menu is its
+`wnWhenPick`); that
+restart's `updated-in-app` marker keeps `whatsNew.get`'s `show` false on
+the new version's first start, while an update put in outside magpie
+still shows them then. After updating restarts at once and shows them on
+that first start, marker or not. Off does neither. The window and magpie
+web's page both follow `show`, and asks with `all` (the What's new row's
+Open) have the notes whatever the setting. Settings that can't be read
+count as Off. `settingsapi.Merge` keeps the two keys in step: a save that
+changes `whatsNew` sets `noWhatsNew` to whether it is Off, so a magpie
+from before reads Off as off, and a save from such a magpie that turns
+`noWhatsNew` on sets Off, off again clears Off. A save that sends neither
+keeps both. See `TestWhatsNewSwitchOffKeepsItShut`,
+`TestWhatsNewWhenAfterARestartToUpdate`,
+`TestWhatsNewAndTheOldSwitchFollowEachOther` and
 `whats-new-switch.test.cjs`.
 
 While an update waits (ready, available, downloading or found), the same

@@ -210,7 +210,7 @@ func init() {
 	// the plugin reads cursor-agent's token as the built-in does.
 	movers["cursor"] = &mover{
 		pkg:    "@magpie-community/opencode-cursor-auth",
-		min:    "0.2.78", // 0.2.78: an image a tool returns stays on that tool's result, so Read's or a parallel batch's images no longer start a new Run (plugins#2200); the reasons for earlier mins are in this line's git history
+		min:    "0.2.85", // 0.2.85: don't shrink Cursor's model list to 4 Auto entries when GetUsableModels / scope:3 times out or fails, and honor { refresh: true } (kurobaRemu on X); the reasons for earlier mins are in this line's git history
 		agents: []string{"cursor"},
 		out: func() ([]Moving, error) {
 			if CursorExecutable() == "" || cursorSignedOut() {

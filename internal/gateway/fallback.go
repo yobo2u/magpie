@@ -821,12 +821,18 @@ func (s *Server) planGroup(g provider.Group, ms []provider.Member, from provider
 
 // planGroupAs is planGroup, dry for a preview (PlanGroup): every pool's
 // strategy, the group's and each member's, orders from its state and
-// changes none of it (weighAs).
+// changes none of it (weighAs). A dry preview has no request carrying
+// heldByGroup, so it holds to g's own accounts (Group.Accounts) here as
+// planFallbackGroup does (abcd___1 on Discord).
 func planGroupAs(g provider.Group, ms []provider.Member, from provider.Protocol, dry bool) ([]candidate, planned) {
 	pl := planned{routing: g.Routing, grouped: true, dry: dry}
 	var asides []candidate
 	var wAsides []Weighed
-	out := planLevel(g, ms, 0, from, &pl, &asides, &wAsides, nil)
+	var hold []provider.Group
+	if dry && len(g.Accounts) > 0 {
+		hold = []provider.Group{g}
+	}
+	out := planLevel(g, ms, 0, from, &pl, &asides, &wAsides, hold)
 	// a member never another's stand-in goes only where the group's
 	// first, or those before it, are so set too
 	var other bool
@@ -1038,16 +1044,32 @@ func planLevel(g provider.Group, ms []provider.Member, depth int, from provider.
 		}
 		weighedHeads, wg := weighAs(provider.Provider{ID: provider.GroupPrefix + g.ID, Routing: routing}, heads, "", from, pl.dry)
 		var out []candidate
+		var priceSet settings.Settings
+		var priceAt time.Time
 		for i, c := range weighedHeads {
 			k := at[c.seat()][0]
 			at[c.seat()] = at[c.seat()][1:]
 			u := units[k]
 			if u.cs != nil {
 				// what the group's order counted, its head carries: each
-				// of the unit's carries it too, for affinity (speedKept)
-				for _, uc := range u.cs {
+				// of the unit's carries it too, for affinity (speedKept),
+				// and under a price-routed group each row keeps the price
+				// it was weighed at (enocxzlw on X)
+				for j, uc := range u.cs {
 					uc.probes = append(slices.Clip(uc.probes), c.probes...)
 					out = append(out, uc)
+					if wg.price != nil && j < len(u.order) && u.order[j].Price == nil {
+						pr, ok := wg.price[uc.restID()]
+						if !ok {
+							if priceAt.IsZero() {
+								priceSet, priceAt = settings.Shared(), priceClock()
+							}
+							pr, ok = seatPriceOf(uc, priceSet, priceAt)
+						}
+						if ok {
+							u.order[j].Price = &SeatPrice{Input: pr.in, Output: pr.out, CacheRead: pr.cache, Peak: pr.peak}
+						}
+					}
 				}
 				pl.order = append(pl.order, u.order...)
 				continue
@@ -3852,20 +3874,27 @@ func (h *holdWriter) see(b []byte) {
 	// tail and write are read joined; an event's write fits on the stack
 	var stack [1024]byte
 	buf := stack[:0]
-	if n := h.tailN + len(b) + 1; n > len(stack) {
-		jb := joinBuf(n)
-		defer joinDone(jb)
-		buf = *jb
-	}
 	if h.tailN == 0 {
 		buf = append(buf, '\n') // the stream starts a line
 	}
-	buf = append(append(buf, h.tail[:h.tailN]...), b...)
-	if streamEnded(buf) {
+	buf = append(buf, h.tail[:h.tailN]...)
+	if len(buf)+len(b) <= len(stack) {
+		buf = append(buf, b...)
+		if streamEnded(buf) {
+			h.ended = true
+			return
+		}
+		h.tailN = copy(h.tail[:], buf[len(buf)-min(len(buf), holdTail):])
+		return
+	}
+	// a longer write is read where it is, and joined to the tail only as
+	// far as an end begun in the tail reaches: it was copied whole with
+	// the tail into a buffer of its size
+	if streamEnded(append(buf, b[:holdTail]...)) || streamEnded(b) {
 		h.ended = true
 		return
 	}
-	h.tailN = copy(h.tail[:], buf[len(buf)-min(len(buf), holdTail):])
+	h.tailN = copy(h.tail[:], b[len(b)-holdTail:])
 }
 
 // streamEnded is whether b holds one of streamEnds. Each of them starts

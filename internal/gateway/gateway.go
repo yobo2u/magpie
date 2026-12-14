@@ -2223,6 +2223,20 @@ func videomakerObjects(r *http.Request) []map[string]any {
 	return out
 }
 
+// MediaPaths is the route the gateway serves each kind of model on that
+// agents don't chat with, by the kind /v1/models?kind= names it: what
+// /v1/models' rows say as native_endpoints, and what the Gateway page shows
+// under each kind (SeraphHsing on X). An image model that takes images is
+// asked on /v1/images/edits too.
+var MediaPaths = map[string]string{
+	provider.KindImage:          "/v1/images/generations",
+	provider.KindVideo:          "/v1/videos",
+	catalog.ServesEmbedding:     "/v1/embeddings",
+	catalog.ServesRerank:        "/v1/rerank",
+	catalog.ServesTranscription: "/v1/audio/transcriptions",
+	catalog.ServesSpeech:        "/v1/audio/speech",
+}
+
 // retrievalObjects are the models of kind's API other than chat, images
 // and video that magpie serves: embedding or rerank models on
 // /v1/embeddings or /v1/rerank (RetrievalModels), text-to-speech or
@@ -2242,14 +2256,12 @@ func videomakerObjects(r *http.Request) []map[string]any {
 // alone, as its chat list is (#2579).
 func retrievalObjects(r *http.Request, kind string) []map[string]any {
 	named := mediaNamer(r)
-	path, ends := "/v1/embeddings", []string{"embeddings"}
+	path, ends := MediaPaths[kind], []string{"embeddings"}
 	switch kind {
 	case catalog.ServesRerank:
-		path, ends = "/v1/rerank", []string{"jina-rerank"}
-	case catalog.ServesSpeech:
-		path, ends = "/v1/audio/speech", nil
-	case catalog.ServesTranscription:
-		path, ends = "/v1/audio/transcriptions", nil
+		ends = []string{"jina-rerank"}
+	case catalog.ServesSpeech, catalog.ServesTranscription:
+		ends = nil
 	}
 	var out []map[string]any
 	for _, l := range retrievalListed(r, kind) {
@@ -2281,12 +2293,15 @@ type listedModel struct {
 // those a gateway key held to some models may use alone.
 func retrievalListed(r *http.Request, kind string) []listedModel {
 	who, held := keyListHolds(r)
+	if !held {
+		who = access.Identity{}
+	}
 	var out []listedModel
 	for _, p := range provider.All() {
 		if !p.On() || p.DecideOnly() {
 			continue
 		}
-		for _, m := range apiListed(p, kind) {
+		for _, m := range apiListed(p, kind, who) {
 			if held && (!modelAllowed(who, p, m.ID) || !accountServes(who, p, m.ID)) {
 				continue
 			}
@@ -2318,13 +2333,16 @@ func servedModels(p provider.Provider, kind string) []catalog.Model {
 }
 
 // apiListed are p's models of kind's API that lists of them show
-// (servedModels): less those disabled in magpie and those unticked in
-// p's editor (provider.HiddenAPIModels), which are still served when
-// named.
-func apiListed(p provider.Provider, kind string) []catalog.Model {
+// (servedModels). It leaves out models disabled in magpie or unticked in
+// p's editor and embeddings whose keys cannot serve the endpoint.
+func apiListed(p provider.Provider, kind string, who access.Identity) []catalog.Model {
+	var canEmbed func(string) bool
+	if kind == catalog.ServesEmbedding {
+		canEmbed = embeddingKeyAllows(p, who)
+	}
 	return slices.DeleteFunc(servedModels(p, kind), func(m catalog.Model) bool {
 		_, off := modelOff(p, m.ID, p.ID+"/"+m.ID)
-		return off || p.APIModelHidden(m.ID)
+		return off || p.APIModelHidden(m.ID) || canEmbed != nil && !canEmbed(m.ID)
 	})
 }
 
@@ -2346,7 +2364,7 @@ func EmbeddingModelsFor(agent string) []EmbeddingModel {
 		if !p.On() || p.DecideOnly() {
 			continue
 		}
-		for _, m := range apiListed(p, catalog.ServesEmbedding) {
+		for _, m := range apiListed(p, catalog.ServesEmbedding, access.Identity{}) {
 			ref := p.ID + "/" + m.ID
 			if slices.ContainsFunc(es, func(e provider.Entry) bool { return e.ID == ref }) {
 				continue
@@ -3705,6 +3723,13 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 		asked = m
 		move(m, why)
 	}
+	// Codex's compaction on the model set for it, whichever route it came
+	// by: the summary codexCompact asks for, and the one Codex asks itself
+	// under a provider of its own on /v1 (Mahiro on Discord)
+	if m := s.codexCompactServed(r, agent, call.Kind, asked, body); m != "" {
+		asked = m
+		move(m, movedCodexCompact)
+	}
 	// the Codex app's prompt suggestions on the model set for them, not
 	// the one its server names, which falls back to the provider's
 	// default ("auto") on magpie; one the ChatGPT backend's route already
@@ -4962,11 +4987,6 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 				continue
 			}
 		}
-		if len(restLeft) > 0 {
-			// asked while it rests, as the one back soonest is, it isn't
-			// handed another request for a while (handOnEvery)
-			noteAskedResting(c)
-		}
 		if handed.release != nil && handed.who != c.who() {
 			handed.release()
 			handed.release = nil
@@ -4997,7 +5017,17 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 				// is told so at once (#1772; hsjzg58958 on X; 希莉綾 on
 				// Discord)
 				cands = cands[:i+1]
+			} else if rested, back, held := timedHeld([]candidate{c}); held && rested.Key == c.restKey() {
+				// another model of the same key or account is held by
+				// the limit just recorded too (#10022)
+				skipped = append(skipped, c.label()+": resting until "+heldClock(back, time.Now()))
+				continue
 			}
+		}
+		if len(restLeft) > 0 {
+			// asked while it rests, as the one back soonest is, it isn't
+			// handed another request for a while (handOnEvery)
+			noteAskedResting(c)
 		}
 		if i < len(cands)-1 && overloadResting(c) {
 			// its vendor said it is overloaded, and its rest isn't over
@@ -8276,12 +8306,21 @@ func (s *Server) forward(ctx context.Context, p provider.Provider, to provider.P
 	// each learned once, and the thinking blocks Claude says were signed
 	// for another conversation or account (thinking_bound.go)
 	for range 3 {
-		if err != nil || to != provider.Anthropic || res.StatusCode != http.StatusBadRequest && res.StatusCode != http.StatusUnprocessableEntity {
+		if err != nil || to != provider.Anthropic {
+			return res, err
+		}
+		// a bridge to Gemini may refuse a system block that isn't text
+		// with a 500 (anthropic_shapes.go): read in those words alone
+		bridged := res.StatusCode == http.StatusInternalServerError
+		if res.StatusCode != http.StatusBadRequest && res.StatusCode != http.StatusUnprocessableEntity && !bridged {
 			return res, err
 		}
 		b, _ := io.ReadAll(io.LimitReader(res.Body, 1<<20))
 		res.Body.Close()
 		res.Body = io.NopCloser(bytes.NewReader(b))
+		if bridged && !systemTextOnly.Match(b) {
+			return res, nil
+		}
 		sent := s.withoutRefusedShapes(p, body)
 		betas := len(s.refuseBetas(p, b)) > 0
 		shapes := s.refuseShapes(p, b, body)
@@ -8833,6 +8872,9 @@ func (s *Server) forwardOnce(ctx context.Context, p provider.Provider, to provid
 	// and a Copilot account's sealed reasoning, kept by its tool calls
 	heardCopilotOpaque(p, to, body, res)
 	noteSignIn(ctx, p.Account, req, res)
+	if res.StatusCode < 400 && !countsTokens(path) {
+		s.bodyCaps.noteAccepted(p.ID, len(body))
+	}
 	if whole {
 		// the stream it was asked as, built from the whole reply
 		res = streamedWhole(to, res)
@@ -10246,6 +10288,33 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 	if proto == provider.Responses && sse && !fromCodex(r.Header) && agentOf(r) != "codex" {
 		enumTidy = &responsesEnumTidy{}
 	}
+	// the stages' arrays go to the next reply's once this one is written
+	defer func() {
+		if ints != nil {
+			ints.buf.free()
+		}
+		if ids != nil {
+			ids.buf.free()
+		}
+		if phases != nil {
+			phases.buf.free()
+		}
+		if toolIDs != nil {
+			toolIDs.buf.free()
+		}
+		if thinkSigs != nil {
+			thinkSigs.buf.free()
+		}
+		if enumTidy != nil {
+			enumTidy.buf.free()
+		}
+		switch t := written.(type) {
+		case *anthropicTextCalls:
+			t.buf.free()
+		case *responsesTextCalls:
+			t.buf.free()
+		}
+	}()
 	// out is what a filter let through, through ids, phases, toolIDs and
 	// thinkSigs
 	out := func(b []byte) []byte {
@@ -10318,18 +10387,30 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 			heldTail = append(heldTail, b...)
 			return len(b), nil
 		}
-		pending = append(pending, b...)
-		i := bytes.LastIndexByte(pending, '\n')
-		var err error
-		if i >= 0 {
-			lines := pending[:i+1]
-			if fill != nil {
-				lines = fill.lines(lines)
-			}
-			_, err = w.Write(lines)
-			pending = pending[i+1:]
-			atLine = true
+		// the lines ended go on from b itself when nothing was pending,
+		// and the half line after them moves to the front of pending's
+		// array: pending[i+1:] left that array's front behind, so a long
+		// reply's appends kept outgrowing it (~320 KB of one,
+		// BenchmarkScratchLongStream). No writer keeps what it is given.
+		src := b
+		if len(pending) > 0 {
+			pending = append(pending, b...)
+			src = pending
 		}
+		i := bytes.LastIndexByte(src, '\n')
+		if i < 0 {
+			if len(pending) == 0 {
+				pending = append(pending, b...)
+			}
+			return len(b), nil
+		}
+		lines := src[:i+1]
+		if fill != nil {
+			lines = fill.lines(lines)
+		}
+		_, err := w.Write(lines)
+		pending = append(pending[:0], src[i+1:]...)
+		atLine = true
 		return len(b), err
 	}
 	// unheld puts out the half line a whole reply ended inside: it goes
@@ -12622,7 +12703,7 @@ func (s *Server) translate(w http.ResponseWriter, r *http.Request, p provider.Pr
 		if names == nil {
 			return see, func() {}
 		}
-		t := &textCallSee{names: names, see: see}
+		t := &textCallSee{names: names, aliases: zen.textCallAliases(names), see: see}
 		return t.event, t.release
 	}
 	var col collector

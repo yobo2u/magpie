@@ -821,9 +821,16 @@ type Settings struct {
 	// puts it in as it quits, and Settings' version row still offers it.
 	NoUpdatePill bool   `json:"noUpdatePill,omitempty"`
 	UpdateSkip   string `json:"updateSkip,omitempty"`
-	// NoWhatsNew keeps the release notes from opening by themselves after
-	// an update (Alex on Discord); Settings' What's new row still opens
-	// them.
+	// WhatsNew is when the release notes open by themselves (humorce on
+	// Discord): "off" never, "before" in the ask before a restart to
+	// update, "after" once the update has started; "" is not chosen, read
+	// through WhatsNewWhen. Settings' What's new row opens them whatever
+	// it says.
+	WhatsNew string `json:"whatsNew,omitempty"`
+	// NoWhatsNew is the switch WhatsNew took the place of (Alex on
+	// Discord): true kept the notes from opening after an update. It is
+	// still read when WhatsNew is not chosen, and kept true with WhatsNew
+	// off, for a magpie from before WhatsNew.
 	NoWhatsNew bool `json:"noWhatsNew,omitempty"`
 	// NoAutoUpdate stops magpie asking for a newer version by itself, and
 	// so downloading one (#472): only Settings' Check, or magpie update,
@@ -1589,6 +1596,11 @@ type Settings struct {
 	// its ChatGPT subscription leaves them out of its picker (#2530)
 	// unless they are here (provider.OwnModelsLeftOut).
 	OwnModelsShown []string `json:"ownModelsShown,omitempty"`
+	// PickerTiersHidden are the agents, by id, whose /model picker omits
+	// the extra tier rows (opus, sonnet, haiku, fable) when the built-in
+	// lineup is replaced (sleepy_shibe on Discord). Only Claude Code's is
+	// read; absent means tier rows stay on by default.
+	PickerTiersHidden []string `json:"pickerTiersHidden,omitempty"`
 	// AgentEfforts are the reasoning efforts the gateway asks for on an
 	// agent's requests, by agent id, for an agent whose own config can't
 	// carry one (Cursor Private Inference, #1003): one of the levels in
@@ -1891,6 +1903,27 @@ const AnyProvider = "*/"
 // at once.
 const UpdateStable = "stable"
 
+// WhatsNew's values: when the release notes open by themselves.
+const (
+	WhatsNewOff    = "off"
+	WhatsNewBefore = "before"
+	WhatsNewAfter  = "after"
+)
+
+// WhatsNewWhen is when the release notes open by themselves: WhatsNew as
+// chosen; not chosen, off for the old switch turned off (NoWhatsNew), else
+// before, as they opened before WhatsNew. The old switch on is the same as
+// never touched in the file (omitempty), so it is the default.
+func (s Settings) WhatsNewWhen() string {
+	switch {
+	case s.WhatsNew != "":
+		return s.WhatsNew
+	case s.NoWhatsNew:
+		return WhatsNewOff
+	}
+	return WhatsNewBefore
+}
+
 // UpdateDaily is UpdateChannel's Daily: a version a day, the newest that
 // passed its tests and has all its files, an urgent one at once.
 const UpdateDaily = "daily"
@@ -2178,6 +2211,8 @@ var (
 	// UpdateChannels are UpdateChannel's values: every version, Daily,
 	// Stable.
 	UpdateChannels = []string{"", UpdateDaily, UpdateStable}
+	// WhatsNewWhens are WhatsNew's values; "" is not chosen (WhatsNewWhen).
+	WhatsNewWhens = []string{"", WhatsNewOff, WhatsNewBefore, WhatsNewAfter}
 	// ImageResolutions are ImageResolution's values; "" is the model's own
 	ImageResolutions = []string{"", "1K", "2K", "4K"}
 	// UpdateEveries are UpdateEvery's values, in minutes.
@@ -3461,6 +3496,9 @@ func saveOwn(s Settings, recording, reads bool) error {
 	}
 	if !slices.Contains(UpdateEveries, s.UpdateEvery) {
 		return fmt.Errorf("magpie checks for updates every %v minutes, not %d", UpdateEveries, s.UpdateEvery)
+	}
+	if !slices.Contains(WhatsNewWhens, s.WhatsNew) {
+		return fmt.Errorf("the release notes open %q, %q or %q, not %q", WhatsNewOff, WhatsNewBefore, WhatsNewAfter, s.WhatsNew)
 	}
 	if !slices.Contains(UpdateChannels, s.UpdateChannel) {
 		return fmt.Errorf("the update channel is %q, %q or empty (every version), not %q", UpdateStable, UpdateDaily, s.UpdateChannel)
