@@ -3429,8 +3429,11 @@ type holdWriter struct {
 	// an empty reply is asked again in place as often (emptyRetries)
 	thoughtThrough bool
 
-	ended bool   // the stream's last event was written: the reply is whole
-	tail  []byte // the end of the last write, for a marker split across two
+	ended bool // the stream's last event was written: the reply is whole
+	// tail is the end of the last write, tail[:tailN], for a marker split
+	// across two; none yet (0) is the stream's start, which starts a line
+	tail  [holdTail]byte
+	tailN int
 	// ctx is the agent's request: a stream's last event written once it
 	// has gone reached nobody, and doesn't make the reply whole (#751)
 	ctx context.Context
@@ -3497,8 +3500,9 @@ type holdWriter struct {
 	// ended there
 	loop   *loopGuard
 	looped string
-	// the user's conversation language, kept across a reasoning re-ask
-	loopLang string
+	// the user's conversation language, kept across a reasoning re-ask,
+	// read only once a loop is found
+	loopLang *convLang
 	// reask, when the try's reply can be asked again in place
 	// (streamTranslated), is told of a loop first, and says whether the
 	// reply is asked again instead of ended: the guard then reads the
@@ -3731,7 +3735,7 @@ func (h *holdWriter) Write(b []byte) (int, error) {
 // answer: its loop was said as it came, unless the model's reasoning is
 // held for a refusal, and then it goes now.
 func (h *holdWriter) cutLoop(b []byte, t loopTrip) (int, error) {
-	msg := t.message(h.loopLang)
+	msg := t.message(h.loopLang.get())
 	if h.passing {
 		h.sent(b)
 		h.w.Write(b)
@@ -3835,23 +3839,75 @@ var streamEnds = [][]byte{
 	[]byte("\ndata: [DONE]"), []byte("\ndata:[DONE]"), // Chat Completions
 }
 
+// holdTail is how much of a stream's last write see reads the next after:
+// longer than any of streamEnds.
+const holdTail = 32
+
 // see notes a stream's last event going by. An agent may hang up as soon as
 // it has that — Codex does — and a reply it had whole is not canceled.
 func (h *holdWriter) see(b []byte) {
 	if h.ended || h.ctx != nil && h.ctx.Err() != nil {
 		return
 	}
-	buf := append(h.tail, b...)
-	if len(h.tail) == 0 {
-		buf = append([]byte{'\n'}, b...) // the stream starts a line
+	// tail and write are read joined; an event's write fits on the stack
+	var stack [1024]byte
+	buf := stack[:0]
+	if n := h.tailN + len(b) + 1; n > len(stack) {
+		jb := joinBuf(n)
+		defer joinDone(jb)
+		buf = *jb
 	}
-	for _, m := range streamEnds {
-		if bodyHasBytes(buf, m) {
-			h.ended = true
-			return
+	if h.tailN == 0 {
+		buf = append(buf, '\n') // the stream starts a line
+	}
+	buf = append(append(buf, h.tail[:h.tailN]...), b...)
+	if streamEnded(buf) {
+		h.ended = true
+		return
+	}
+	h.tailN = copy(h.tail[:], buf[len(buf)-min(len(buf), holdTail):])
+}
+
+// streamEnded is whether b holds one of streamEnds. Each of them starts
+// at a quote or a line's start, so b is read once from each quote and
+// from each newline, not searched ten times: "type" is in every event,
+// and each search for a quoted marker stopped at every quote (~5% of a
+// Chat stream's CPU, BenchmarkScratchLongStream).
+func streamEnded(b []byte) bool {
+	for i := 0; ; i++ {
+		j := bytes.IndexByte(b[i:], '"')
+		if j < 0 {
+			break
+		}
+		i += j
+		v, ok := bytes.CutPrefix(b[i:], []byte(`"type":`))
+		if !ok {
+			continue
+		}
+		v, _ = bytes.CutPrefix(v, []byte(" "))
+		if bytes.HasPrefix(v, []byte(`"response.completed"`)) || bytes.HasPrefix(v, []byte(`"response.incomplete"`)) ||
+			bytes.HasPrefix(v, []byte(`"message_stop"`)) {
+			return true
 		}
 	}
-	h.tail = append(h.tail[:0], buf[max(len(buf)-32, 0):]...)
+	for i := 0; ; i++ {
+		j := bytes.IndexByte(b[i:], '\n')
+		if j < 0 {
+			return false
+		}
+		i += j
+		if v, ok := bytes.CutPrefix(b[i:], []byte("\nevent:")); ok {
+			v, _ = bytes.CutPrefix(v, []byte(" "))
+			if bytes.HasPrefix(v, []byte("message_stop")) {
+				return true
+			}
+		} else if v, ok := bytes.CutPrefix(b[i:], []byte("\ndata:")); ok {
+			v, _ = bytes.CutPrefix(v, []byte(" "))
+			if bytes.HasPrefix(v, []byte("[DONE]")) {
+				return true
+			}
+		}
+	}
 }
 
 // holdLongest is the longest a stream is held waiting for its first
@@ -4013,6 +4069,9 @@ func (h *holdWriter) scan() {
 		}
 		switch kind, status, msg := streamEvent(rest[:end]); kind {
 		case eventLead:
+			continue
+		case eventBlank:
+			h.spoke = true
 			continue
 		case eventBuffering:
 			h.buffered = true
@@ -4892,6 +4951,13 @@ const (
 	// nothing itself. The hold reads one only before anything was said
 	// (scan): such a reply answered nothing at all (#6712, emptyEnded)
 	eventEmptyEnd
+	// eventBlank is text that says nothing: a lone space or newline, as a
+	// relay's reply can begin with before it fails in its stream
+	// (aixjjxjfjffj on X). Held as a reply's frames are, so an error after
+	// it still fails the try and the next one is asked; it has said
+	// something all the same, so a reply that ends after it is no empty
+	// one (scan)
+	eventBlank
 )
 
 // emptyEnded is what a try whose reply ended with nothing in it at all —
@@ -5092,6 +5158,28 @@ func (p streamPart) said() bool {
 	return strings.Contains(p.Type, "call") || strings.Contains(p.Type, "tool") || strings.HasPrefix(p.Type, "mcp_")
 }
 
+// blankText is text that is there and says nothing: spaces, newlines.
+func blankText(s string) bool { return s != "" && strings.TrimSpace(s) == "" }
+
+// blank tells whether a part's text, all it says, is blank (blankText): a
+// text block or output_text part, or a message item of nothing else.
+func (p streamPart) blank() bool {
+	switch p.Type {
+	case "text", "output_text":
+		return blankText(p.Text)
+	case "message":
+		some := false
+		for _, c := range p.Content {
+			if c.Refusal != "" || c.Text != "" && !blankText(c.Text) {
+				return false
+			}
+			some = some || c.Text != ""
+		}
+		return some
+	}
+	return false
+}
+
 // streamEvent says what one server-sent event of a reply is, in any of the
 // protocols an agent speaks: the start of a reply, its content, or an
 // error — with the status that error stands for.
@@ -5225,6 +5313,15 @@ func eventOf(name string, data []byte) (kind, status int, msg string) {
 		(typ == "response.output_text.delta" || typ == "response.reasoning_summary_text.delta" || typ == "response.reasoning_text.delta") && string(v.Delta) == `""`,
 		(typ == "response.output_text.done" || typ == "response.reasoning_summary_text.done" || typ == "response.reasoning_text.done") && v.Text != nil && *v.Text == "":
 		return eventLead, 0, ""
+	// text that says nothing, before anything else was said: held as the
+	// frames are, for an error after it to fail the try (eventBlank)
+	case typ == "content_block_start" && v.ContentBlock.blank(),
+		typ == "content_block_delta" && anthropicDeltaBlank(v.Delta),
+		(typ == "response.output_item.added" || typ == "response.output_item.done") && v.Item.blank(),
+		(typ == "response.content_part.added" || typ == "response.content_part.done") && v.Part.blank(),
+		typ == "response.output_text.delta" && blankJSON(v.Delta),
+		typ == "response.output_text.done" && v.Text != nil && blankText(*v.Text):
+		return eventBlank, 0, ""
 	case typ == "message_delta":
 		var d struct {
 			StopReason  string          `json:"stop_reason"`
@@ -5260,7 +5357,7 @@ func eventOf(name string, data []byte) (kind, status int, msg string) {
 		if r, ok := filterReasons[v.PromptFeedback.BlockReason]; ok {
 			return refusal(r)
 		}
-		thinks := false
+		thinks, blank := false, false
 		for _, c := range *v.Candidates {
 			for _, p := range c.Content.Parts {
 				var part struct {
@@ -5271,9 +5368,16 @@ func eventOf(name string, data []byte) (kind, status int, msg string) {
 					thinks = true // its reasoning, said to nobody yet
 					continue
 				}
+				if json.Unmarshal(p, &part) == nil && blankText(part.Text) {
+					blank = true
+					continue
+				}
 				if json.Unmarshal(p, &part) != nil || part.Text != "" || !bodyHas(p, `"text"`) {
 					return eventContent, 0, "" // text, or a call
 				}
+			}
+			if blank && c.FinishReason != "" {
+				return eventContent, 0, "" // the reply's end, as it was
 			}
 			if r, ok := filterReasons[c.FinishReason]; ok {
 				return refusal(r)
@@ -5284,6 +5388,9 @@ func eventOf(name string, data []byte) (kind, status int, msg string) {
 			if c.FinishReason != "" {
 				return eventContent, 0, ""
 			}
+		}
+		if blank {
+			return eventBlank, 0, ""
 		}
 		if thinks {
 			return eventThinking, 0, ""
@@ -5312,10 +5419,14 @@ func eventOf(name string, data []byte) (kind, status int, msg string) {
 		return eventLead, 0, ""
 	case typ == "" && v.Choices != nil:
 		// a Chat chunk: the first says only who speaks
-		thinks := false
+		thinks, blank := false, false
 		for _, c := range *v.Choices {
 			for k, x := range c.Delta {
 				if k == "role" || x == nil || x == "" {
+					continue
+				}
+				if t, ok := x.(string); ok && k == "content" && blankText(t) {
+					blank = true
 					continue
 				}
 				if k != "reasoning_content" && k != "reasoning" {
@@ -5327,6 +5438,9 @@ func eventOf(name string, data []byte) (kind, status int, msg string) {
 				continue
 			}
 			if c.FinishReason != nil {
+				if blank && *c.FinishReason != "error" {
+					return eventContent, 0, "" // the reply's end, as it was
+				}
 				if r, ok := filterReasons[*c.FinishReason]; ok {
 					return refusal(r)
 				}
@@ -5343,6 +5457,9 @@ func eventOf(name string, data []byte) (kind, status int, msg string) {
 				}
 				return eventContent, 0, ""
 			}
+		}
+		if blank {
+			return eventBlank, 0, ""
 		}
 		if thinks {
 			return eventThinking, 0, ""
@@ -5414,6 +5531,22 @@ func anthropicDeltaSays(raw json.RawMessage) bool {
 		return false
 	}
 	return true
+}
+
+// anthropicDeltaBlank tells whether an Anthropic content_block_delta is
+// text that says nothing (blankText).
+func anthropicDeltaBlank(raw json.RawMessage) bool {
+	var d struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	}
+	return json.Unmarshal(raw, &d) == nil && d.Type == "text_delta" && blankText(d.Text)
+}
+
+// blankJSON tells whether raw is a JSON string of blank text (blankText).
+func blankJSON(raw json.RawMessage) bool {
+	var t string
+	return json.Unmarshal(raw, &t) == nil && blankText(t)
 }
 
 // errorCode is an error's code, or its type when it has none.
