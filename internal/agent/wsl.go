@@ -178,8 +178,12 @@ func (p place) gw() string {
 	return gateway.URL()
 }
 
-func (p place) v1() string       { return p.gw() + "/v1" }
-func (p place) codexURL() string { return p.gw() + gateway.CodexPath }
+func (p place) v1() string { return p.gw() + "/v1" }
+
+// codexURL is where Codex's built-in OpenAI provider reaches magpie: with
+// the local key first in the path while one is asked here (keyPathAt), as
+// it sends its ChatGPT sign-in as its bearer.
+func (p place) codexURL() string { return p.gw() + keyPathAt(p.gw()) + gateway.CodexPath }
 
 // host is the gateway's host as the agent reaches it.
 func (p place) host() string {
@@ -695,7 +699,7 @@ var wslKinds = []wslKind{
 	{id: "morph", name: "Mister Morph", dir: ".morph", in: morphIn,
 		restart: newNotice("{agent} in WSL {distro} uses this for new tasks in its Console — restart open morph chats to use it there.")},
 	// no bin: grok is also other tools' name, as on this machine
-	{id: "grok", name: "Grok Build", dir: ".grok", in: grokIn,
+	{id: "grok", name: "Grok Build CLI", dir: ".grok", in: grokIn,
 		restart: newNotice("{agent} in WSL {distro} reads its settings at start-up — restart open grok sessions to use this."),
 		asleep: func(key string) func(map[string]string) []Option {
 			if key != "model" {

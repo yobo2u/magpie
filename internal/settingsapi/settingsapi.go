@@ -450,6 +450,7 @@ func Merge(body []byte, cur settings.Settings, web bool) (settings.Settings, err
 	in.AllowIPs = cur.AllowIPs                   // set on its own (allowips)
 	in.MTLS = cur.MTLS                           // set on its own (mtls)
 	in.Tunnels = cur.Tunnels                     // set on its own (tunnels)
+	in.LocalKey = cur.LocalKey                   // set on its own (local-key)
 	in.HTTPS = cur.HTTPS                         // set on its own (https)
 	in.FetchPrivate = cur.FetchPrivate           // in settings.json only
 	in.RouterNote = cur.RouterNote               // set on its own (the Library's servers/hub-note)
@@ -467,6 +468,7 @@ func Merge(body []byte, cur settings.Settings, web bool) (settings.Settings, err
 	in.RequestArchiveMaxMB = cur.RequestArchiveMaxMB   // in settings.json only
 	in.RequestArchiveMB = cur.RequestArchiveMB         // in settings.json only
 	in.ClaudeRunsMost = cur.ClaudeRunsMost             // magpie claude-code runs, or settings.json (#2956)
+	in.ClaudeCodeNoDownload = cur.ClaudeCodeNoDownload // set on its own (claude-code-download)
 	in.GatewayConversations = cur.GatewayConversations // Sessions' explicit recording consent
 	in.RedactRules = cur.RedactRules                   // the masking rules, set on their own
 	in.RedactModel = cur.RedactModel                   // set on its own (privacy-model)
@@ -552,6 +554,7 @@ func Merge(body []byte, cur settings.Settings, web bool) (settings.Settings, err
 	in.CodexSuggestions = cur.CodexSuggestions   // and codex-suggestions
 	// and so is the model Codex's auto-review runs on (codex-auto-review)
 	in.CodexAutoReview = cur.CodexAutoReview
+	in.CodexImages = cur.CodexImages // set on its own (codex-images)
 	// and the models Codex's and Desktop's subagents are put on, set
 	// in their Agents rows
 	in.CodexSubagentModel = cur.CodexSubagentModel

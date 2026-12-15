@@ -15,6 +15,7 @@ import (
 
 	"github.com/charmbracelet/lipgloss"
 	"github.com/yetone/magpie/internal/agent"
+	"github.com/yetone/magpie/internal/claudecode"
 	"github.com/yetone/magpie/internal/plugin"
 	"github.com/yetone/magpie/internal/proc"
 	"github.com/yetone/magpie/internal/provider"
@@ -251,6 +252,13 @@ func accountsCmd(args []string) error {
 			return err
 		}
 		provider.NoteReordered(id)
+		// first now, so first for requests through magpie too: Smart
+		// would keep them on the account renewing soonest (dugujie62)
+		if moved, err := provider.MadeFirst(id); err != nil {
+			return err
+		} else if moved {
+			fmt.Println(muted.Render("routing for " + id + " is now In order, so requests through magpie go to " + who + " first"))
+		}
 		if p, err := provider.Find(id); err == nil && id == provider.PluginID(provider.AgyCLIID) && p.SwitchOnly {
 			fmt.Println(green.Render("✓"), "agy is now signed in as", who, muted.Render("· the Antigravity app takes it when it starts again"))
 			return nil
@@ -673,7 +681,7 @@ func addAccount(agentID string) error {
 	if _, plug := provider.PluginOf(agentID); plug || provider.PluginServes(agentID) {
 		return pluginLogin(context.Background(), agentID, "")
 	}
-	if p, _ := claudeCode.downloaded(); agentID == "claude" && runtime.GOOS != "windows" && claudeCode.own() == "" && p == "" {
+	if p, _ := claudeCode.downloaded(); agentID == "claude" && runtime.GOOS != "windows" && claudeCode.own() == "" && p == "" && !claudecode.DownloadOff() {
 		// a server or container: the sign-in runs Claude Code, which it
 		// has none of; downloading it is offered, and asked (Jorben).
 		// Not on Windows, where one in WSL may be the one signed in with.

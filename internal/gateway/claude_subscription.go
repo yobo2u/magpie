@@ -871,18 +871,23 @@ type claudeCLI struct {
 	wsl  *wslrun.Tool
 }
 
-// claudeFind is claudecode.Find, a var so tests can keep their lookup from
-// comparing a machine's Claude Code with their stand-ins.
-var claudeFind = claudecode.Find
+// claudeFind is claudecode.ForRuns, a var so tests can keep their lookup
+// from comparing a machine's Claude Code with their stand-ins.
+var claudeFind = claudecode.ForRuns
 
 // claudeBinary is this machine's Claude Code, or the one magpie downloaded
-// for it (claudecode.Find), else one in WSL.
+// for it (claudecode.ForRuns: in place of the machine's own when that one
+// loads no tap, which the replies' stream and auto mode's review come
+// through), else one in WSL.
 func claudeBinary() (claudeCLI, error) {
 	if p := claudeFind(); p != "" {
 		return claudeCLI{path: p}, nil
 	}
 	if t, ok := wslrun.Find("claude"); ok {
 		return claudeCLI{wsl: &t}, nil
+	}
+	if claudecode.DownloadOff() {
+		return claudeCLI{}, errors.New("Claude Code is not installed; " + claudecode.Hint())
 	}
 	return claudeCLI{}, errors.New("Claude Code is not installed; install it and run `claude auth login`, " + claudecode.InstallHint)
 }
@@ -914,6 +919,10 @@ func claudeToRun() (claudeCLI, error) {
 		return binary, nil
 	}
 	switch fetching, ferr := fetchClaudeCode(); {
+	case errors.Is(ferr, claudecode.ErrDownloadOff):
+		// the user turned magpie's download off (Alex on Discord): say
+		// how to install it, nothing downloaded
+		return claudeCLI{}, &claudeMissing{errors.New(claudeMissingSaid + ": " + claudecode.Hint())}
 	case fetching:
 		return claudeCLI{}, &claudeMissing{errors.New(claudeMissingSaid + ": magpie is downloading Anthropic's build of it, about 240 MB; try again in a minute or two")}
 	case ferr != nil:
@@ -5262,6 +5271,7 @@ func (r *subscriptionRun) readOutput(rd io.Reader) {
 	// back, while Claude Code went on to answer (Chixi_Fang on X). Only a
 	// refusal still standing at the turn's result ends the reply as one.
 	refused := false          // a refusal Claude Code may go on from
+	syntheticRefusal := false // a <synthetic> assistant error carrying stop_reason "refusal"
 	var refusedDetails []byte // its stop_details, told only if it stands
 	replyModel := ""          // the model the reply began with
 	// what the messages before cost, as each message's usage counts only
@@ -5444,7 +5454,7 @@ func (r *subscriptionRun) readOutput(rd io.Reader) {
 		rest, ok := strings.CutPrefix(name, bridgeMCPPrefix)
 		r.mu.Lock()
 		called := name
-		name = declaredName(r.names, rest)
+		name = resolveBridgeTool(r.names, r.tools, rest)
 		search := r.search != nil && name == r.searchName || r.fetchNames[name] ||
 			r.answerName != "" && name == r.answerName ||
 			r.advice != nil && name == advisorTool
@@ -5483,7 +5493,7 @@ func (r *subscriptionRun) readOutput(rd io.Reader) {
 	begin := func(id, model string, u cliUsage) {
 		own, theirs, stopped, shown = map[int]bool{}, false, false, false
 		if inside || cut {
-			inside, cut, refused, refusedDetails = false, false, false, nil
+			inside, cut, refused, syntheticRefusal, refusedDetails = false, false, false, false, nil
 			before, this = before.plus(this, false), Usage{}
 			// Claude Code's fallback model answering: a reply told
 			// whole names it; a stream named its model as it began
@@ -5648,9 +5658,10 @@ func (r *subscriptionRun) readOutput(rd io.Reader) {
 	}
 	line := func(b []byte) {
 		var envelope struct {
-			Type    string `json:"type"`
-			Subtype string `json:"subtype"`
-			IsError bool   `json:"is_error"`
+			Type       string `json:"type"`
+			Subtype    string `json:"subtype"`
+			IsError    bool   `json:"is_error"`
+			StopReason string `json:"stop_reason"`
 			// Claude Code's session, on its init message
 			SessionID string `json:"session_id"`
 			Result    string `json:"result"`
@@ -5849,8 +5860,8 @@ func (r *subscriptionRun) readOutput(rd io.Reader) {
 			// a reply going on past a message that showed the client no
 			// call (end) whose turn ended with no message after it
 			goingOn := !r.schema && inside && !refused
-			standing := refused
-			inside, refused = false, false
+			standing, synthRefused := refused, syntheticRefusal
+			inside, refused, syntheticRefusal = false, false, false
 			switch {
 			case standing && envelope.APIErrorStatus == 0:
 				// nothing came after the refusal: with no model left to
@@ -5884,7 +5895,21 @@ func (r *subscriptionRun) readOutput(rd io.Reader) {
 						provider.NoteClaudeSignInFailure(user, r.loginVersion, text)
 					}
 				}
-				r.emit(Event{Kind: KError, Text: text, Status: envelope.APIErrorStatus, Code: errKind, RequestID: reqID, Resets: refusedTill})
+				status, code := envelope.APIErrorStatus, errKind
+				if anthropicSafeguardsText(text) {
+					if status == 0 {
+						status = refusedStatus
+					}
+					code = "safeguards"
+				} else if synthRefused || envelope.StopReason == "refusal" {
+					if status == 0 {
+						status = refusedStatus
+					}
+					if code == "" || code == "invalid_request" {
+						code = "refusal"
+					}
+				}
+				r.emit(Event{Kind: KError, Text: text, Status: status, Code: code, RequestID: reqID, Resets: refusedTill})
 				r.endSegment()
 			case cut:
 				failed("and Claude Code ended the turn without asking again")
@@ -5907,6 +5932,9 @@ func (r *subscriptionRun) readOutput(rd io.Reader) {
 			return
 		}
 		if envelope.Type == "assistant" && whole.Model == "<synthetic>" {
+			if whole.StopReason == "refusal" {
+				syntheticRefusal = true
+			}
 			for _, c := range whole.Content {
 				if c.Type == "text" && strings.TrimSpace(c.Text) != "" {
 					aside = strings.TrimSpace(c.Text)
@@ -7067,6 +7095,25 @@ func declaredName(names map[string]string, name string) string {
 	return name
 }
 
+// resolveBridgeTool maps a bridge-stripped tool name rest back to the
+// caller's declared tool name. Beyond declaredName, if the run's model
+// dropped the middle "mcp__" from a client MCP tool and called
+// mcp__tools__<server>__<tool> while the client offered mcp__<server>__<tool>
+// (and not bare <server>__<tool>), recover that declared tool (#10312).
+func resolveBridgeTool(names map[string]string, tools map[string]bool, rest string) string {
+	name := declaredName(names, rest)
+	if name == rest && tools != nil && !tools[rest] && bridgeServerTool(rest) {
+		mcp := "mcp__" + rest
+		if tools[mcp] {
+			return mcp
+		}
+		if orig := declaredName(names, mcp); orig != mcp && tools[orig] {
+			return orig
+		}
+	}
+	return name
+}
+
 // bridgeServerTool says whether rest, a name the run's agent called with
 // bridgeMCPPrefix cut off, is a tool of a client MCP server sharing
 // bridgeMCPServer's name: <server>__<tool>. Claude Code's built-ins
@@ -8042,7 +8089,7 @@ func (b *subscriptionBridge) mcpCall(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	run.mu.Lock()
-	call.Name = declaredName(run.names, call.Name)
+	call.Name = resolveBridgeTool(run.names, run.tools, call.Name)
 	search, searchName, answerName := run.search, run.searchName, run.answerName
 	fetch, ownFetch, fetchFor := run.fetch, run.fetchNames[call.Name], run.fetchFor
 	advice, asker := run.advice, run.asker
@@ -9439,6 +9486,12 @@ func bridgeFailed(name, msg string, status int) (int, string) {
 		// it again; the account's own refusal, read as restricted
 		// (claudeAccountOff)
 		return http.StatusForbidden, msg
+	case name == "Claude Code" && anthropicSafeguardsText(msg):
+		// Anthropic's safeguards/AUP refusal told by Claude Code with
+		// api_error_status 0 (#10216, oranguice): as a 502 it was retried
+		// in place seven times on the same account and sent across every
+		// other Claude channel in the group
+		return refusedStatus, msg
 	case unpastedSaid(name, msg):
 		// the same message fails the same way on every account and on
 		// every try: a 502 was asked again and again (ok123now on X)

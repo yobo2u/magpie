@@ -291,6 +291,19 @@ func resync(why string) {
 	}()
 }
 
+// KeyHereChanged gives what the Library wrote with the gateway's key the
+// one it is now, once a key is asked of this computer's apps or no longer
+// is (gateway.KeyHere): billion-context's recipe (RekeyBili), and every
+// agent's servers through the gateway, the hub's entries and Codex's
+// (Sync).
+func KeyHereChanged() error {
+	err := RekeyBili()
+	if _, e := Sync(); e != nil {
+		err = errors.Join(err, e)
+	}
+	return err
+}
+
 func Sync() (*Result, error) {
 	// a plugin's tools, a server of their own (plugin_tools.go)
 	if _, err := adoptPluginTools(); err != nil {
@@ -1449,8 +1462,10 @@ func (r reach) takes(a string, s *Server) bool {
 func RemoveServer(name string) (*Result, error) {
 	res, err := changeMCP(func(l *Library) error { return removeServer(l, name) })
 	if err == nil {
-		// its sign-in goes with it
+		// its sign-in goes with it, and when it was first seen: one added
+		// again by the name is new (mcp_unused.go)
 		_ = mcpauth.Forget(name)
+		forgetSeen(name)
 	}
 	return res, err
 }
@@ -1485,6 +1500,7 @@ func RemoveServers(names []string) (*Result, error) {
 		for _, name := range gone {
 			_ = mcpauth.Forget(name)
 		}
+		forgetSeen(gone...)
 	}
 	if res != nil {
 		res.Unremoved = failed

@@ -94,6 +94,8 @@ func (s *Server) codexBackend(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodGet && rest == "/models":
 		s.codexModels(w, r)
 		return
+	case r.Method == http.MethodPost && (rest == "/images/generations" || rest == "/images/edits") && s.codexDrawsWhereSet(w, r, rest, body):
+		return
 	case r.Method == http.MethodPost && (rest == "/images/generations" || rest == "/images/edits") && s.codexDrawsOnPool(w, r, rest, body):
 		return
 	case r.Method == http.MethodPost && rest == AlphaSearchPath:
@@ -181,7 +183,12 @@ func (s *Server) codexBackend(w http.ResponseWriter, r *http.Request) {
 			// Codex's own through its sign-in too (codexSubagentPick)
 			if !strings.Contains(model, "/") || provider.CodexSubagentModel() == provider.CodexSubagentLead {
 				pick := s.codexSubagentPick(r, agentOf(r), kind, model, body, true)
-				if to := s.codexFollowTo(r, agentOf(r), kind, model, body); to != "" {
+				if to, why := s.codexFollowTo(r, agentOf(r), kind, model, body); to != "" {
+					// the model asked for kept for the trace, with why it
+					// went on the conversation's instead (serve)
+					if why != "" {
+						r = withMemoryMoved(r, model, why)
+					}
 					body, model = withModel(body, to), to
 				}
 				r = withSubagentPick(r, pick)
@@ -4088,11 +4095,12 @@ var keepsSeal = map[string]bool{`"reasoning"`: true, `"compaction"`: true, `"com
 // as the system ones they are (developerItemsAsSystem) — Codex's own turns
 // keep the role, which a relay may be checking them by (#350, #1758).
 // A relay that checks it is Codex's turned the lot away ("invalid codex
-// request", #292), and Copilot the include (echo_ts). OpenAI's API and the
-// ChatGPT backend get it as it came; so does anything else, byte for byte,
-// when none of them is in it.
+// request", #292), and Copilot the include (echo_ts). OpenAI's API, the
+// ChatGPT backend and another magpie (for non-compaction turns: the remote
+// magpie runs forVendor against its own upstream, #10256) get it as it came;
+// so does anything else, byte for byte, when none of them is in it.
 func forVendor(p provider.Provider, body []byte, compaction bool) []byte {
-	if p.Account != nil && p.Account.Agent == "codex" || strings.HasSuffix(p.VendorHost(), "openai.com") {
+	if p.Account != nil && p.Account.Agent == "codex" || strings.HasSuffix(p.VendorHost(), "openai.com") || !compaction && p.IsRemoteMagpie() {
 		return body
 	}
 	if compaction {
@@ -4704,7 +4712,7 @@ func inputKindRefused(rec *recorder, err error) bool {
 	return inputKindWords.Match(rec.body.Bytes())
 }
 
-var inputKindWords = lazyre.New(`(?i)unsupported[ _]input[ _]item|unknown item type|invalid value:\s*'[^']+'\.?\s*supported values are:\s*(?:'[^']+'\s*,\s*)*(?:and\s+)?'message'`)
+var inputKindWords = lazyre.New(`(?i)unsupported[ _]input[ _]item|unknown item type|input items? of type\s+['"][^'"]+['"]\s+(?:is|are)\s+not supported|invalid value:\s*'[^']+'\.?\s*supported values are:\s*(?:'[^']+'\s*,\s*)*(?:and\s+)?'message'`)
 
 // compactFailure names who answered a summary request with a failure — the
 // provider, the model and the provider's base URL — and what it said.

@@ -48,6 +48,26 @@ in one process take turns (`claudecode.installing`), one whose version
 is already in place takes it as it is, and each process writes its own
 `claude.part-<pid>`, which `prune` leaves alone.
 
+With "Download Claude Code automatically" off (Alex on Discord: a
+desktop install should download nothing and leave nothing behind), magpie
+downloads no Claude Code. It is on by default; the switch sits in the
+Claude subscription's Advanced (`claudeDlField` in `claudeapart.js`,
+`POST /api/settings/claude-code-download`) and in `magpie claude-code auto
+on|off`, and is kept per computer as settings.json's
+`claudeCodeNoDownload` (`settings.ClaudeCodeDownloadOff`; a settings file
+that can't be read counts as off). Off, `claudecode.Find` returns the
+user's own `claude` only, not a download kept from before; `install`
+refuses with `claudecode.ErrDownloadOff` (asked again before the rename,
+so a download under way when it was turned off isn't put in place);
+`KeepCurrent` looks for nothing; `FetchClaudeCode` and the sign-in's
+`missingCLI` start none. A run with no Claude Code is answered 503 with
+"Claude Code is not installed" and the official install command
+(`claudecode.Hint`, `InstallCommand`), routed like the download's 503, and
+a sign-in fails at once with the same command. Turned off with a download
+kept (`claudeCodeKept`), the switch offers "Delete downloaded Claude Code"
+(`POST /api/claude-code/remove`, `claudecode.Remove`), which removes
+`<cache>/claude-code` only, never a `claude` the user installed.
+
 With Claude's accounts kept apart from Claude Code (`provider.ClaudeIsolated`,
 #9811), no run is in the user's own `~/.claude`: every account, the first
 in the order too, is run in its own `claude-accounts/<hash>` config
@@ -74,7 +94,22 @@ downloaded once, and `Downloaded` passes over a listed version while one
 that loads the tap is there. A later release that loads it again is
 taken as before. A probe that couldn't run, or took over 30s, changes
 nothing. The machine's own Claude Code is not held back: it updates
-itself, and one on 2.1.339 or later still tells replies whole (#9445).
+itself, and one on 2.1.339 or later loads no tap (#9445). The runs
+don't start it then (`claudecode.ForRuns`, `claudeFind`): when its
+version, read where it is installed without running it, is newer than
+`lastLoading` and the probe finds it doesn't load the tap, the version
+is listed and the runs start magpie's download, while that one loads
+it; `KeepCurrent` downloads `lastLoading` for such a machine with none
+downloaded (`keepFor`). Without the tap, auto mode's review never came
+back: Anthropic answers it in the stream's `message_delta`
+(`safeguard_results`), the transcript's message doesn't carry it, and
+Claude Code as the client, finding a reply with none, turned the
+server's check off for the session ("Auto mode server: Disabled (no
+result came back)", 時壹 on Discord; `TestClaudeTUIRealSafeguardResults`
+with a real 2.1.337 and 2.1.347). The user's own interactive Claude Code
+and the sign-in still run `Find`'s. With the download off, or an own
+build whose version can't be read, the own one still runs, and replies
+come whole with no review (Claude Code then classifies locally).
 
 When the machine has more than one `claude` (`proc.FindTools`: every
 folder of PATH, then where installers put it), `claudecode.Own` runs the
@@ -110,7 +145,7 @@ FrierenF on Discord). A run as anyone else has its env as before. Only the
 bridge's run gets it; the warm-up and `/usage` runs don't skip
 permissions.
 
-When **Settings › Models › Web search › Advanced › Fetch pages in search
+When **Settings › Models › Advanced › Fetch pages in search
 turns** (`settings.SearchFetch`, `POST /api/settings/search-fetch`, off by
 default) is enabled, a Claude Code search turn whose client offered no
 URL-fetching tool of its own (`clientOffersFetch`, hosted server-side
