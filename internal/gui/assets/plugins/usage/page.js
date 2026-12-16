@@ -3136,7 +3136,8 @@ function ledDetail(r) {
   // from the cache is told from one that missed it, whose input is the
   // whole of it, where the row's cache columns are out of sight (#1839).
   // In leaves the cache out, as Anthropic counts it.
-  if (r.in || r.out || r.cache_read || r.cache_write || !ledFailed_(r)) {
+  if (r.usage_unknown) add("Tokens", t("The reply didn't say how many tokens it used"), "led-tokens");
+  else if (r.in || r.out || r.cache_read || r.cache_write || !ledFailed_(r)) {
     add("Tokens", t("{i} in · {o} out · {r} cache read · {w} cache creation", { i: ledNum(r.in || 0), o: ledNum(r.out || 0), r: ledNum(r.cache_read || 0), w: ledNum(r.cache_write || 0) }) + cacheTTLs(r, ledNum) + (r.cache_unknown ? " · " + t("The vendor doesn't count the cache") : ""), "led-tokens");
   }
   if (r.priced) add("Cost", fmtCost({ cost: r.cost, unpriced: 0 }, r.provider));
@@ -3846,10 +3847,13 @@ async function ledFlowTick() {
   try { x = await api("usage/traffic"); } catch { x = null; } finally { ledFlow.reading = false; }
   if (!ledFlow.timer) return;
   if (!(x?.up >= 0 && x?.down >= 0)) { ledFlow.samples = []; return ledFlowShow(""); }
-  const now = performance.now(), ss = ledFlow.samples;
+  // Measure between counter reads, including when the replies arrive unevenly
+  const stamped = Number.isFinite(x.sampled_ms);
+  const now = stamped ? x.sampled_ms : performance.now(), ss = ledFlow.samples;
+  if (ss.length && (ss.at(-1).stamped !== stamped || now <= ss.at(-1).at)) ss.length = 0;
   // a gateway started again counts from 0: what came before is gone
   if (ss.length && (x.up < ss.at(-1).up || x.down < ss.at(-1).down)) ss.length = 0;
-  ss.push({ at: now, up: x.up, down: x.down });
+  ss.push({ at: now, stamped, up: x.up, down: x.down });
   while (ss.length > 2 && now - ss[1].at >= LED_FLOW_SPAN) ss.shift();
   const a = ss[0], dt = (now - a.at) / 1000;
   const up = dt > 0 ? (x.up - a.up) / dt : 0, down = dt > 0 ? (x.down - a.down) / dt : 0;
@@ -4957,16 +4961,19 @@ function renderLedger() {
     // Settings › Usage › In without cache keeps it the vendor's in
     // everywhere, as it was before (JonahFu on X)
     const cachedIn = r.cache_unknown || uncachedIn ? 0 : (r.cache_read || 0) + (r.cache_write || 0);
-    if (cachedIn > 0) {
+    // a reply that counted nothing used tokens we don't know of, not none (#6060)
+    const unknownUse = r.usage_unknown ? t("The reply didn't say how many tokens it used") : "";
+    if (unknownUse) for (let i = 0; i < 2; i++) td("—", "n faint", unknownUse);
+    else if (cachedIn > 0) {
       const whole = (r.in || 0) + cachedIn;
       // the whole is drawn from data-all (app.css), so the cell's text
       // stays the vendor's in, as every other count's does
       const c = td(el("span", "in-own", fmtN(r.in || 0)), "n in-split", tipOf(ledNum(r.in || 0), t("Prompt {all}: {in} new · {read} cache read · {write} cache write", { all: ledNum(whole), in: ledNum(r.in || 0), read: ledNum(r.cache_read || 0), write: ledNum(r.cache_write || 0) })));
       c.dataset.all = fmtN(whole);
     } else td(fmtN(r.in || 0), "n", exactN(r.in));
-    td(fmtN(r.out || 0), "n", tipOf(exactN(r.out), r.reasoning ? t("{n} reasoning, inside output", { n: ledNum(r.reasoning) }) : ""));
+    if (!unknownUse) td(fmtN(r.out || 0), "n", tipOf(exactN(r.out), r.reasoning ? t("{n} reasoning, inside output", { n: ledNum(r.reasoning) }) : ""));
     // a vendor that counts no cache wrote and read none we know of, not 0 (#3464)
-    if (r.cache_unknown) for (let i = 0; i < 2; i++) td("—", "n faint", t("The vendor doesn't count the cache"));
+    if (r.cache_unknown || unknownUse) for (let i = 0; i < 2; i++) td("—", "n faint", unknownUse || t("The vendor doesn't count the cache"));
     else {
       td(fmtN(r.cache_write || 0), "n" + (r.cache_write ? "" : " faint"), tipOf(exactN(r.cache_write), cacheTTLs(r, ledNum).replace(/^ · /, "")));
       td(fmtN(r.cache_read || 0), "n" + (r.cache_read ? "" : " faint"), exactN(r.cache_read));
