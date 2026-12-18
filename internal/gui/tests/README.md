@@ -1370,6 +1370,28 @@ subscription still opens its card until the panel is put away, and the Usage
 page keeps the hidden card in the same order. It runs in English, Chinese,
 Japanese and German on Chromium and WebKit, with a mocked API.
 
+`usage-drag-long.test.cjs` gives the Usage page a provider with a long
+unbroken name and forty windows, a card taller than the window (kokodayoxie
+on X). Nothing runs out of a card or the page sideways, the name ends in an
+ellipsis with the whole of it in its tooltip, and held at the view's foot
+the card scrolls the page to its end and stops there, then back to the top.
+The long card and its neighbours, dragged up and down past each other with
+the edge carrying them, land in the slot shown and leave the rest where
+they were shown, with the page where they were let go. A Remote magpie's long provider box, and the panel's
+Allowances rows when arranged, stop at the edge too. Chromium and WebKit,
+every language, at 1100px and 420px; `MAGPIE_ASSETS` runs it on older
+assets, and `BROWSER`, `LANGS` and `WIDTHS` narrow a run.
+
+`usage-order-sticks.test.cjs` checks that a Usage card dragged to a new
+place stays there (义博Bioinfo on Discord: the cards jumped back). A card
+dragged while the window's state read, asked as it came to the front, is
+on its way stays where it was let go when that older read comes in and
+the page is drawn again. The card made for a provider another is merged
+into (Merge into…) lands where it was let go, dragged up and down, and
+stays there drawn again and opened anew. Chromium and WebKit, every
+language, at 1100px and 420px; `MAGPIE_ASSETS` runs it on older assets,
+and `BROWSER`, `LANGS` and `WIDTHS` narrow a run.
+
 `TestTrayCellClickReleasedPanel` (darwin, cgo, GUI) runs a separate AppKit
 process with an isolated config and a minimal page: a quota click recreates
 the released panel, queued ExecJS selects the account once Wails is ready,
@@ -1646,18 +1668,15 @@ drawn with no page error. It cannot run an old engine, so syntax is judged
 by the parse, not by running it.
 
 `add-button.test.cjs` keeps the Providers page's "Add provider" filled in the
-theme accent at the view's foot over a long list, at the top and at the end
-alike; one click with the list scrolled to its end opens the sheet below the
-list and takes the view down to it (in WebKit too), with only the sheet's
-search in view rather than stacking two search boxes; the button steps aside
-while the sheet's head is in sight and, scrolled back up, takes the view to
-the sheet again; a dialog opened and closed over the page keeps every logo
-it drew rather than making them afresh; the sheet closed by its Close, twice
-over, or by Escape leaves no blank under the list, the focus back on "Add
-provider" (#433 made it a dialog over the list for that blank; it unrolls
-under the list again, the editor being the only layer over the page); and a
-new partner's dot shows in the button's own text colour; in both engines,
-English and Chinese, wide, app-sized and narrow.
+theme accent at the top-right of `#pvHead`; clicking it swaps the page in
+place (`.pv-adding`) to `#addSheet` with a "Back to added" button (`#pvBack`)
+at the leading edge so only one search box is ever on screen; a 0-match list
+search carries into the catalog search; opening and closing an editor keeps
+every logo intact; returning via `#pvBack` or Escape restores the list's
+saved scroll position and focuses "Add provider" with no blank room left;
+first use and removing the last provider open Add mode cleanly without a back
+button; and a new partner's dot shows in the button's text colour; in both
+engines, English and Chinese, wide, app-sized and narrow.
 
 `provider-back.test.cjs` is the way back from what opens under Providers
 (chen on Discord): beside the sidebar the header's path names the Add sheet
@@ -3544,6 +3563,26 @@ at, and has to hold the wheel; one that doesn't is named by file and
 selector. With the engine made to lack overscroll-behavior (Safari 15),
 compat.js still keeps Requests' list's wheel. Chromium and WebKit.
 
+## The sidebar's icons play on hover
+
+`nav-motion.test.cjs` checks the icons' motion (the owner, 12-18: an icon
+acts out what it means). With no browser: every part class an icon in
+`index.html` or `NAV_SUB_IC` names has a rule in navmotion.css, each
+keyframe it names is there, nothing runs past 450ms with its delay, and
+nothing eases in. In the browser, on Library, Usage, Plugins and Settings:
+each page's row, each sub-list row and Settings' gear plays as the pointer
+comes onto it, and comes to rest after (no `.nav-play`, no part moved, a
+part shown only in play hidden, a drawn line whole); moving about inside a
+row plays it once, coming back plays it again; Agents is a bot, not a
+prompt. With the system's reduced motion, and with Settings' Reduce motion
+turned on before the motion loads and after, nothing plays. Every language,
+Chromium and WebKit; `MAGPIE_ASSETS` selects older assets to see it fail,
+`BROWSER` and `LANGS` narrow a run.
+
+```sh
+node --test internal/gui/tests/nav-motion.test.cjs
+```
+
 ## A page's first load has a minute
 
 `nav-timeout.test.cjs` reads every GUI test file, with no browser: a page
@@ -3835,3 +3874,38 @@ Instructions markets (gandli on X): a card's Import whose text warns opens
 its sheet with the findings and imports nothing, Import there takes it, a
 clean card's sheet has none and its Import goes on as before, in Chromium
 and WebKit, every language, 420 wide.
+
+`account-find.test.cjs` checks a subscription with 400 ChatGPT accounts
+(zaizai on Discord). Its editor's Accounts box has a search by email or
+given name, and a plan menu that is the app's own (no `<select>`) with
+each plan's count. Select sits in the same bar. The search narrows the
+rows, says when nothing matches, and Escape clears it with the editor
+left open. The Resets, Warm up and Proxy lists are folded under their
+count, narrowed by the same search, and a click opens them without
+moving the editor. Eight accounts get neither the search nor the folds;
+nine get the folds only. Runs in every language at 420px, and in English
+and Chinese at 1100px too, on Chromium and WebKit; `BROWSER` narrows a run
+and `ARTIFACT_DIR` keeps a Chinese screenshot.
+
+`account-proxy-select.test.cjs` gives one proxy to several accounts of a
+subscription with 12. Select at the folded proxy lines opens them with a
+tick on each, without moving the editor, and one line with Apply for the
+ticked. Applied lines keep their tick, an account left unticked keeps its
+own, and Select all takes only the accounts the search leaves. Save posts
+each account's proxy and never the Select line's, after Done and with the
+Select still open. Runs in every language at 420px and in English at
+1100px, on Chromium and WebKit.
+
+`seg-track-dark-accent.test.cjs` checks the segmented strips' track with an
+accent picked (CNYellowMaster on X: Sessions' agent tabs sat on a pale grey
+strip in the dark theme). With teal and the reporter's six agents, it reads
+Sessions' agent tabs and the Agents manager's `.am-seg` and `.am-by`, each
+background laid over the page: in the dark theme the track is as dark as the
+page, in the light one light, and unselected and hovered options read at
+4.5:1 on it. At 360px the menu button stands in for the tabs and fits. Runs in
+every language, dark and light, on Chromium and WebKit; `BROWSER`, `THEME` and
+`LANGS` narrow a run and `ARTIFACT_DIR` keeps screenshots:
+
+```sh
+node --test internal/gui/tests/seg-track-dark-accent.test.cjs
+```
