@@ -5,7 +5,9 @@
 // of sight show in the title bar's empty right, left of its buttons, where
 // Settings' search is; scrolled back they are in their row again. They are
 // the same nodes, so there is one search: what was typed and the focus go
-// with it. A narrow window has no room in its bar, so the sheet's head is
+// with it. Close goes up with them, last (chen on Discord: scrolled down
+// the sheet, there was no Close at the top), and closes the sheet from
+// there. A narrow window has no room in its bar, so the sheet's head is
 // held at the top of the page while the sheet is under it. The page is
 // scrolled with the wheel, as a reader does (the app puts back any other
 // scroll), and nothing scrolls on a click. Every language, both engines,
@@ -16,7 +18,7 @@ const path = require("node:path");
 const { test } = require("node:test");
 const { chromium, webkit } = require("playwright");
 
-const assets = path.resolve(__dirname, "../assets");
+const assets = path.resolve(process.env.MAGPIE_ASSETS || path.join(__dirname, "../assets"));
 
 const preset = (id, name, kind) => ({ id, name, icon: "openai", kind, chat: `https://api.${id}.example.com/v1`, added: false });
 // enough rows that the sheet runs far past the window
@@ -43,13 +45,15 @@ function server(lang) {
   };
 }
 
-// a wheel step over the view, landed before the next look
+// a wheel step over the view, landed before the next look; a loaded
+// WebKit can take seconds to land one, so a step is given 5s before it
+// counts as the end (#10643)
 async function wheel(page, dy) {
   const was = await page.evaluate(() => document.getElementById("view-providers").scrollTop);
   const v = await page.locator("#view-providers").boundingBox();
   await page.mouse.move(v.x + v.width / 2, v.y + v.height / 2);
   await page.mouse.wheel(0, dy);
-  return page.waitForFunction((was) => document.getElementById("view-providers").scrollTop !== was, was, { timeout: 1000 }).then(() => true, () => false);
+  return page.waitForFunction((was) => document.getElementById("view-providers").scrollTop !== was, was, { timeout: 5000 }).then(() => true, () => false);
 }
 
 // where the tools are: in the title bar, or in the sheet's head
@@ -64,9 +68,17 @@ const where = (page) => page.evaluate(() => {
     tools: g && r(g), find: f, head: head && r(head), view: r(view), top: r(document.querySelector(".top")),
     actions: r(document.querySelector(".actions")), crumb: r(document.getElementById("crumb")),
     clear: !!hit && (hit === find || find.contains(hit)), scroll: view.scrollTop,
+    close: (() => { const x = document.querySelector("#addSheet [data-back]"); return x && { ...r(x).toJSON(), last: x === head?.lastElementChild }; })(),
     focused: document.activeElement === find, value: find?.value,
   };
 });
+
+// the tools' state settled: in the bar or not (app.css .afloat), and
+// two frames for any scroll a change sets off
+const settled = async (page, up) => {
+  await page.waitForFunction((up) => !!document.querySelector("#addSheet .add-tools.afloat") === up, up, { timeout: 15000 });
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+};
 
 const shown = (page) => page.locator("#addSheet .tile .n").evaluateAll((ns) => ns.filter((n) => n.getClientRects().length).map((n) => n.textContent));
 
@@ -80,7 +92,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         await t.test(`${lang} ${width}px`, async () => {
           const context = await browser.newContext({ viewport: { width, height: 700 } });
           const page = await context.newPage();
-          page.setDefaultTimeout(8000);
+          page.setDefaultTimeout(15000); // room for the boot on a loaded machine (#9917)
           page.setDefaultNavigationTimeout(60000);
           const errors = [];
           page.on("pageerror", (e) => errors.push(e.message));
@@ -112,7 +124,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
             if (h < 0) break;
             if (!(await wheel(page, 100))) break;
           }
-          await page.waitForTimeout(250);
+          await settled(page, side);
           w = await where(page);
           assert.equal(w.finds, 1, "one search");
           if (side) {
@@ -120,11 +132,13 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
             assert(w.find.top >= w.top.top - 1 && w.find.bottom <= w.top.bottom + 1, "in the title bar: " + JSON.stringify([w.find, w.top]));
             assert(w.tools.right <= w.actions.left + 0.5, "left of the bar's buttons: " + JSON.stringify([w.tools, w.actions]));
             assert(w.tools.left >= w.crumb.left, "right of where the reader is");
-            // Custom provider and Import… with it (the two with a title);
-            // Close stays in the sheet
+            // Custom provider and Import… with it (the two with a title),
+            // and Close, last
             const bs = await page.locator("#addSheet .row-head button[title]").evaluateAll((es) => es.map((e) => e.getBoundingClientRect().toJSON()));
             assert.equal(bs.length, 2);
             for (const b of bs) assert(b.top >= w.top.top - 1 && b.bottom <= w.top.bottom + 1, "Custom provider and Import… in the bar too: " + JSON.stringify(b));
+            assert(w.close && w.close.top >= w.top.top - 1 && w.close.bottom <= w.top.bottom + 1, "Close in the bar too: " + JSON.stringify([w.close, w.top]));
+            assert(w.close.left >= Math.max(...bs.map((b) => b.right)) && w.close.right <= w.actions.left + 0.5, "Close last, left of the bar's buttons: " + JSON.stringify([w.close, bs, w.actions]));
           } else {
             assert(!w.afloat, "no room in a narrow bar");
             assert(Math.abs(w.head.top - w.view.top) <= 4, "the head held at the page's top: " + JSON.stringify([w.head, w.view]));
@@ -134,12 +148,16 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
           // a click on it moves nothing, and typing there finds
           const before = w.scroll;
           await sheet.locator(".find").click();
-          await page.waitForTimeout(150);
+          await page.waitForFunction(() => document.activeElement === document.querySelector("#addSheet .find"), null, { timeout: 15000 });
+          await settled(page, side);
           w = await where(page);
           assert.equal(w.scroll, before, "nothing scrolled on the click");
           assert(w.focused, "the search has the focus");
           await page.keyboard.type("Relay 2");
-          await page.waitForTimeout(250);
+          await page.waitForFunction(() => {
+            const ns = [...document.querySelectorAll("#addSheet .tile .n")].filter((n) => n.getClientRects().length);
+            return ns.length > 0 && ns.every((n) => n.textContent.includes("Relay 2"));
+          }, null, { timeout: 15000 }).catch(() => {});
           const names = await shown(page);
           assert(names.length > 0 && names.every((n) => n.includes("Relay 2")), "the list found: " + names.join(", "));
           w = await where(page);
@@ -150,11 +168,31 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
           for (let i = 0; i < 80 && (await page.evaluate(() => document.getElementById("view-providers").scrollTop)) > 0; i++) {
             if (!(await wheel(page, -200))) break;
           }
-          await page.waitForTimeout(250);
+          await settled(page, false);
           w = await where(page);
           assert(!w.afloat, "in their row once scrolled back");
           assert(w.find.top >= w.head.top - 1 && w.find.bottom <= w.head.bottom + 1, "back in the sheet's head");
           assert(w.focused && w.value === "Relay 2", "the words and focus kept going back");
+          assert(w.close && w.close.top >= w.head.top - 1 && w.close.bottom <= w.head.bottom + 1 && w.close.last, "Close back at the head's end: " + JSON.stringify([w.close, w.head]));
+
+          // down again, the whole list back: Close, wherever it is now,
+          // closes the sheet
+          // (each step waits on what it is about, not a duration: under a
+          // loaded machine a wheel can land late, and is tried again)
+          await sheet.locator(".find").fill("");
+          await page.waitForFunction(() => document.querySelectorAll("#addSheet .tile").length >= 60, null, { timeout: 15000 });
+          for (let i = 0; i < 60; i++) {
+            const h = await page.evaluate(() => document.querySelector("#addSheet").getBoundingClientRect().top + 60 - document.getElementById("view-providers").getBoundingClientRect().top);
+            if (h < 0) break;
+            await wheel(page, 100);
+          }
+          if (side) {
+            const up = await page.waitForFunction(() => !!document.querySelector("#addSheet .add-tools.afloat > [data-back]"), null, { timeout: 15000 }).then(() => true, () => false);
+            w = await where(page);
+            assert(up && w.close.top >= w.top.top - 1 && w.close.bottom <= w.top.bottom + 1, "Close in the bar again: " + JSON.stringify([w.close, w.top]));
+          }
+          await page.locator("#addSheet [data-back]").click({ timeout: 15000 });
+          await page.waitForFunction(() => document.getElementById("addSheet").hidden, null, { timeout: 15000 });
           assert.deepEqual(errors, []);
           await context.close();
         });

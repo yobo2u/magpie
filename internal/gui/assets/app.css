@@ -1056,6 +1056,14 @@ body.window .row.agent .who .ag-cli { flex: 0 1 auto; overflow: hidden; }
 .ag-up.busy { pointer-events: none; color: var(--muted); }
 .ag-up.busy svg > * { transform-box: view-box; transform-origin: 50% 50%; animation: spin .8s linear infinite; }
 @media (prefers-reduced-motion: reduce) { .ag-up.busy svg > * { animation: none; } }
+/* an update running (agentcli.js): after the pill, for how long and the
+   last line its command printed, cut to what the row has room for */
+.ag-log .ag-t { font-variant-numeric: tabular-nums; }
+/* it takes the room left on the line and never asks for more: sized by
+   its content, a long line pushed the CLI's part under the name */
+.ag-log { flex: 1 1 auto; width: 0; min-width: 0; max-width: 360px; font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: var(--line-clip, hidden); text-overflow: ellipsis; cursor: default; }
+body.window .row.agent .who .ag-cli:has(> .ag-log) { flex-grow: 1; }
+@container (max-width: 250px) { body.window .row.agent .ag-log { display: none; } }
 /* Update all (#727): a line above the list once two or more agents' CLIs
    are behind, its pill like a row's */
 .ag-updates { flex: none; display: flex; align-items: center; gap: 10px; margin: 0 2px 10px; min-height: 22px; font-size: 12.5px; color: var(--fg-2); }
@@ -1166,12 +1174,13 @@ body.window .agent-fold-cap { padding: 10px 14px 3px; }
 #providers.sorting .pv-handle, .pv-glist.sorting .pv-handle { cursor: var(--grabbing); }
 #providers > .row.dragging, .pv-glist > .row.dragging { position: relative; z-index: 2; background: var(--card); box-shadow: 0 6px 18px rgba(20, 22, 30, .12), 0 0 0 1px var(--line); border-radius: 8px; transition: none; }
 
-.pop.row-menu { width: auto; min-width: 176px; max-height: none; overflow-y: auto; overscroll-behavior: contain; padding: 4px; border: 1px solid var(--line); display: grid; gap: 1px; }
+.pop.row-menu { width: auto; min-width: 176px; max-width: min(360px, calc(100vw - 16px)); max-height: none; overflow-y: auto; overscroll-behavior: contain; padding: 4px; border: 1px solid var(--line); display: grid; grid-template-columns: minmax(0, 1fr); gap: 1px; }
 .row-menu .rm-item { display: flex; align-items: center; gap: 8px; width: 100%; height: 28px; padding: 0 8px; border: 0; border-radius: 7px; background: none; color: var(--fg); font: inherit; font-size: 12.5px; text-align: left; cursor: default; outline: none; }
 .row-menu .rm-item svg { flex: none; color: var(--muted); }
 .row-menu .rm-item:not(:disabled):is(:hover, :focus) { background: var(--pill); }
 .row-menu .rm-item:disabled, .row-menu .rm-item:disabled svg { color: var(--faint); }
-.row-menu .rm-name { flex: 1; }
+/* a long name (a plugin's, in its Remove) ends in an ellipsis on its one line */
+.row-menu .rm-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row-menu .rm-key { margin-left: 14px; font-size: 11px; color: var(--faint); }
 .row-menu .rm-item.has-why { height: auto; max-width: 280px; padding: 6px 8px; align-items: flex-start; }
 .row-menu .rm-item.has-why svg { margin-top: 2px; }
@@ -3924,11 +3933,18 @@ body.panel .row.provider.pv-added::before { border-radius: 10px; }
    a 240px row) the button's own words end in an ellipsis, last of all */
 .acc-line > :is(.using, .text:not(.quiet)) { flex-shrink: .001; min-width: 0; overflow: var(--line-clip, hidden); text-overflow: ellipsis; }
 .acc-line > .acct-who, .acc-line > .n { min-width: 4.5em; }
+/* "{models} at its cap" names as many models as are held, any length: it
+   gives way as the name does, down to its ellipsis, its whole text in its
+   title */
+.acc-line > .using.acap-held { flex-shrink: 1; }
 /* a signed-out account keeps both ways out on its line: where they don't
    fit beside the name they wrap under it, Remove still at the right end */
 .acc.signed-out .acc-line { flex-wrap: wrap; row-gap: 4px; }
 .acc.signed-out .acc-line > .text.quiet:last-child { margin-left: auto; }
 .acc-line > :is(.amodels, .acap, .alane) { flex-shrink: .01; min-width: 0; overflow: var(--line-clip, hidden); text-overflow: ellipsis; white-space: nowrap; }
+/* a set pill keeps its words (chen on Discord: a long model name beside
+   it squeezed 上限 50% down to its first letter) */
+.acc-line > :is(.amodels, .acap, .alane).set { flex-shrink: 0; }
 /* the pills sit closer to one another than to the name */
 .acc-line > :is(.amodels, .acap, .alane) + :is(.amodels, .acap, .alane) { margin-left: -4px; }
 /* a pill set when the row was drawn that is no longer (requests running
@@ -4193,6 +4209,10 @@ body.panel .row.provider.pv-added::before { border-radius: 10px; }
 /* its refresh always shown, after its plan on the line that never wraps: on the readings' line it added a line where the meters filled it (the owner asked for a button here) */
 .acc-line > .quota-refresh { width: 14px; margin: 0 0 0 -5px; opacity: 1; }
 .acc .aq-w { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; max-width: 100%; white-space: nowrap; }
+/* a window named for a long model ends in an ellipsis inside the row,
+   its meter and its own cap wrapping under it whole (chen on Discord) */
+.acc :is(.aq, .aq-w) { min-width: 0; }
+.acc .aq-n { min-width: 0; max-width: 100%; overflow: var(--line-clip, hidden); text-overflow: ellipsis; }
 .acc .aq-until { white-space: nowrap; }
 .acc .aq > .aq-again { flex: none; margin: -2px 0 -2px -10px; padding: 1px 6px; font-size: 10.5px; color: var(--accent); }
 /* an account's own Check in now, at its usage line's end (xwoffice_91592) */
@@ -4669,9 +4689,11 @@ body:not(.side-nav) #addSheet > .row-head.stuck::before { opacity: 1; box-shadow
 .editor .pair.queue-row input.queue-limit { flex: none; }
 /* the method then the URL; where the column is narrow the URL takes a line of its own */
 .editor .pair.bal-ask, .editor .pair.media-ask { flex-wrap: wrap; }
-.editor .pair.bal-ask input, .editor .pair.media-ask input { flex: 1 1 160px; min-width: 0; }
+.editor .pair.bal-ask > input, .editor .pair.media-ask > input { flex: 1 1 160px; min-width: 0; }
 .editor .pair.bal-ask .segs, .editor .pair.media-ask .segs { flex: none; align-self: center; }
 .editor .pair.bal-ask > .tick { flex-basis: 100%; }
+/* a tick's checkbox in a row of fields keeps its own size: the rows' input rules match it too */
+.editor .pair label.tick > input { flex: none; }
 /* a custom provider's Quota groups (quotagroups.js): a card each, apart */
 .editor .qgs { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .editor .qg { display: flex; flex-direction: column; gap: 8px; padding: 10px; border: 1px solid var(--line); border-radius: 8px; min-width: 0; }
@@ -5190,6 +5212,12 @@ body:not(.side-nav) #view-settings .set-head.stuck::before { opacity: 1; box-sha
 body.web .row.pref.find-row { flex-wrap: nowrap; }
 body.web .row.pref.find-row > .who { flex-basis: auto; min-width: 0; }
 .find-lit { animation: flash 1.2s ease-out; border-radius: 6px; }
+/* a Plugins row looked for from its page's tab (pluginpagemenu.js), its
+   ring rounded as the list is inside its border, as Settings' rows are */
+.pm-row.find-lit { border-radius: 11px; animation: pm-lit 2.5s ease-out; }
+/* held two seconds before it fades, long enough to find among many rows
+   (chen on Discord: 1s was too short); a colour, so reduced motion keeps it */
+@keyframes pm-lit { 0%, 80% { box-shadow: inset 0 0 0 1px var(--green); background: var(--green-soft); } 100% {} }
 /* the tray panel has Settings' button; the window's header finds */
 body.panel #find { display: none; }
 /* Plugins › Built-in: what the list is over its rows, and a row in use
