@@ -3210,6 +3210,17 @@ func (s *Server) handle(from provider.Protocol) http.HandlerFunc {
 		if !ok {
 			return
 		}
+		// a Responses request sent here, as Cursor's agent sends one on
+		// the user's own OpenAI key and base URL: the Chat request it
+		// means, for everything below (chat_responses_body.go)
+		if from == provider.Chat && responsesShaped(body) {
+			b, err := chatFromResponses(body)
+			if err != nil {
+				writeError(w, from, 400, err.Error())
+				return
+			}
+			body = b
+		}
 		// the request as the agent sent it, for a plugin that wants it so
 		// (plugin_as_sent.go), before anything below changes it
 		asSent := keepAsSent(from, body)
@@ -3287,6 +3298,8 @@ func (s *Server) handle(from provider.Protocol) http.HandlerFunc {
 			// a tool in MCP's, Anthropic's or Responses' shape, which
 			// no Chat API takes, in the Chat shape for every route (#2622)
 			body = shapeChatTools(body)
+			// and a tool_choice naming one flat (Cursor's)
+			body = shapeChatChoice(body)
 		}
 		// Claude Code's headers, for a test asked as Claude Code to ask
 		// with (provider.TestAs), whatever serves this model: a
@@ -8149,6 +8162,14 @@ func (s *Server) attempt(w http.ResponseWriter, r *http.Request, from provider.P
 	if relay && from == provider.Chat && !streamOf(body) && dashScope(p) {
 		relay, ownAPI = false, true
 	}
+	// a Chat client's custom tool (Cursor's ApplyPatch,
+	// chat_custom_tool.go): no Chat API takes the flat one Cursor sends,
+	// and a relay hands the client the call's arguments as the model
+	// wrote them, not the input it runs. Translated, it is offered as a
+	// function, and the call gives its input back
+	if relay && from == provider.Chat && chatHasCustomTool(body) {
+		relay, ownAPI = false, true
+	}
 	// Codex's compaction trigger, or a compaction sealed where native
 	// compaction is on, goes as it came: a translation would leave it out
 	// (#1099)
@@ -11675,6 +11696,10 @@ func (s *Server) forwardTranslated(ctx context.Context, p provider.Provider, to 
 		// a Gemini 3 or later on an Anthropic or Chat relay is asked a
 		// thinking level, never a budget (gemini_level_body.go)
 		body = geminiLevelBody(p, to, model, body)
+		// and a Gemini 4 on Gemini's own API — or a generationless model
+		// that turned a budget away before (budgetRefused, #10778) — a
+		// level for the budget built for it (gemini_budget_level.go, #9964)
+		body = geminiBudgetAsLevel(p, to, model, wire, body, !s.fits(p.ID, budgetRefused(model), to))
 		if to == provider.CodeAssist && p.Account != nil {
 			// the envelope is named in there, where the id it carries is
 			// known: on Antigravity that is the variant the effort picked,
@@ -11825,6 +11850,17 @@ func (s *Server) forwardTranslated(ctx context.Context, p provider.Provider, to 
 				// title): asked again thinking at its least, and so from
 				// then on
 				s.markThinkingNeeded(p, to, model, wire)
+				continue
+			}
+		}
+		if res.StatusCode == http.StatusBadRequest && (to == provider.Gemini || to == provider.Chat) &&
+			(bodyHas(body, "hinkingBudget") || bodyHas(body, "hinking_budget")) &&
+			s.fits(p.ID, budgetRefused(model), to) && budgetRefusal.Match(b) {
+			// a budget a model whose id names no generation turned away
+			// (budgetRefusal, #10778): asked again once at a level, and so
+			// from then on (gemini_budget_level.go)
+			if next := geminiBudgetAsLevel(p, to, model, wire, body, true); !bytes.Equal(next, body) {
+				s.markUnfit(p.ID, budgetRefused(model), to)
 				continue
 			}
 		}
@@ -13668,7 +13704,7 @@ func makeEncoder(proto provider.Protocol, w *sseWriter, r *Request) streamEncode
 	model := r.Model
 	switch proto {
 	case provider.Chat:
-		return &chatEncoder{w: w, model: model}
+		return &chatEncoder{w: w, model: model, named: r.Namespaced}
 	case provider.Responses:
 		return &responsesEncoder{w: w, model: model, named: r.Namespaced}
 	case provider.Gemini:
@@ -13691,7 +13727,7 @@ func render(proto provider.Protocol, res Result, r *Request) []byte {
 	res = unfencedResult(res, r)
 	switch proto {
 	case provider.Chat:
-		return renderChat(res, model)
+		return renderChat(res, model, r.Namespaced)
 	case provider.Responses:
 		return renderResponses(res, model, r.Namespaced)
 	case provider.Gemini:

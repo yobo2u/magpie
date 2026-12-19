@@ -1293,7 +1293,10 @@ body.panel .row.pref.flash { border-radius: 10px; }
 .qt tbody tr:last-child td { border-bottom: 0; }
 .qt th { padding-block: 4px; font-size: 10.5px; font-weight: calc(500 + var(--ui-shift, 0)); color: var(--muted); white-space: nowrap; }
 .qt .qt-sub { position: sticky; left: 0; z-index: 1; min-width: 118px; background: var(--card); }
-.qt .qt-w { min-width: 84px; width: 15%; }
+/* a window's bar is one length in every column (chen on Discord: each
+   filled its column, and a wide 1 day column drew a longer bar than 7 days) */
+.qt .qt-w { min-width: 116px; width: 15%; }
+.qt .qt-win .quota-track { width: 96px; }
 .qt-sort { display: inline-flex; align-items: center; gap: 3px; padding: 2px 0; font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
 .qt-sort.on { color: var(--fg); }
 .qt-arrow { display: inline-block; min-width: 1ch; }
@@ -4752,6 +4755,9 @@ body.window :is(#pvHead, #addSheet > .row-head) { top: -2px; }
 .stepplan .steps .pair { margin-top: 2px; }
 /* a line box for the step's number: WebKit draws none beside a block flex */
 .stepplan .steps > li > .pair { display: inline-flex; width: 100%; }
+/* a Qwen plan's keys, each with its own sign-in under the provider's */
+.stepplan .qw-key { margin-top: 6px; }
+.stepplan .qw-key .state { overflow-wrap: anywhere; }
 .stepplan .ended { display: block; margin-bottom: 8px; color: var(--fg); }
 .stepplan .bookmarklet { display: inline-block; padding: 1px 8px; border: 1px solid var(--line); border-radius: 6px; color: var(--fg); background: var(--pill); text-decoration: none; cursor: var(--grab); white-space: nowrap; }
 .editor input[type="text"], .editor input[type="password"], .editor input[type="url"], .editor input[type="number"], .acc .kf input, .acc input.rename-in {
@@ -5805,7 +5811,7 @@ html.theming, html.theming *, html.theming *::before, html.theming *::after { tr
    page in one view transition with nothing named in it (app.js themeSwap,
    THEME_FADE): no element's own colour moves, only the two pictures. A
    fade, so it stays under reduced motion */
-.theme-fade::view-transition-group(root), .theme-fade::view-transition-old(root), .theme-fade::view-transition-new(root) { animation-duration: .25s; animation-timing-function: var(--ease-out); }
+.theme-fade::view-transition-group(root), .theme-fade::view-transition-old(root), .theme-fade::view-transition-new(root) { animation-duration: .3s; animation-timing-function: var(--ease-out); }
 
 /* Confirmation uses the top layer so an open editor remains intact underneath. */
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
@@ -5817,6 +5823,10 @@ html.theming, html.theming *, html.theming *::before, html.theming *::after { tr
 .action-confirm h2 { margin: 0 0 12px; font-size: 16px; overflow-wrap: anywhere; }
 .action-confirm p { margin: 0 0 20px; color: var(--fg-2); line-height: 1.6; white-space: pre-line; overflow-wrap: anywhere; }
 .action-confirm .bar { display: flex; align-items: center; gap: 10px; margin: 0; }
+/* a page about to open (openKeysPage): its host as the address names it,
+   then the whole address, which the reader checks before Open */
+.action-confirm .link-host { display: block; margin: 0 0 6px; color: var(--fg); font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
+.action-confirm .link-url { display: block; padding: 8px 10px; border-radius: 8px; background: var(--card-2); color: var(--fg-2); font: var(--code-style, normal) var(--code-weight, 400) 12px/1.5 var(--code-font, var(--code)); font-stretch: var(--code-stretch, 100%); white-space: normal; overflow-wrap: anywhere; word-break: break-all; user-select: all; -webkit-user-select: all; }
 @media (pointer: coarse) { .action-confirm button { min-height: 44px; min-width: 44px; } }
 /* ---------- modal ---------- */
 .modal {

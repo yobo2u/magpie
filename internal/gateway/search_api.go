@@ -241,7 +241,13 @@ func pageKey(raw string) string {
 		return strings.TrimSpace(raw)
 	}
 	u.Scheme, u.Host, u.Fragment, u.RawFragment = "https", strings.ToLower(u.Host), "", ""
-	u.Path, u.RawPath = strings.TrimSuffix(u.Path, "/"), ""
+	// Only a literal slash ends a path segment; %2F is part of its name.
+	path := u.EscapedPath()
+	if strings.HasSuffix(path, "/") {
+		path = strings.TrimSuffix(path, "/")
+		u.Path = strings.TrimSuffix(u.Path, "/")
+	}
+	u.RawPath = strings.ReplaceAll(path, "%2f", "%2F")
 	return u.String()
 }
 
@@ -1107,7 +1113,8 @@ func readYouSearch(b []byte) ([]foundPage, error) {
 	return pages, nil
 }
 
-var searchTags = lazyre.New(`<[^>]*>`)
+// Match common search markup, not comparisons or type parameters.
+var searchTags = lazyre.New(`(?i)</?(?:strong|em|b|i|u|mark|span|code|br|p|div|a|sup|sub|small|s|del|ins|pre|h[1-6]|ul|ol|li|img|blockquote|cite|font)(?:\s+(?:[^<>"']|"[^"]*"|'[^']*')*)?/?>`)
 
 // searchPlain is a search API's text without the tags it marks matches with
 // (Brave's <strong>), on one line.

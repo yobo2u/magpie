@@ -15,13 +15,13 @@ fail, `BROWSER` narrows a run.
 `theme-fade.test.cjs` checks that a change of theme fades the old look
 into the new as one picture (chen on Discord: a hard flip). A theme picked
 on Settings starts one view transition whose old and new pictures fade
-over 250ms on cubic-bezier(.23, 1, .32, 1), with every element's own
+over 300ms on cubic-bezier(.23, 1, .32, 1), with every element's own
 transitions held off (`html.theming`) the whole time, Reduce motion
 included. The system's appearance changing under "System" fades too, and
 the old look is never drawn again after the new one (Chromium can draw the
 system's change before it tells the page; that change shows at once). The
 Linux app starts no view transition and has the theme in the click's own
-task; the Mac panel's tint is asked to fade over the same 250ms, and
+task; the Mac panel's tint is asked to fade over the same 300ms, and
 Windows' title bar takes the new theme within a second. At 1000px and
 420px, in Chromium and WebKit; `MAGPIE_ASSETS` selects older assets to
 see it fail, `BROWSER` narrows a run.
@@ -750,6 +750,16 @@ offers "Other ways to sign in…", which shows every way, the API key among
 them, and a later question doesn't; the plugin's labels, messages and hints
 show in the window's language when it gives them by language, else as
 written. English and Chinese, Chromium and WebKit, with the API faked.
+
+`plugin-keys-url.test.cjs` checks a plugin's keys page (auth.keysUrl):
+"Get a key ↗" sits in the key's form beside its field, and a click shows
+magpie's own dialog naming the host the address parses to and the whole
+address; only its Open posts /api/open, and Cancel or Escape opens nothing.
+A look-alike IDN host is named as its punycode; an address with a user
+name (vendor@elsewhere) or a javascript: one opens no dialog and nothing,
+and a plugin naming none shows no link.
+English and Chinese, 900 and 440 wide, Chromium and WebKit, with the API
+faked.
 
 `plugin-market.test.cjs` checks the Plugins tab: Discover lists the
 suggested plugins in their two sections, a card installs its plugin and
@@ -2573,7 +2583,7 @@ language, Chromium and WebKit, 900 and 420 wide.
 that can't reach magpie (on a server, in Docker), where Command Code's page
 posts its key to magpie unseen and leaves no address to paste. While the
 sign-in waits, the box says to make an API key on Command Code's keys page,
-a link opens that page, and a hidden API key field sits inside the box with
+a link opens that page from magpie's dialog naming its host, and a hidden API key field sits inside the box with
 no left-border accent; Finish sign-in posts the key once to the sign-in's
 callback route. A plugin's browser sign-in offers "Use an API key instead"
 while it waits: the click cancels it and asks the plugin's API key way.
