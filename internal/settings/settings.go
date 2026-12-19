@@ -1568,6 +1568,12 @@ type Settings struct {
 	// headings, by name: work, models, insights, extend (chen in #help,
 	// 12-06). Kept here for the same reason; Plugins' stays above.
 	NavFolded []string `json:"navFolded,omitempty"`
+	// GatewayKeysUsageHidden leaves each gateway key's usage line (today,
+	// this month and in all) off the Gateway page's list, so it reads
+	// clean (chen on Discord). Only that page's: a key's limits, the
+	// Usage page and the key's own page still count and show it. Kept
+	// here for the same reason as the folds above.
+	GatewayKeysUsageHidden bool `json:"gatewayKeysUsageHidden,omitempty"`
 	// ProviderGroups are the groups the user made on the Providers page to
 	// tidy a long list (#7230), each folded or open as it was left. They
 	// change how that page shows the list and nothing else: routing, the
@@ -2588,9 +2594,13 @@ func (s Settings) Compact() int {
 // (it is downloaded on this computer alone), how many Claude Code processes may run (its memory),
 // whether magpie downloads Claude Code here,
 // whether every agent's telemetry is off (in this computer's files),
-// and what the menu bar or tray shows beside magpie's icon (yoooo on
+// what the menu bar or tray shows beside magpie's icon (yoooo on
 // Discord: usage turned off on a Mac came back from a Windows box that
-// shows it; Lullaby: sharing turned on at home came on at work).
+// shows it; Lullaby: sharing turned on at home came on at work), and
+// which lines the routing groups' cards show: Routing savings and its
+// cards and panel, each group's saving line and Tokens row, and whether
+// the names open their settings (chen on Discord: the two lines hidden
+// with Hide this line came back, and On didn't bring the line back).
 func (s *Settings) KeepOwn(cur Settings) {
 	s.GatewayConversations = cur.GatewayConversations
 	s.GatewayKeepDays, s.GatewayKeepMB = cur.GatewayKeepDays, cur.GatewayKeepMB
@@ -2633,6 +2643,10 @@ func (s *Settings) KeepOwn(cur Settings) {
 	s.RequestArchiveLocal, s.RequestArchiveLocalMB = cur.RequestArchiveLocal, cur.RequestArchiveLocalMB
 	s.AgentsHere = cur.AgentsHere
 	s.ClientLooks = cur.ClientLooks // the clients' words and icons are this computer's
+	// the routing cards' lines, hidden or shown here for this computer's
+	// screen (Hide this line, Settings › General › Advanced)
+	s.NoSavings, s.NoSavingsCard, s.NoSavingsPanel = cur.NoSavings, cur.NoSavingsCard, cur.NoSavingsPanel
+	s.NoGroupSavings, s.NoGroupTokens, s.NoNameLinks = cur.NoGroupSavings, cur.NoGroupTokens, cur.NoNameLinks
 	// the agents' telemetry is in this computer's files, turned off by
 	// this computer's switch
 	s.AgentTelemetryOff = cur.AgentTelemetryOff

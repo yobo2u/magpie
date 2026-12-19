@@ -3492,6 +3492,73 @@ function routingPage(part) {
     };
     st.onpointerleave = () => delete st.dataset.cut;
   }
+  // An account put first in a routing group (Group.First, xiaoyumuxi on
+  // Discord): a click on the circle at the start of its row, on the stage
+  // under a group's request or in the editor's plan, pins it ahead of the
+  // group's own order, and on the one pinned already lets that order go
+  // first again (jumpInGroup). Only the circle pins: a click anywhere on
+  // the row did, so selecting its text or a stray click pinned it (chen on
+  // Discord). Pinned, the circle shows a pin.
+  // planAccount: the account or key a row goes out on, as Group.First
+  // names it ("<provider>/<account id>"), "" for none
+  function planAccount(w) { return w.accountId && w.provider ? w.provider + "/" + w.accountId : ""; }
+  function sameAccount(a, b) { return !!a && !!b && a.toLowerCase() === b.toLowerCase(); }
+  const PIN = "M6.2 2.5h3.6M6.9 2.5v3.6L5 8.4v1.4h6V8.4L9.1 6.1V2.5M8 9.8v3.7";
+  // pinDot makes a row's circle the pin for it, pinned or not (first);
+  // can: the click is offered (a group of the user's, an account of its
+  // own), else it is only the mark, or the plain circle
+  function pinDot(dot, can, first, onPin) {
+    dot.classList.toggle("pinned", first);
+    if (first && !dot.firstChild) dot.append(svg(PIN, 12, 1.4));
+    else if (!first && dot.firstChild) dot.replaceChildren();
+    dot.classList.toggle("pin", can);
+    if (can) {
+      dot.tabIndex = 0;
+      dot.setAttribute("role", "button");
+      dot.setAttribute("aria-label", t("Pin to use this one first"));
+      dot.setAttribute("aria-pressed", String(first));
+      dot.title = t(first ? "Pinned, used first. Click to unpin" : "Pin to use this one first");
+      dot.onclick = () => onPin();
+      dot.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onPin(); } };
+    } else {
+      for (const a of ["tabindex", "role", "aria-pressed", "title"]) dot.removeAttribute(a);
+      if (first) { dot.setAttribute("role", "img"); dot.setAttribute("aria-label", t("Pinned, used first")); } else dot.removeAttribute("aria-label");
+      dot.onclick = dot.onkeydown = null;
+    }
+  }
+  // jumpInGroup puts acct first in group gid, or, first there already,
+  // lets the group's order go first again; true once saved
+  async function jumpInGroup(gid, acct, who) {
+    const g = groups?.groups.find((x) => x.id === gid);
+    if (!g || g.auto || !acct) return false;
+    const to = sameAccount(acct, g.first) ? "" : acct;
+    try {
+      groups = groupsFrom(await api("groups/first", { id: gid, first: to }));
+    } catch (e) { status(e.message, "err"); return false; }
+    status(to ? t("{name} uses {who} first", { name: g.name, who }) : t("{name} follows its own order again", { name: g.name }), "ok");
+    jumpMarks();
+    return true;
+  }
+  // jumpMarks: each row on the stage of a request to a group of the
+  // user's, through an account or key of its own, can be pinned in it
+  // (row.jump) from its circle, which shows the pin when it is
+  function jumpMarks() {
+    const all = src();
+    for (const row of rows.values()) {
+      const gid = all?.get?.(row.rid)?.group?.id || "";
+      const g = gid && !row.w.fallback ? groups?.groups.find((x) => x.id === gid && !x.auto) : null;
+      const acct = g ? planAccount(row.w) : "", first = !!acct && sameAccount(acct, g.first);
+      row.jump = acct ? { gid, acct } : null;
+      if (row.pinWas === (acct ? acct + (first ? "!" : "") : "")) continue;
+      row.pinWas = acct ? acct + (first ? "!" : "") : "";
+      pinDot(row.dot, !!acct, first, () => jumpRow(row));
+    }
+  }
+  async function jumpRow(row) {
+    if (!row.jump || row.busy) return;
+    row.busy = true;
+    try { await jumpInGroup(row.jump.gid, row.jump.acct, whoOnly(row.w) || row.w.name || row.w.provider); } finally { row.busy = false; }
+  }
   function makeRow(w) {
     const li = el("li"), b = el("b");
     b.append(icon(w.icon || (w.preset ? w.preset : "generic")));
@@ -3515,9 +3582,11 @@ function routingPage(part) {
     // every window the account has, as Usage reads them (the seat's windows
     // line), then what it did for the request it was picked for (render)
     const wn = el("div", "wins"), pk = el("div", "pick");
-    li.append(el("i", "dot"), b, st, bar, tg, wn, pk);
+    const dot = el("i", "dot");
+    li.append(dot, b, st, bar, tg, wn, pk);
     li.title = w.id;
-    return { li, wire: path(), st, bi, tg, wn, pick: pk, w, provEl: prov, subEl: sub, nameEl: name, nameWas: name.textContent };
+    // its circle pins it in its group (jumpMarks), the row itself doesn't
+    return { li, dot, wire: path(), st, bi, tg, wn, pick: pk, w, provEl: prov, subEl: sub, nameEl: name, nameWas: name.textContent };
   }
   // keyLed: a key's row is headed by its provider's name, the key's
   // after it, muted: a key's name is often only its masked secret
@@ -3703,6 +3772,7 @@ function routingPage(part) {
       setText(row.subEl, rowSub(row.w, !led && provsOf.get(whoOnly(row.w))?.size > 1, folded));
       row.li.classList.toggle("keyled", led);
     }
+    jumpMarks();
     // how many each group in the group routes to, which folds it when LONG
     const under = new Map();
     for (const id of ids) {
@@ -8510,7 +8580,7 @@ function routingPage(part) {
     const words = ["none", "minimal", "low", "medium", "high", "xhigh", "max"]; // provider.MemberEfforts
     const effortMapsOf = (v) => Object.fromEntries(Object.entries(isObj(v) ? v : {}).filter(([, m]) => isObj(m))
       .map(([id, m]) => [id, Object.fromEntries(Object.entries(m).filter(([a, b]) => words.includes(a) && words.includes(b)))]));
-    const group = (g) => ({ ...g, id: String(g.id ?? ""), name: typeof g.name === "string" && g.name ? g.name : String(g.id ?? ""),
+    const group = (g) => ({ ...g, id: String(g.id ?? ""), name: typeof g.name === "string" && g.name ? g.name : String(g.id ?? ""), first: typeof g.first === "string" ? g.first : "",
       members: ids(g.members), memberInfo: objs(g.memberInfo), holds: ids(g.holds), offers: ids(g.offers), shared: ids(g.shared), patterns: objs(g.patterns),
       match: opt(g.match, ids), matched: opt(g.matched, ids), off: opt(g.off, ids), fast: opt(g.fast, ids), ultra: opt(g.ultra, ids), standard: opt(g.standard, ids), levels: opt(g.levels, ids), weights: opt(g.weights, weightsOf), caps: opt(g.caps, weightsOf), effortMaps: opt(g.effortMaps, effortMapsOf), keys: opt(g.keys, ids),
       rules: opt(g.rules, (rs) => objs(rs).map((r) => ({ ...r, agents: opt(r.agents, ids), folders: opt(r.folders, ids), exceptFolders: opt(r.exceptFolders, ids), where: opt(r.where, objs) }))) });
@@ -8534,6 +8604,7 @@ function routingPage(part) {
     if (wait.length) await Promise.race([Promise.all(wait), new Promise((ok) => setTimeout(ok, 400))]);
     if (quiet === true && groups && JSON.stringify(next) === JSON.stringify(groups)) return;
     groups = next;
+    jumpMarks(); // the stage's rows say which account each group puts first
     galShareShow(); // after the await, so the gallery's head is made
     if (pBox) renderPanel();
     if (headOf) header(...headOf);
@@ -10679,10 +10750,20 @@ function routingPage(part) {
   // gateway's own plan tries them (POST groups/plan: dry, no request
   // sent, no turn moved), with the one thing that put it there. Asked
   // again, debounced, when what the draft would send changes
-  function groupPlanBox(body) {
+  // jump, for a group saved: put the account of a row first in the group
+  // (groups/first), or the group's own order again for the one first
+  // (xiaoyumuxi on Discord); a row with no account of its own has none
+  function groupPlanBox(body, jump) {
     const box = el("div", "rt-gplan");
     box.hidden = true;
-    let sent = "", timer = 0, seq = 0, askedAt = 0;
+    let sent = "", timer = 0, seq = 0, askedAt = 0, held = "", busy = false;
+    const onRow = jump && (async (r, li) => {
+      if (busy) return;
+      busy = true;
+      // the keyboard stays on the row after the list is drawn again
+      held = li.contains(document.activeElement) ? li.dataset.k : "";
+      try { if (await jump(r)) refresh(); } finally { busy = false; }
+    });
     const show = (g, res) => {
       const rows = res?.rows || [];
       if (!rows.length && !res?.out?.length) { box.hidden = true; box.replaceChildren(); return; }
@@ -10691,13 +10772,14 @@ function routingPage(part) {
       const routing = res.routing || "";
       // a member's share said once, on its first key or account
       const said = new Set();
-      rows.forEach((r, i) => { list.append(planRow(g, said.has(r.member) ? { ...r, share: 0 } : r, i, routing, false)); said.add(r.member); });
-      for (const r of res.out || []) list.append(planRow(g, r, -1, routing, true));
+      rows.forEach((r, i) => { list.append(planRow(g, said.has(r.member) ? { ...r, share: 0 } : r, i, routing, false, onRow)); said.add(r.member); });
+      for (const r of res.out || []) list.append(planRow(g, r, -1, routing, true, onRow));
       const kids = [list];
       if (res.depends) kids.push(el("div", "hint", t(PLAN_DEPENDS[res.depends])));
       const was = !box.hidden;
       box.hidden = false;
       box.replaceChildren(...kids);
+      if (held) { list.querySelector(`li[data-k="${CSS.escape(held)}"] > .dot.pin`)?.focus({ preventScroll: true }); held = ""; }
       if (still()) return;
       if (!was) { box.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 160, easing: ENTER }); return; }
       // a row that moved slides from where it was
@@ -10747,7 +10829,8 @@ function routingPage(part) {
     manual: "Every request goes to the member picked.",
     plugin: "The plugin orders each request as it comes.",
   };
-  function planRow(g, r, i, routing, out) {
+  function planRow(g, r, i, routing, out, onRow) {
+    const acct = planAccount(r), first = sameAccount(acct, g.first);
     const li = el("li", (i === 0 ? "on" : "") + (out || r.rest || r.paused ? " off" : ""));
     li.dataset.k = (out ? "out:" : "") + (r.id || r.member + "|" + r.provider + "|" + (r.who || ""));
     // who serves it and its model; the account or key it goes out on
@@ -10760,7 +10843,8 @@ function routingPage(part) {
     const text = (p.pv ? p.pv + " · " : "") + p.mn + inner + (r.kind !== "provider" && r.who ? " · " + whoOnly(r) : "");
     const name = el("span", "mn", text);
     name.title = text;
-    li.append(el("span", "dot"), memberIcon(r.member), name);
+    const dot = el("span", "dot");
+    li.append(dot, memberIcon(r.member), name);
     // signed out (signedOut), what it has left isn't known: no bar
     const used = r.known && r.used >= 0 && !r.rest && !r.paused && !out && !signedOut(r) && ["", "pace", "pace-drain", "usage", "drain"].includes(routing);
     if (used) {
@@ -10771,6 +10855,9 @@ function routingPage(part) {
     }
     const fact = planFact(r, i, routing, out);
     if (fact) li.append(el("em", "", fact));
+    // its circle pins its account first in the group, or, pinned already,
+    // lets the group's own order go first again; the row itself doesn't
+    pinDot(dot, !!(onRow && acct), first, () => onRow(r, li));
     return li;
   }
   // planFact: the one thing that put r where it is in the preview
@@ -13799,7 +13886,13 @@ function routingPage(part) {
     const rw = el("div");
     // where requests would go now, by the routing picked (humorce on
     // Discord): the gateway's own plan of the draft, dry (groups/plan)
-    const gPlan = groupPlanBox(() => ({ id: idOf(), name: d.name.trim() || idOf(), members: namedOf(d), placed: d.members, match: d.match, routing: d.routing, pick: d.pick || "", off: d.off.filter((x) => d.members.includes(x)), fast: d.fast.filter((x) => d.members.includes(x)), speed: d.speed, standard: d.standard, weights: Object.fromEntries(Object.entries(d.weights).filter(([x, n]) => d.members.includes(x) && n > 1)), accounts: d.accounts.filter((a) => accountPids().includes(a.slice(0, a.indexOf("/")))), rules: d.rules.filter((r) => r.pause && !bareRule(r)) }));
+    // the account put first in the saved group (Group.First): a click on
+    // a row of the plan puts its account there, and on that one again
+    // lets the group's order go first (jumpInGroup). Saved at once, apart
+    // from the draft, as a Manual group's pick is on its card
+    const firstNow = () => (g && !g.auto && groups?.groups.find((x) => x.id === g.id)?.first) || "";
+    const jumpTo = g && !g.auto ? (r) => jumpInGroup(g.id, planAccount(r), (r.kind !== "provider" && r.who ? whoOnly(r) : "") || r.name || r.provider) : null;
+    const gPlan = groupPlanBox(() => ({ id: idOf(), name: d.name.trim() || idOf(), members: namedOf(d), placed: d.members, match: d.match, routing: d.routing, pick: d.pick || "", first: firstNow(), off: d.off.filter((x) => d.members.includes(x)), fast: d.fast.filter((x) => d.members.includes(x)), speed: d.speed, standard: d.standard, weights: Object.fromEntries(Object.entries(d.weights).filter(([x, n]) => d.members.includes(x) && n > 1)), accounts: d.accounts.filter((a) => accountPids().includes(a.slice(0, a.indexOf("/")))), rules: d.rules.filter((r) => r.pause && !bareRule(r)) }), jumpTo);
     planSoon = gPlan.soon;
     gPlanRefresh = gPlan.refresh;
     rw.append(routingSegs(withJS(GROUP_ROUTE_OPTS, d.routing).map(([id, n, js]) => [id, t(n), , js]), d.routing, (v) => { d.routing = v; rHint.textContent = gHint(v); drawFig(); draw(); drawRules(); drawSink(); drawWaitFull(); }), rHint, rFig, gPlan.box);

@@ -1,3 +1,17 @@
+# Theme switch in one frame
+
+`theme-one-frame.test.cjs` checks that a change of theme reaches every
+region in the same frame (chen on Discord: the top bar and the sidebar
+around Settings' own pages came tenths of a second after the rest). On
+Settings › General with the sidebar shown, light to dark and back, then
+the system's appearance changing under "System", every shown element has
+its final background, text and border colour in the first frame that
+changed (Chromium gets one more for a system change: it can draw a frame
+of it before the page is told); the sidebar, the top bar and Settings'
+head are among what changed, and a hover's own transition is still there
+after. Chromium and WebKit; `MAGPIE_ASSETS` selects older assets to see it
+fail, `BROWSER` narrows a run.
+
 # Dropdown browser regression
 
 `library-bring-in-pinned.test.cjs` checks that Bring in stays at the foot
@@ -3842,6 +3856,18 @@ its editor to close before flashing, editing an existing provider does not
 flash, and system or Settings Reduce motion keeps a static outline with no
 animation. In English (1100px) and Chinese (420px) on Chromium and WebKit;
 `MAGPIE_ASSETS` selects older assets to see it fail.
+
+`provider-head-sticky.test.cjs` checks that the Providers list's head (the
+search, Select, Hide accounts and + Add provider) stays at the top of the
+page as a long list scrolls (chen on Discord): at the top it is in its
+place, not frosted, over the first row; scrolled down it is held at the
+view's top with `.stuck`, and every tool in it is clear to press; a click
+in its search moves nothing; Add provider opens the add sheet from there
+and Back to added returns to the same place; the Select bar holds under
+the head, its Done clear; back at the top `.stuck` clears. Every language
+at 1100px and 420px (the head's two rows) on Chromium and WebKit;
+`MAGPIE_ASSETS` selects older assets to see it fail, `BROWSER`, `LANGS` and
+`WIDTHS` narrow a run.
 
 `plugin-check.test.cjs` checks the skill check on the Plugins page (gandli
 on X). On Installed, a plugin whose package warns has the check's tag on

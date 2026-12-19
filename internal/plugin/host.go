@@ -265,11 +265,19 @@ func (c *call) push(m message) bool {
 		// before it is queued, so a flood of empty chunks cannot grow the
 		// queue without spending the window. The frame is decoded once, here,
 		// so the body reads it without decoding the same bytes again.
-		raw, err := base64.StdEncoding.DecodeString(m.Data)
-		if err != nil || len(raw) == 0 || len(raw) > maxFrame {
+		// chunkFrame decoded a frame in host.js's shape as it read it;
+		// another is decoded here. The base64 is not queued beside it.
+		raw := m.raw
+		if raw == nil {
+			var err error
+			if raw, err = base64.StdEncoding.DecodeString(m.Data); err != nil {
+				return c.rejectFrameLocked()
+			}
+		}
+		if len(raw) == 0 || len(raw) > maxFrame {
 			return c.rejectFrameLocked()
 		}
-		m.raw = raw
+		m.raw, m.Data = raw, ""
 		cost = len(raw) + frameOverhead
 	default:
 		// an event the host does not know: refuse it rather than queue it for
@@ -1744,6 +1752,11 @@ var (
 // and encoding/json scanned every base64 byte of each, several times what
 // decoding them costs. Any other line is not one, and is unmarshalled; push
 // checks the data is base64 of a frame's size either way.
+//
+// The frame's bytes are decoded from line itself into a slice of exactly
+// their size: that slice is the one allocation a frame costs. Its base64
+// is never copied into a string, and data that doesn't decode is left to
+// encoding/json, which push refuses as before.
 func chunkFrame(line []byte) (message, bool) {
 	line = bytes.TrimSuffix(bytes.TrimSuffix(line, []byte("\n")), []byte("\r"))
 	rest, ok := bytes.CutPrefix(line, chunkHead)
@@ -1769,16 +1782,42 @@ func chunkFrame(line []byte) (message, bool) {
 	if !ok || bytes.IndexByte(data, '"') >= 0 || bytes.IndexByte(data, '\\') >= 0 {
 		return message{}, false
 	}
-	return message{ID: id, Event: "chunk", Data: string(data)}, true
+	raw := make([]byte, decodedLen(data))
+	n, err := base64.StdEncoding.Decode(raw, data)
+	if err != nil {
+		return message{}, false
+	}
+	return message{ID: id, Event: "chunk", raw: raw[:n]}, true
+}
+
+// decodedLen is how many bytes padded base64 data decodes to, its padding
+// counted out: DecodedLen's two more would put a 64 KiB frame a page
+// past 64 KiB. Data that turns out shorter only leaves the slice longer.
+func decodedLen(data []byte) int {
+	n := base64.StdEncoding.DecodedLen(len(data))
+	if len(data)%4 == 0 {
+		for i := len(data) - 1; i >= len(data)-2 && i >= 0 && data[i] == '='; i-- {
+			n--
+		}
+	}
+	return n
 }
 
 // readLine reads one '\n'-terminated line, at most max bytes, so a child that
 // never ends a line cannot make the host allocate without bound. It is
-// errLineTooLong once max is passed.
+// errLineTooLong once max is passed. A line that fits in r's buffer, every
+// chunk frame host.js writes, is that buffer, not a copy: it is good until
+// r's next read, and its reader copies out what it keeps.
 func readLine(r *bufio.Reader, max int) ([]byte, error) {
 	var line []byte
 	for {
 		part, err := r.ReadSlice('\n')
+		if line == nil && !errors.Is(err, bufio.ErrBufferFull) {
+			if len(part) > max {
+				return nil, errLineTooLong
+			}
+			return part, err
+		}
 		if len(line)+len(part) > max {
 			return nil, errLineTooLong
 		}
@@ -2808,6 +2847,7 @@ type body struct {
 	ctx    context.Context
 	buf    []byte        // the chunk in hand, not yet read
 	frame  int           // the frame in hand's overhead, credited when it is done
+	unpaid int           // credit the reader owes the child and hasn't sent (see pay)
 	answer *message      // the call's answer, once it came
 	closed chan struct{} // closed when the body is closed or given up on
 	once   sync.Once
@@ -2821,9 +2861,14 @@ func (b *body) Read(p []byte) (int, error) {
 	// bodyIdleWait after the last one came, so a plugin gone silent mid-reply
 	// (its socket half-alive on a dead network, #4934) ends the read instead
 	// of holding it for ever. The wait runs only while this Read is the one
-	// waiting, and every pass through the loop waits on a fresh window.
-	idle := time.NewTimer(bodyIdleWait)
-	defer idle.Stop()
+	// waiting, and every pass through the loop waits on a fresh window. A
+	// Read answered from what is in hand, most of them, makes no timer.
+	var idle *time.Timer
+	defer func() {
+		if idle != nil {
+			idle.Stop()
+		}
+	}()
 	for {
 		// the end comes first, every time round: a closed body reads
 		// nothing more, and a cancel is not left behind what is queued
@@ -2839,17 +2884,17 @@ func (b *body) Read(p []byte) (int, error) {
 		if len(b.buf) > 0 {
 			n := copy(p, b.buf)
 			b.buf = b.buf[n:]
-			// the bytes are the reader's now: give the child that much
+			// the bytes are the reader's now: the child gets that much
 			// credit back, so a slow reader pauses its upstream and a fast
 			// one keeps it flowing
-			b.c.credit(n)
+			b.pay(n)
 			return n, nil
 		}
 		if m, ok := b.c.pop(); ok {
 			if b.frame > 0 {
 				// the frame that was in hand is done: its overhead comes back
 				// with the bytes already credited for it
-				b.c.credit(b.frame)
+				b.pay(b.frame)
 			}
 			b.buf = m.raw
 			b.frame = frameOverhead
@@ -2870,6 +2915,9 @@ func (b *body) Read(p []byte) (int, error) {
 		if m := b.c.result(); m != nil {
 			b.answer = m
 			continue
+		}
+		if idle == nil {
+			idle = time.NewTimer(bodyIdleWait)
 		}
 		select {
 		case <-b.c.wake:
@@ -2896,6 +2944,21 @@ func (b *body) Read(p []byte) (int, error) {
 			}
 		}
 		idle.Reset(bodyIdleWait)
+	}
+}
+
+// pay owes the child n bytes of credit, and sends what is owed once it is
+// a quarter of the call's window. A reader of a stream's small chunks sent
+// two credits a chunk, each a line written to the child and parsed there;
+// now it sends one a quarter window. The child is held only when less than
+// frameOverhead of its window is left. What it has out is what is queued or
+// on its way, and what is owed: with nothing queued or on its way, that is
+// less than a quarter window, so a reader waiting is never waiting on it.
+func (b *body) pay(n int) {
+	b.unpaid += n
+	if b.unpaid >= b.c.window/4 {
+		b.c.credit(b.unpaid)
+		b.unpaid = 0
 	}
 }
 

@@ -203,14 +203,22 @@ body {
 }
 /* What the window shows can be selected and copied: what a request and
    its vendor said, a conversation, an error, a hint, a value in a detail
-   (Outvi V on Discord: a bug report needs the text). Its controls can't,
-   as in a Mac app (HIG): buttons, tabs, menus, grips, labels. Both at no
-   specificity, so a view's own rule (a list being sorted, a blurred value)
-   still decides; a field typed into stays a field. An account's or a key's
-   name is text, though a click renames it (`.acc .rename`). */
+   (Outvi V on Discord: a bug report needs the text), and every name,
+   version, id, path and status line (tmr11235 on X: names, versions and
+   errors could not be selected). So a page, a dialog and the status pill
+   are text as a whole, and the chrome around them (the title bar, which
+   drags the window, the sidebar, menus, tooltips) is not. Inside them the
+   controls aren't either, as in a Mac app (HIG): buttons, tabs, menus,
+   grips, labels, switches, segments, a row made of a button. A drag
+   across words in a row that opens on a click selects them and opens
+   nothing (wordsDragged in app.js). All at no specificity, so a view's own
+   rule (a list being sorted, a blurred value) still decides; a field typed
+   into stays a field. An account's or a key's name is text, though a click
+   renames it (`.acc .rename`). */
+:where(main.view, #modal .dialog, #status) { user-select: text; -webkit-user-select: text; }
 :where(p, pre, code, kbd, samp, dd, td, .hint, .note, .why, .err, .error, [class*="-err "], [class$="-err"], [class*="-error"], .bad, .warn, .warnbox, [class*="-warn"], [class*="-bad"], [class*="-fail"], .res, .bal-res, .empty-state, .sess-talk, .rt-log, .rt-steps, .rt-time) { user-select: text; -webkit-user-select: text; }
-:where(button, label, summary, select, nav, menu, [role="tab"], [role="menu"], [role="menuitem"], [role="option"], [role="switch"], [draggable="true"], .pop, .seg, .opt, .grip),
-:where(button, label, summary, select, nav, menu, [role="tab"], [role="menu"], [role="menuitem"], [role="option"], [role="switch"], [draggable="true"], .pop, .seg, .opt, .grip) * { user-select: none; -webkit-user-select: none; }
+:where(button, label, summary, select, nav, menu, [role="tab"], [role="tablist"], [role="menu"], [role="menuitem"], [role="option"], [role="switch"], [role="slider"], [role="separator"], [draggable="true"], [class*="grip"], [class*="handle"], .pop, .seg, .segs, .opt, svg),
+:where(button, label, summary, select, nav, menu, [role="tab"], [role="tablist"], [role="menu"], [role="menuitem"], [role="option"], [role="switch"], [role="slider"], [role="separator"], [draggable="true"], [class*="grip"], [class*="handle"], .pop, .seg, .segs, .opt, svg) * { user-select: none; -webkit-user-select: none; }
 :where(input, textarea, [contenteditable="true"], [contenteditable=""]) { user-select: text; -webkit-user-select: text; }
 /* The tray panel sits on a frosted NSVisualEffectView, so its own paint is thin. */
 body.panel { --panel-tint: color-mix(in srgb, var(--bg) 93%, transparent); background: var(--panel-tint); border-radius: 12px; }
@@ -769,7 +777,7 @@ body.side-nav .crumb { display: flex; align-items: baseline; gap: 7px; min-width
    away however far the page is scrolled */
 .crumb > .crumb-up { padding: 0; color: var(--muted); cursor: pointer; transition: color .15s ease; --wails-draggable: no-drag; }
 @media (hover: hover) and (pointer: fine) { .crumb > .crumb-up:hover { color: var(--fg); } }
-body.side-nav :is(#usageTab, #view-library .lib-tabs, #view-plugins .lib-tabs, #setTabs) { display: none !important; }
+body.side-nav :is(#usageTab, #view-library .lib-tabs, #view-plugins .lib-tabs, #setTabs, #view-agents > .ra-head) { display: none !important; }
 /* the sidebar's button (app.js toggleSideNav), in the title bar where a Mac
    app has it: the drawing's left pane filled while the sidebar shows */
 .side-toggle { flex: none; }
@@ -1675,7 +1683,6 @@ body.masked :hover > .acct-eye, body.masked .pq-card:hover .acct-eye, body.maske
 .loading-kpi { min-height: 67px; justify-content: center; gap: 7px; }
 .loading-kpi .sk-number { width: 54%; height: 17px; }
 .loading-kpi .sk-label { width: 36%; height: 8px; }
-#view-usage.loading .opt { cursor: default; }
 .usage-cost { display: inline-flex; align-items: baseline; gap: 6px; min-width: 0; overflow: var(--line-clip, hidden); white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--muted); font-size: 12px; }
 .usage-cost b { font-size: 15px; font-weight: calc(600 + var(--ui-shift, 0)); color: var(--fg); }
 /* a tab with no sum leaves the refresh at the content's right edge (a
@@ -2902,14 +2909,22 @@ body.panel .foot { min-height: 0; padding: 5px 8px 7px 14px; border-top: 1px sol
    gateway hides Agents (remoteagents.js, #8318): a card per device under
    its name, a row per agent and key, when it was last seen at its end */
 .remote-agents { display: flex; flex-direction: column; gap: 6px; margin-top: 14px; flex: none; min-width: 0; }
-.remote-agents > .usage-note { margin: 0; }
+/* the Agents page's tabs (remoteagents.js agentTabs): This computer's list,
+   or Other computers' */
+#view-agents > .ra-head { display: flex; flex: none; margin: 0 0 10px; min-width: 0; }
+#view-agents.ra-others > :not(.ra-head, .remote-agents, .view-room),
+#view-agents:not(.ra-others) > .remote-agents { display: none !important; }
+#view-agents > .remote-agents { margin-top: 0; }
+.remote-agents > .usage-note, .ra-device > .usage-note { margin: 0; }
 /* its head, each device's name and Profiles' after it start on one line,
    the one every section's head over its card keeps (Guanran928 on X: the
    head sat on the card's edge, the names 4px in) */
-.remote-agents > .row-head { padding: 0 2px; }
+.remote-agents > .row-head, .remote-agents > .ra-pair, .ra-device > .usage-note { padding: 0 2px; }
 .ra-device { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
 .ra-device + .ra-device { margin-top: 6px; }
-.ra-device-name { padding: 0 2px; font-size: 12px; color: var(--fg-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ra-device-name { display: flex; gap: 10px; padding: 0 2px; font-size: 12px; color: var(--fg-2); white-space: nowrap; min-width: 0; }
+.ra-device-name > span:first-child { overflow: var(--line-clip, hidden); text-overflow: ellipsis; min-width: 0; }
+.ra-device-name .ra-seen { margin-left: auto; flex: none; color: var(--muted); }
 .ra-row .ra-seen { flex: none; font-size: 12px; color: var(--muted); white-space: nowrap; }
 .ra-row[data-readonly] .name { color: var(--fg-2); }
 .row-head { display: flex; align-items: center; height: 26px; }
@@ -3326,7 +3341,9 @@ body.window .ag-sk-icon { width: 22px; height: 22px; border-radius: 6px; }
    that stays in view as it scrolls: all or none, how many, Remove, Done.
    While picking, a row neither opens nor drags, and nothing is added. */
 #view-providers .pv-select { flex: none; }
-#view-providers .pv-sel { position: sticky; top: 0; z-index: 3; display: flex; align-items: center; gap: 10px; min-height: 40px; margin: 0 0 8px; padding: 6px 8px 6px 11px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); flex: none; }
+#view-providers .pv-sel { position: sticky; top: calc(var(--head-h, 0px) + var(--find-gap)); z-index: 3; display: flex; align-items: center; gap: 10px; min-height: 40px; margin: 0 0 8px; padding: 6px 8px 6px 11px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); flex: none; }
+/* held under the held head (#pvHead, its height --head-h), where it stands */
+body.window #view-providers .pv-sel { top: calc(var(--head-h, 0px) + var(--find-gap) - 2px); }
 #view-providers .pv-sel .note { font-size: 12px; color: var(--fg-2); white-space: nowrap; overflow: var(--line-clip, hidden); text-overflow: ellipsis; min-width: 0; }
 #view-providers .pv-sel input, #view-providers .pv-pickbox { margin: 0; flex: none; accent-color: var(--fg); }
 #view-providers .row.pv-pick { cursor: default; user-select: none; -webkit-user-select: none; }
@@ -4451,6 +4468,10 @@ body.panel .row.provider.pv-added::before { border-radius: 10px; }
 .sheet .none { padding: 14px 2px; color: var(--muted); font-size: 12px; }
 #gwModels .none { padding: 16px; color: var(--muted); font-size: 12px; text-align: center; }
 #view-gateway .row-head .find { margin-right: 8px; flex: 0 1 160px; min-width: 64px; }
+/* the Gateway keys header's buttons (Hide usage, Account groups, Add
+   gateway key) go onto a second line, at the right, when a narrow window
+   or a long language has no room for them beside the title */
+#gatewayKeysBlock > .row-head { flex-wrap: wrap; justify-content: flex-end; height: auto; min-height: 26px; row-gap: 2px; }
 /* filter strip by kind (All, Chat models, Image models…), above the list */
 .gw-kinds-bar { display: flex; align-items: center; margin: 2px 0 8px; min-width: 0; }
 .gw-kinds-bar[hidden] { display: none; }
@@ -4463,7 +4484,7 @@ body.panel .row.provider.pv-added::before { border-radius: 10px; }
 #gwModels[hidden] + #gwMedia > .gw-kind:first-child { margin-top: 2px; }
 #view-gateway .gw-kind .fold { flex: none; }
 #view-gateway .gw-kind .fold:disabled { cursor: default; background: none; }
-#view-gateway .gw-kind .gw-route { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 11px var(--code); color: var(--muted); user-select: text; -webkit-user-select: text; }
+#view-gateway .gw-kind .gw-route { min-width: 0; overflow: var(--line-clip, hidden); text-overflow: ellipsis; white-space: nowrap; font: 11px var(--code); color: var(--muted); user-select: text; -webkit-user-select: text; }
 #view-gateway .gw-kind .copy { flex: none; opacity: 0; }
 #view-gateway .gw-kind:hover .copy, #view-gateway .gw-kind .copy:focus-visible, #view-gateway .gw-kind .copy.done { opacity: 1; }
 @media (hover: none) { #view-gateway .gw-kind .copy { opacity: 1; } }
@@ -4530,20 +4551,28 @@ body.panel .row.provider.pv-added::before { border-radius: 10px; }
   .sheet .add-tools { order: 2; flex: 1 1 100%; flex-wrap: wrap; row-gap: 8px; }
   #addSheet .add-tools > .find { flex: 1 1 var(--hint-s, 0px); width: auto; min-width: min(100%, var(--hint-s, 0px)); }
 }
-/* the add sheet's head stays pinned at the top of #view-providers on every
-   width so Back to added and the single search stay within reach while
-   browsing the catalog (addToolsFloat toggles .stuck once tiles scroll under) */
-#addSheet > .row-head { position: sticky; top: 0; z-index: 5; min-height: 26px; }
-body.window #addSheet > .row-head { top: -2px; }
-#addSheet > .row-head::before {
+/* the list's head (#pvHead: the search, Select, Hide accounts, Add
+   provider) and the add sheet's (Back to added, the single search, Custom
+   provider, Import…) stay pinned at the top of #view-providers on every
+   width, so neither scrolls away (chen on Discord); addToolsFloat toggles
+   .stuck once something scrolls under */
+:is(#pvHead, #addSheet > .row-head) { position: sticky; top: 0; z-index: 5; }
+#addSheet > .row-head { min-height: 26px; }
+body.window :is(#pvHead, #addSheet > .row-head) { top: -2px; }
+:is(#pvHead, #addSheet > .row-head)::before {
   content: ""; position: absolute; z-index: -1; pointer-events: none;
   top: -6px; bottom: -6px; left: -6px; right: -6px; border-radius: 0 0 13px 13px;
   background: var(--frost, color-mix(in srgb, var(--bg) 92%, transparent));
   -webkit-backdrop-filter: saturate(1.6) blur(16px); backdrop-filter: saturate(1.6) blur(16px);
   box-shadow: 0 1px 0 transparent; opacity: 0; transition: opacity .18s var(--ease-out), box-shadow .18s var(--ease);
 }
-#addSheet > .row-head.stuck::before { opacity: 1; box-shadow: 0 1px 0 var(--line-2); }
-@supports not (color: color-mix(in srgb, red 50%, blue)) { #addSheet > .row-head::before { background: var(--ground); } }
+/* a row, or a field in it, brought into view or reached with Tab stops
+   under the held head (--head-h, app.js headRoom); on the rows, not the
+   view's scroll-padding, which had a click in the head's own search scroll
+   the page */
+#view-providers:not(.pv-adding) :is(#providers, #offProviders) * { scroll-margin-top: calc(var(--head-h, 0px) + 12px); }
+.stuck:is(#pvHead, #addSheet > .row-head)::before { opacity: 1; box-shadow: 0 1px 0 var(--line-2); }
+@supports not (color: color-mix(in srgb, red 50%, blue)) { :is(#pvHead, #addSheet > .row-head)::before { background: var(--ground); } }
 /* the provider editor, in a dialog */
 /* the label column is as wide as its longest label, so that label starts
    at the padding and the fields end the same way on the right (the
@@ -5257,9 +5286,13 @@ body.panel #find { display: none; }
    it, its padding out to the left; one after a word or a warning keeps it
    (every word a line starts with is an element: plugins/search/settings.js) */
 .feat-go > .link:first-child { margin-left: -4px; }
-/* the local model's row says a download, a device or an error in full */
-#privacyModelRow .val { gap: 8px; }
-#privacyModelRow .sub { white-space: normal; overflow-wrap: anywhere; }
+/* a local model row's controls (privacymodel.js's pmVal: Find with a
+   local model's and Read images with a local model's), the model's menu
+   held apart from Off and On. By the controls, not a row's id: the
+   images row reuses them and had .prefs .val's 2px (rigentei on X). Each
+   row's line, a download, a device or an error, wraps whole by
+   .row.pref .sub */
+.prefs .row.pref > .val.pm-val { gap: 8px; }
 /* Privacy › how it's found: the rules, always on while anything is masked,
    and the local model, which says why it can't be used while nothing is */
 .static-pill { display: inline-flex; align-items: center; height: 24px; padding: 0 10px; border-radius: 7px; font-size: 12px; color: var(--muted); background: var(--pill); white-space: nowrap; }
@@ -5532,6 +5565,7 @@ input.words.window-in { width: 96px; font-variant-numeric: tabular-nums; }
 .set-hint.on { opacity: 1; transform: none; }
 .set-hint > p { margin: 0; }
 .set-hint > p + p { margin-top: 4px; }
+.set-hint > p.whole { color: var(--fg); font-weight: calc(500 + var(--ui-shift, 0)); }
 @media (prefers-reduced-motion: reduce) { .set-hint { transition: opacity .15s ease; transform: none; } }
 :root[data-motion="reduce"] .set-hint { transition: opacity .15s ease; transform: none; }
 .prefs .val.rule-add { flex: 1 1 100%; max-width: none; margin-left: 0; gap: 6px; }
@@ -5737,10 +5771,9 @@ input.words.remote-key { width: 160px; }
 .status-act { margin-left: 4px; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
 @media (hover: hover) and (pointer: fine) { .status-act:hover { opacity: .75; } }
 
-/* the theme crossfades instead of snapping */
-html.theming, html.theming *, html.theming *::before, html.theming *::after {
-  transition: background-color .25s var(--ease), background .25s var(--ease), color .25s var(--ease), border-color .25s var(--ease), box-shadow .25s var(--ease) !important;
-}
+/* a change of theme or look shows in every region in the frame that draws
+   it, nothing fading into it (app.js themeSwap) */
+html.theming, html.theming *, html.theming *::before, html.theming *::after { transition: none !important; }
 
 /* Confirmation uses the top layer so an open editor remains intact underneath. */
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
@@ -6092,6 +6125,7 @@ body.panel .modal { padding: 16px 12px; }
 .prefs .sync-note .who .sub + .sub { margin-top: 2px; }
 .editor.sync-form { grid-template-columns: 86px minmax(0, 1fr); }
 .editor label.tick { display: flex; align-items: center; gap: 7px; text-align: left; padding-top: 0; color: var(--fg-2); cursor: pointer; }
+.editor .agent-ticks { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .editor label.tick input { margin: 0; }
 .editor .fname { flex: 1; min-width: 0; font-size: 12.5px; color: var(--fg-2); overflow: var(--line-clip, hidden); text-overflow: ellipsis; white-space: nowrap; }
 .editor.sync-form .done { grid-column: 1 / -1; font-size: 12.5px; color: var(--fg-2); user-select: text; -webkit-user-select: text; }
