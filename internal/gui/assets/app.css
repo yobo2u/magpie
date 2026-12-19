@@ -683,6 +683,9 @@ body.side-nav #nav .nav-gl-fold:active { transform: none; }
    glyph's strokes reach 2.5 to 13.5 of its 16, so the logo is drawn in the
    middle 11 of the 14px box, not across all of it */
 .nav-s-ic > .ic { display: flex; width: 100%; height: 100%; padding: 1.5px; box-sizing: border-box; }
+/* a logo drawn in parts (navicons.js logoSvg) is its row's ink, as a mask is,
+   whatever rule for svgs reaches it; its parts move past its box in play */
+.nav-s-ic > .ic > svg.logo { display: block; width: 100%; height: 100%; overflow: visible; color: inherit !important; }
 .nav-sub > button > span { min-width: 0; overflow: var(--line-clip, hidden); text-overflow: ellipsis; }
 .nav-sub > button > em { margin-left: auto; font-style: normal; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
 /* an update waiting, in the sidebar's dot colour, as the words the dot means */
@@ -5827,6 +5830,7 @@ html.theming, html.theming *, html.theming *::before, html.theming *::after { tr
    then the whole address, which the reader checks before Open */
 .action-confirm .link-host { display: block; margin: 0 0 6px; color: var(--fg); font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
 .action-confirm .link-url { display: block; padding: 8px 10px; border-radius: 8px; background: var(--card-2); color: var(--fg-2); font: var(--code-style, normal) var(--code-weight, 400) 12px/1.5 var(--code-font, var(--code)); font-stretch: var(--code-stretch, 100%); white-space: normal; overflow-wrap: anywhere; word-break: break-all; user-select: all; -webkit-user-select: all; }
+.action-confirm .link-note { display: block; margin: 10px 0 0; color: var(--fg-2); font-size: 13px; }
 @media (pointer: coarse) { .action-confirm button { min-height: 44px; min-width: 44px; } }
 /* ---------- modal ---------- */
 .modal {
@@ -5955,6 +5959,10 @@ body.panel .modal { padding: 16px 12px; }
      (#2142, #1864, #2023). No specificity: any transition declared wins. */
   :where(*), :where(*)::before, :where(*)::after { transition-property: none; }
   .skeleton, .sk-bird .wing { animation: none !important; }
+  /* a row lit where a way led (a Plugins row looked for, the row Routing
+     leads to) is a colour, not a move: it stays lit as long, or it was
+     gone the moment it came (chen on Discord) */
+  .pm-row.find-lit, .rt-found { animation-duration: 2.5s !important; }
 }
 
 /* A browser on a phone: keep the desktop and tray's layout independent.

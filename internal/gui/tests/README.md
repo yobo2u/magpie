@@ -74,6 +74,18 @@ middle of the list too. Desktop and web at 1100px and 420px, in all five
 languages, on Chromium and WebKit; `MAGPIE_ASSETS` selects older assets
 to see it fail, `BROWSER`, `LANGS` and `WIDTHS` narrow a run.
 
+`group-head-flush.test.cjs` checks that a held routing group heading
+meets the edge it is held at with no gap (chen on Discord: rows showed in
+a strip between the stuck title and the top bar). Scrolled 6px and 200px
+past where the heading is first held, the ground drawn behind it starts
+at the view's top edge, the top bar's foot, beside the sidebar, and at the
+foot of the held toolbar's frost in a narrow window, within half a pixel;
+just under that edge the heading is hit across its width, not a row.
+Desktop and web at 1280, 1100, 900, 700 and 420px, Chinese and English,
+on Chromium and WebKit; `MAGPIE_ASSETS` selects older assets to see it
+fail (red at 3.0px beside the sidebar), `BROWSER`, `LANGS` and `WIDTHS`
+narrow a run.
+
 `group-switch-stays.test.cjs` checks that a routing group's switch leaves
 the page where it was (Jiabubu on Discord: the group went to the ones off
 further down and the page followed it). Scrolled to a group among 26, its
@@ -753,8 +765,9 @@ written. English and Chinese, Chromium and WebKit, with the API faked.
 
 `plugin-keys-url.test.cjs` checks a plugin's keys page (auth.keysUrl):
 "Get a key ↗" sits in the key's form beside its field, and a click shows
-magpie's own dialog naming the host the address parses to and the whole
-address; only its Open posts /api/open, and Cancel or Escape opens nothing.
+magpie's own dialog naming the host the address parses to, the whole
+address, and that the page isn't magpie's, so what it says is the user's to
+check; only its Open posts /api/open, and Cancel or Escape opens nothing.
 A look-alike IDN host is named as its punycode; an address with a user
 name (vendor@elsewhere) or a javascript: one opens no dialog and nothing,
 and a plugin naming none shows no link.
@@ -2111,6 +2124,18 @@ lights its chip on every row while Claude Code keeps what it had, and for
 servers isn't offered again once the only one it can reach (not the SSE one)
 is on; the clicks scroll nothing; Chromium and WebKit, in English and
 Chinese, with `/api/plugins` faked.
+
+`library-by-agent-twins.test.cjs` checks that agents reading the very same
+skills folder or MCP file are one row by agent (xMopf7RF on X: Antigravity
+and Antigravity CLI, both on `~/.gemini/config`, were two rows in Skills by
+agent and MCP servers by agent). In both sheets the twins are one row,
+"Antigravity · Antigravity CLI", titled with what its one switch is for,
+counting what the shared file has; Turn all off and Turn all on post both
+ids and say so under the joined name. The MCP router's Connect… sheet lists
+them as one switch posting both ids, counted as one agent. Grok and Grok
+CLI, with files of their own, stay two rows. Every language, Chromium and
+WebKit, at 860px and 420px with no sideways scroll; `MAGPIE_ASSETS` selects
+older assets to see it fail, `BROWSER`, `LANGS` and `WIDTHS` narrow a run.
 
 `remove-all-skills.test.cjs` opens the Library's Skills tab with three
 skills, two kept by magpie and one linked from a folder of the user's

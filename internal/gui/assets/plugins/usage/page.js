@@ -4065,14 +4065,19 @@ function drawLedTrend() {
     if (ledSplit === "modelAt") {
       // provider/model: both filters, the provider's id has no "/"
       const q = $("#ledQ"), cut = x.id.indexOf("/"), off = picked === x.id;
-      const prov = x.id.slice(0, cut), keepProv = !!ledProvider && !ledLent.has("provider") && ledProvider === prov;
+      const prov = x.id.slice(0, cut), mod = x.id.slice(cut + 1);
+      const keepProv = !!ledProvider && !ledLent.has("provider") && ledProvider === prov;
+      const keepModel = !!ledModel && !ledLent.has("model") && ledModel === mod;
+      if (keepProv && keepModel) return;
       if (!keepProv) {
         ledProvider = off ? "" : prov;
         ledLent.add("provider");
       }
-      ledModel = off ? "" : x.id.slice(cut + 1);
-      ledQuery = ledModel; q.value = ledQuery;
-      ledLent.add("model");
+      if (!keepModel) {
+        ledModel = off ? "" : mod;
+        ledQuery = ledModel; q.value = ledQuery;
+        ledLent.add("model");
+      }
     } else if (ledSplit === "provider") { ledProvider = ledProvider === x.id ? "" : x.id; ledLent.add("provider"); }
     else if (ledSplit === "agent") { ledAgent = ledAgent === x.id ? "" : x.id; ledLent.add("agent"); }
     else if (ledSplit === "callerKey") { ledCallerKey = ledCallerKey === x.id ? "" : x.id; ledLent.add("callerKey"); }
@@ -4406,7 +4411,7 @@ new ResizeObserver(() => {
     // again at the width it had fits nothing again (#4064: each fit of a
     // hundred rows restyles them twice and lays them out)
     if (!wrap.clientWidth) return;
-    if (wrap.clientWidth !== ledFitW) { ledFitW = wrap.clientWidth; ledFit(true); }
+    if (wrap.clientWidth !== ledFitW || ledgerWant !== ledFitWant) { ledFitW = wrap.clientWidth; ledFit(true); }
     wrap.dataset.fitW = wrap.clientWidth;
     ledHScroll();
   });
@@ -4564,13 +4569,14 @@ const ledNoSpeed_ = (r) => {
 const ledFloorSpeed = (r) => { const f = ledFloor_(r); return f ? f.n / (f.w / 1000) : 0; };
 
 // the table as wide as the window, when leaving out what the row's details
-// say anyway makes it so: else it scrolls sideways (#799). The width decides
-// it: fresh, a new width fits it from the start; else (the newest page read
-// again, a filter, a row grown) it leaves out no less than it did at this
-// width, so a refresh only ever takes a step further and never puts the
-// cache columns back under the reader (supermc5657 on Discord: In and the
-// cache apart, a refresh later together)
-let ledFitLevel = 0, ledFitAt = 0;
+// say anyway makes it so: else it scrolls sideways (#799). The width and
+// query decide it: fresh (a new width) or a new filter/page (ledgerWant
+// changed, #10764) fits it from the start; a refresh of the same query at
+// the same width leaves out no less than it did, so a timer refresh only
+// ever takes a step further and never puts the cache columns back under
+// the reader (supermc5657 on Discord: In and the cache apart, a refresh
+// later together)
+let ledFitLevel = 0, ledFitAt = 0, ledFitWant = "";
 const LED_FIT_STEPS = ["tight", "tighter", "tight2"];
 function ledFit(fresh) {
   const wrap = $("#ledWrap"), table = wrap.querySelector("table.led");
@@ -4587,7 +4593,7 @@ function ledFit(fresh) {
   };
   const w = wrap.clientWidth;
   // out of sight it has no width to fit by: it keeps what it had
-  let n = !w || (!fresh && w === ledFitAt) ? ledFitLevel : 0;
+  let n = !w || (!fresh && w === ledFitAt && ledgerWant === ledFitWant) ? ledFitLevel : 0;
   // each step this table was too wide at, and the width it took there,
   // which a window's width doesn't change: a new width passes those still
   // too wide without restyling the hundred rows at each and laying them
@@ -4608,6 +4614,7 @@ function ledFit(fresh) {
     while (n < LED_FIT_STEPS.length && over()) { need[n] = wrap.scrollWidth; step(++n); }
     ledFitLevel = n;
     ledFitAt = w;
+    ledFitWant = ledgerWant;
   }
   const tight = n > 0;
   if (!hint) {
@@ -7137,10 +7144,11 @@ function packUsage() {
   usagePacked = { most, keys, n: best.n };
   if (!held.some(Boolean) && !cards.some((c) => usageWaiting(c.dataset.key)) && usageTall["#" + most] !== best.n) { usageTall["#" + most] = best.n; usageTallKeep(); }
   list.classList.add("packed");
+  const allFolded = cards.every((c) => c.dataset.folded);
   best.at.forEach(([c, top, h], i) => {
     const area = `${top + 1} / ${c + 1} / span ${Math.max(1, h)} / span 1`;
     if (cards[i].style.gridArea !== area) cards[i].style.gridArea = area;
-    const min = cards[i].dataset.folded || held[i] ? h + "px" : "";
+    const min = cards[i].dataset.folded == 1 || allFolded && cards[i].dataset.folded || held[i] ? h + "px" : "";
     if (cards[i].style.minHeight !== min) cards[i].style.minHeight = min;
   });
   // the cards drawn anew or moved to another column: the one being read
@@ -7148,11 +7156,13 @@ function packUsage() {
   followPin($("#view-usage"));
 }
 // foldedHeights: a folded card as tall as the tallest folded one of one
-// account, or whole rows of it, so folded cards line up in a grid; an
-// open one stays as tall as itself (jen_celeus on X)
+// account, or whole rows of it when every card is folded so the grid
+// lines up; an open card (or multi-account card with All N accounts open
+// or in a mixed grid, #10797) stays as tall as itself (jen_celeus on X)
 function foldedHeights(cards, hs) {
   const row = Math.max(0, ...hs.filter((h, i) => cards[i].dataset.folded == 1)) + USAGE_GAP;
-  return hs.map((h, i) => row > USAGE_GAP && cards[i].dataset.folded ? Math.ceil((h + USAGE_GAP) / row - .01) * row - USAGE_GAP : h);
+  const all = cards.every((c) => c.dataset.folded);
+  return hs.map((h, i) => row > USAGE_GAP && (cards[i].dataset.folded == 1 || all && cards[i].dataset.folded) ? Math.ceil((h + USAGE_GAP) / row - .01) * row - USAGE_GAP : h);
 }
 // usagePlace packs heights hs into n columns: [column, top, height] each
 function usagePlace(n, hs) {

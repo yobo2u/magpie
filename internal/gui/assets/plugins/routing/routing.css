@@ -513,6 +513,9 @@ body.side-nav #view-groups .rt-gacts.afloat {
 body.side-nav.mac #view-groups .rt-gacts.afloat { padding-top: calc(2px / var(--zoom, 1)); }
 body.side-nav #view-groups .rt-gacts.afloat > * { pointer-events: auto; --wails-draggable: no-drag; }
 body.side-nav.tools-tight #view-groups .rt-gacts.afloat :is(.rt-togallery, .rt-gsmartbtn) > span { display: none; }
+/* the filter goes up with them, first, giving way to them down to a box
+   that still shows what is typed */
+body.side-nav #view-groups .rt-gacts.afloat > .rt-gfilter { flex: 0 1 220px; width: auto; min-width: 110px; margin: 0 6px 0 0; }
 /* a narrow window has no room in its bar: the toolbar stays at the top of
    the page, frosted once the groups pass under it */
 body:not(.side-nav) #view-groups .rt-gsec > .row-head:first-child { position: sticky; top: 0; z-index: 5; }
@@ -767,9 +770,15 @@ button.rt-session { cursor: pointer; }
 .rt-hub i.rt-go:hover { box-shadow: 0 0 0 3px var(--card-2), 0 0 0 4px var(--fg); }
 .rt-hub i.rt-go:focus-visible { box-shadow: 0 0 0 3px var(--card-2), 0 0 0 4px var(--fg); }
 .rt-go:focus-visible { outline: none; }
-.rt-found { animation: rtfound 1.4s ease-out; }
-@keyframes rtfound { 0%, 40% { box-shadow: inset 0 0 0 2px var(--fg); } 100% { box-shadow: inset 0 0 0 2px transparent; } }
-@media (prefers-reduced-motion: reduce) { .rt-found { animation: none; } }
+/* the row a way here leads to is lit as a Plugins row looked for is
+   (pm-lit): green ring, green ground, held two seconds, then gone. Its
+   corners are the list's inside its border, so the first row's ring is not
+   cut by the list's rounded top, and the lines between rows don't bend
+   round them while it is lit (chen on Discord: a black ring, clipped at
+   the top) */
+.rt-found { animation: pm-lit 2.5s ease-out; border-radius: 11px; border-top-color: transparent; }
+body.panel .rt-found { border-radius: 10px; }
+.rt-found + * { border-top-color: transparent; }
 /* an account or key: one cell each, alike (danzi002 on Discord: "显示的好
    乱"). Its name, plan and Try now on one line, a dot before it for how it
    is; under it what is left or when it is back, how it fared on hover.
@@ -1090,9 +1099,12 @@ body.window .rt-gedit > .bar { --vfoot: 8px; }
    box is every editor's (group-fold.test.cjs). The ground is drawn only
    held (client.js gStuck): in place the editor's own is behind it. It is
    square, and a click on it is the heading's. Under Save and Cancel's
-   bar as the group leaves */
+   bar as the group leaves. Beside the sidebar it is held from the view's
+   own top edge, not under its --ring-room padding, or rows showed in a
+   3px strip over its ground (chen on Discord); under the held toolbar the
+   ground meets the toolbar's frost */
 .rt-gedit { --ged-pt: 16px; --ged-px: 18px; }
-.rt-gedit > .ehead { position: sticky; top: calc(var(--ged-pt) - 1.5px); z-index: 2; }
+.rt-gedit > .ehead { position: sticky; top: calc(var(--ged-pt) - 1.5px - var(--ring-room)); z-index: 2; }
 body:not(.side-nav) #view-groups .rt-gedit > .ehead { top: calc(var(--rt-ghead, 26px) + 4px + var(--ged-pt) - 1.5px); }
 .rt-gedit > .ehead.stuck::before {
   content: ""; position: absolute; z-index: -1;

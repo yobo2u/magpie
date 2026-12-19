@@ -2829,6 +2829,7 @@ async function info(id, key, strict, limit, quiet, signal, refresh, local) {
         ...(m.modalities?.output ? { output: modalities(m.modalities.output) } : {}),
       },
       variants: m.variants ?? was?.variants ?? {},
+      ...(m.multiAgentVersion === "v1" ? { multiAgentVersion: "v1" } : {}),
       // what the config itself says of the model's sampling, as Factory's
       // config models say temperature of their OpenAI route (plugins#154)
       ...(m.temperature !== undefined ? { temperature: m.temperature } : {}),
@@ -3535,6 +3536,7 @@ function rowOf(id, a, keys, stored, p, own) {
         released: m.release_date ?? "",
         cost: m.cost,
         variants: Object.keys(m.variants ?? {}),
+        agentsV1: m.multiAgentVersion === "v1",
         free: m.free === true,
         // what a request costs of the plan's credits, as a multiple,
         // and before a discount running now (Qoder's price_factor)
@@ -3676,7 +3678,12 @@ let nextSession = 1
 // again is the account a sign-in is started for from its row ("Sign in
 // again", `magpie plugin login --account`): the sign-in still goes to a new
 // account (account "new"), and settle keeps it there only when it is that
-// account.
+// account. Its plugin is handed a copy of that account's saved sign-in
+// (magpie's own field, which OpenCode doesn't give: authorize(inputs,
+// { signal, account })), so a method may change one thing of it and keep
+// the rest: Loomy's web session for its check-in, which went stale on its
+// own while the gateway session it chats with still worked, had no way in
+// but a whole new sign-in by SMS (plugins#2764).
 async function authorize({ provider, method, inputs, account, again, proxy }, signal) {
   const m = authOf(provider).methods[method]
   if (!m) throw new Error(`no sign-in method ${method} for ${provider}`)
@@ -3687,7 +3694,7 @@ async function authorize({ provider, method, inputs, account, again, proxy }, si
   // auth login) calls, and a plugin told so asks its questions on the
   // terminal, magpie's stdin here (opencode-antigravity-auth waited on its
   // "Project ID" prompt, the sign-in never starting)
-  const a = await signingIn(signal, proxy ?? "", provider, key, () => m.authorize(m.prompts?.length ? inputs ?? {} : undefined, { signal }))
+  const a = await signingIn(signal, proxy ?? "", provider, key, () => m.authorize(m.prompts?.length ? inputs ?? {} : undefined, signInCtx(provider, again, signal)))
   if (signal?.aborted) throw abortedSignIn()
   // a plugin that can't start the sign-in may say why as an api method's
   // authorize does ({ type: "failed", error }) rather than throw; with no
@@ -3702,6 +3709,15 @@ async function authorize({ provider, method, inputs, account, again, proxy }, si
   // Grok Build's `grok login` opens it on macOS and Windows, and magpie's
   // opening it too showed it twice (andyfmyth on X)
   return { ok: true, session, url: a.url ?? "", instructions: a.instructions ?? "", method: a.method, opened: a.opened === true }
+}
+
+// signInCtx is what a plugin's authorize is handed beside its inputs: the
+// signal, and for a sign-in again (again) a copy of that account's saved
+// sign-in, never another account's or another provider's.
+function signInCtx(provider, again, signal) {
+  const was = againOf(provider, again)
+  const account = was ? authCopy(was) : undefined
+  return { signal, ...(account ? { account } : {}) }
 }
 
 // failed is a sign-in's failure, with why, where the plugin tells it
@@ -3777,9 +3793,11 @@ function importOf(auth) {
 // container above all, gets it from magpie's sign-in rather than a shell:
 //   auth.cli.name: the CLI, as the sign-in names it ("Installing {name}…").
 //   auth.cli.installed(): whether it is on this machine now.
-//   auth.cli.install({ signal }): installs it, resolving once it is there;
-//     magpie's sign-in starts this when installed() is false, then asks
-//     the method's authorize.
+//   auth.cli.install({ signal, progress }): installs it, resolving once it
+//     is there; magpie's sign-in starts this when installed() is false,
+//     then asks the method's authorize. progress(done, total) says how
+//     many bytes of how many (0 when unknown) it has downloaded, which
+//     the sign-in shows.
 //   auth.cli.manual: how a person installs it, told when install fails.
 function cliOf(auth) {
   const c = auth?.cli
@@ -3801,13 +3819,66 @@ async function cliInstalled({ provider }) {
 }
 
 // installCli runs the plugin's installer through the proxy the
-// subscription's requests take (#1663), ended when magpie gives it up
+// subscription's requests take (#1663), ended when magpie gives it up.
+// What it says of its download goes to magpie as {event: "cliProgress",
+// provider, done, total}, four times a second at most, its newest count
+// always, before the install's answer.
 async function installCli({ provider, proxy }, signal) {
   const c = cliHook(provider)
-  const step = via.run(proxy ?? "", () => c.install({ signal }))
-  await (signal ? bounded(Promise.resolve(step), signal) : step)
+  const progress = cliProgressTo(provider, signal)
+  const step = via.run(proxy ?? "", () => c.install({ signal, progress }))
+  try {
+    await (signal ? bounded(Promise.resolve(step), signal) : step)
+  } finally {
+    progress.end()
+  }
   if (signal?.aborted) throw new DOMException("the install was cancelled", "AbortError")
   return null
+}
+
+const cliProgressEvery = 250
+
+// cliProgressTo is the progress(done, total) an install is handed: each
+// count goes to magpie at once, or, within a quarter second of the last
+// one sent, once that quarter second is up, so the newest count always
+// gets there even when the download stalls after it. end() sends what is
+// still held and stops it.
+function cliProgressTo(provider, signal) {
+  let last = 0
+  let sent = -1
+  let held = null
+  let timer = null
+  let ended = false
+  const flush = () => {
+    timer = null
+    if (!held || ended || signal?.aborted) return
+    const [done, total] = held
+    held = null
+    last = Date.now()
+    sent = done
+    send({ event: "cliProgress", provider, done, total })
+  }
+  const tell = (done, total) => {
+    if (ended || signal?.aborted) return
+    const d = Number(done)
+    const n = Number(total)
+    if (!Number.isFinite(d) || d < 0) return
+    held = [Math.floor(d), Number.isFinite(n) && n > 0 ? Math.floor(n) : 0]
+    if (held[0] === sent) {
+      held = null
+      return
+    }
+    if (timer) return
+    const wait = last + cliProgressEvery - Date.now()
+    if (wait <= 0) flush()
+    else timer = setTimeout(flush, wait)
+  }
+  tell.end = () => {
+    if (timer) clearTimeout(timer)
+    flush()
+    ended = true
+  }
+  return tell
 }
 
 async function importFiles({ provider, texts, proxy }, signal) {
@@ -3846,7 +3917,7 @@ async function apiKey({ provider, method, inputs, key, account, again, proxy }, 
     await setAuth(at, { type: "api", key, ...md })
     return { ok: true, provider, account: await settle(provider, at, to) }
   }
-  const r = await signingIn(signal, proxy ?? "", provider, at, () => m.authorize(inputs ?? {}, { signal }))
+  const r = await signingIn(signal, proxy ?? "", provider, at, () => m.authorize(inputs ?? {}, signInCtx(provider, again, signal)))
   if (signal?.aborted) throw abortedSignIn()
   if (!r || r.type !== "success") return failed(r)
   // nothing to keep: no key typed, and the plugin's authorize gave none
@@ -4359,6 +4430,7 @@ async function usageOf(provider, account, signal, printOnly = false, asked = fal
   const ids = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === "string") : [])
   return {
     ...(u.notRead === true ? { notRead: true } : {}),
+    ...(u.kind === "subscription" || u.kind === "plan" || u.kind === "balance" ? { kind: u.kind } : {}),
     plan: text(u.plan),
     until: when(u.until),
     renew: u.renew === "auto" || u.renew === "off" ? u.renew : "",

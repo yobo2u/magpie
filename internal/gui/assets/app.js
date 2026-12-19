@@ -6402,6 +6402,14 @@ const agentModelPick = () => (agentModelPick.p ||= import("./agentmodelpick.js")
 // list with groups waits for it, so its rows are drawn in their groups
 const pvg = () => (pvg.p ||= import("./pvgroups.js").catch(statusErr).finally(() => (pvg.done = 1)));
 function renderProviders(quiet) {
+  // A refresh can finish under a finger on More, even on another page.
+  // Removing More sends the click to the card below. On iOS, redrawing
+  // the visible list alone can suppress the click. Draw the latest list
+  // once when More closes, whether by a pick or by dismissal.
+  if (protoMenu?.anchor.matches(".nav-more")) {
+    protoMenu.done = () => providers && renderProviders(quiet);
+    return;
+  }
   pasteLoad();
   // an editor waits for advgroups.js, so its rows never move after it draws
   // (#7051), and the rows for agentmodelpick.js, in the same wait: a second
@@ -12888,7 +12896,7 @@ async function followSignIn(id) {
       if (signing.state === "installing" && st.state === "waiting" && st.url && !st.opened && !signing.linkOnly) {
         signInPage(st.url, id);
       }
-      if (signing.state !== st.state || signing.url !== st.url || signing.code !== st.code) {
+      if (signing.state !== st.state || signing.url !== st.url || signing.code !== st.code || signing.installDone !== st.installDone) {
         signing = { ...st, ...signingKept(), callbackURL: signing.callbackURL, callbackSubmitting: signing.callbackSubmitting, callbackSubmitted: signing.callbackSubmitted, callbackError: signing.callbackError };
         renderProviders();
         copyCodeOnce();
@@ -13121,14 +13129,7 @@ function cancelSignIn() {
 }
 
 // A sign-in goes through its account's proxy (#1663); another can be
-// picked. proxyShown hides the name and password.
-function proxyShown(u) {
-  if (String(u || "").startsWith("@")) return savedProxyName(u);
-  return String(u || "").replace(/^([a-z][a-z0-9+.-]*:\/\/)[^@/]*@/i, "$1");
-}
-function proxyName(v) {
-  return !v ? t("Global proxy") : v === "direct" ? t("Direct") : proxyShown(v);
-}
+// picked: proxyShown and proxyName are in signsheets.js.
 
 // signProxy: the proxy a sign-in goes through and its Test (signsheets.js).
 // Loaded late, they fill acts in place: a redraw would swap the buttons
@@ -13138,9 +13139,6 @@ function signProxy(sub, tt, acts = el("span", "acts")) {
   tt.append(acts);
   import("./signsheets.js").then(() => acts.isConnected && signProxyRow(sub, tt, acts, 1), () => {});
 }
-
-// A Copilot account with data residency signs in at <name>.ghe.com (#723).
-const GHE_HOST = /^(https?:\/\/)?[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.ghe\.com\/?$/i;
 
 // copilotHostSwitch: the link from a Copilot sign-in to the other place it
 // can be — an enterprise's GHE.com, or back to github.com.
@@ -13232,6 +13230,8 @@ function renderSigning(sub) {
   if (signing.state === "installing") {
     tt.append(el("span", "n", t("Installing {cli}…", { cli: signing.installing })),
       el("span", "s", t("{name} is used through its own CLI, which isn't on this computer yet. magpie is installing it with the official installer; the sign-in page opens as soon as it's done.", { name: sub.name })));
+    // how far a plugin's download is, in signsheets.js (tmr11235 on X)
+    if (signing.installDone > 0) import("./signsheets.js").then(() => tt.isConnected && cliGot(tt, signing), () => {});
     box.append(tt);
     const x = el("button", "text", t("Cancel"));
     x.onclick = cancelSignIn;
@@ -13670,12 +13670,12 @@ function renderAccounts(a, p) {
     // stopped for a while: when it is used again
     if (l.offUntil) line.append(el("span", "using", t("Back at {time}", { time: restBack(l.offUntil) })));
     line.append(el("span", "grow"));
+    // Sign in again, to this account (a setup-token's is made again)
+    const signAgain = (cls, site, token = l.token) => Object.assign(el("button", cls, t("Sign in again")), { type: "button", onclick: () => token ? startClaudeToken() : startSignIn(a.agent, false, site, { user: l.user }) });
     if (unusable(l)) {
       row.classList.add("signed-out");
       line.append(el("span", "using", t("Sign-in required")));
-      const again = el("button", "text", t("Sign in again"));
-      again.onclick = () => l.token ? startClaudeToken() : startSignIn(a.agent, false, undefined, { user: l.user });
-      line.append(again);
+      line.append(signAgain("text"));
       // the one Claude Code is signed in to goes as rmInUse says
       line.append(l.active ? rmInUse() : forgetOf());
     } else if (l.accessOnly && (l.lapsed || quotaGone(l))) {
@@ -13687,9 +13687,7 @@ function renderAccounts(a, p) {
     } else if (signedOut(l)) {
       row.classList.add("signed-out");
       line.append(el("span", "using", t("Sign-in required")));
-      const again = el("button", "text", t("Sign in again"));
-      again.onclick = () => startSignIn(a.agent, false, againSite(l), { user: l.user });
-      line.append(again, forgetOf(true));
+      line.append(signAgain("text", againSite(l), false), forgetOf(true));
     } else if (l.active && kept && l.user !== firstUser) {
       // signed in to, kept so, and tried at its place in the order
       const signed = el("span", "using", l.paused ? t("Paused") : t("Signed in"));
@@ -13757,10 +13755,7 @@ function renderAccounts(a, p) {
     // a Claude sign-in about to end, or ended, while not signed out yet
     if (l.signInEnds && !l.lapsed) {
       aq.append(signInEndSpan(l.signInEnds, "aq-until"));
-      const again = el("button", "text aq-until aq-again", t("Sign in again"));
-      again.type = "button";
-      again.onclick = () => l.token ? startClaudeToken() : startSignIn(a.agent, false, undefined, { user: l.user });
-      aq.append(again);
+      aq.append(signAgain("text aq-until aq-again"));
     }
     // Check in now (xwoffice_91592)
     const ci = !l.lapsed && quota?.[l.user];
@@ -13772,6 +13767,12 @@ function renderAccounts(a, p) {
     row.append(aq);
     row.classList.add("with-aq"); // not :has(.aq), which Safari 15.0 lacks (#220)
     if (p) row.append(...accountRestLines(p, l.user)); // maxleebeta on Discord
+    // a plugin's account still signed in is signed in again under ⋯, to
+    // give it what its sign-in asks beside: Loomy's web session for its
+    // check-in went stale while the account still chatted (plugins#2764).
+    // The plugin is handed the account's sign-in, so a method can change
+    // that alone (host.js signInCtx)
+    if (sub?.plugin && !row.classList.contains("signed-out") && sub.plugin.methods?.some((m) => m.type === "oauth")) line.append(signAgain("text quiet"));
     // Remove goes under ⋯ too, but beside Sign in again while signed out
     if (!row.classList.contains("signed-out")) tools.append(...line.querySelectorAll(":scope > .text.quiet"));
     if (tools.childElementCount) {
@@ -15373,27 +15374,23 @@ const keyboardMoved = (e) => e.target === document && touchScreen();
 // On a touch screen a resize, or the window scrolled, is a keyboard
 // coming or going, the menu's own field's often: the menu is placed again
 // (box.placed, from placeMenu).
-function holdMenu(box, anchor, own, scroll, done) {
-  const keys = own;
+function holdMenu(box, anchor, keys, scroll, done) {
   const outside = (e) => { if (!box.contains(e.target) && !anchor.contains(e.target)) closeProtoMenu(); };
   const resize = () => touchScreen() && anchor.isConnected ? box.placed?.() : closeProtoMenu();
   const scrolled = (e) => keyboardMoved(e) ? anchor.isConnected && box.placed?.() : scroll(e);
-  document.addEventListener("mousedown", outside, true);
-  document.addEventListener("keydown", keys, true);
-  document.addEventListener("scroll", scrolled, true);
+  const events = [["mousedown", outside], ["keydown", keys], ["scroll", scrolled]];
+  for (const [type, fn] of events) document.addEventListener(type, fn, true);
   addEventListener("resize", resize);
-  protoMenu = { box, anchor, outside, keys, scroll: scrolled, resize, done };
+  protoMenu = { box, anchor, events, resize, done };
 }
 function closeProtoMenu() {
   if (!protoMenu) return;
-  protoMenu.anchor.classList.remove("open");
-  if (protoMenu.anchor.hasAttribute("aria-expanded")) protoMenu.anchor.setAttribute("aria-expanded", "false");
-  protoMenu.box.remove();
-  document.removeEventListener("mousedown", protoMenu.outside, true);
-  document.removeEventListener("keydown", protoMenu.keys, true);
-  document.removeEventListener("scroll", protoMenu.scroll, true);
-  removeEventListener("resize", protoMenu.resize);
-  const done = protoMenu.done;
+  const { anchor, box, events, resize, done } = protoMenu;
+  anchor.classList.remove("open");
+  if (anchor.hasAttribute("aria-expanded")) anchor.setAttribute("aria-expanded", "false");
+  box.remove();
+  for (const [type, fn] of events) document.removeEventListener(type, fn, true);
+  removeEventListener("resize", resize);
   protoMenu = null;
   done?.();
 }
@@ -15530,7 +15527,7 @@ function openProtoMenu(anchor, opts, value, choose, head = "Protocol this key sp
   // A live pick can shrink the list or wrap its heading and clamp the scroll.
   // Only the reader's scroll dismisses it; the click guard holds its anchor.
   const scroll = (e) => {
-    if (box.contains(e.target) || live && !readerTurn()) return;
+    if (box.touching || live && !readerTurn()) return;
     if (scrollCloses(box, e)) closeProtoMenu();
   };
   const keys = (e) => {
@@ -16223,11 +16220,12 @@ function renderQuotas(lazy) {
     const folded = shut ? new Set(subs) : keys ? keysFolded(subs) : accts ? acctsFolded(subs) : new Set();
     // one account or key folds from its head, in brief its windows alone;
     // folded cards are packed to one height (PILIHU2023 on X): one account,
-    // or several under All N accounts, a row; several in brief, whole rows.
+    // or several under All N accounts, a row; several in brief with no
+    // All N accounts, whole rows (#10797).
     // One with no figures (a plan alone) has nothing to fold
     const figures = !several && (first.windows?.length || first.balance || first.bound);
     const lone = figures && !usageAcctOpen(first, subs);
-    if (lone || shut || several && !keys && subs.every((q) => !usageAcctOpen(q, subs))) card.dataset.folded = several && !shut ? "n" : 1;
+    if (lone || shut || several && !keys && !all && subs.every((q) => !usageAcctOpen(q, subs))) card.dataset.folded = several && !shut ? "n" : 1;
     // an account's figures; a provider bound into the card (drawBound)
     // draws its own in its own box
     const part = (sub, subs, into, brief = !usageAcctOpen(sub, subs)) => {
@@ -21648,18 +21646,15 @@ async function renderUpdate(r, u) {
       if (u.gaveUp) sub.classList.add("wraps");
       btn(t("Restart to update"), (e) => (u.error ? install() : confirmUpdate(u, () => install(), e.currentTarget)));
       if (u.error && u.url) btn(t("Download"), open);
+      // a newer one out than the one downloaded, which the restart keeps
+      // to (slow networks, KaCli): a click downloads it (Moer on Discord)
+      if (u.passedBy && !u.error) (sub.textContent += " · " + t("{v} is out", { v: u.passedBy })), btn(t("Download update"), check);
       break;
     }
     case "found": {
       // downloads wait for a click (#2296): what is out, and its size
       sub.textContent = t("{v} is out", { v: u.latest }) + (u.size ? " · " + t("{done} MB", { done: (u.size / 1e6).toFixed(1) }) : "");
-      const get = btn(t("Download update"), async () => {
-        if (updateBusy) return;
-        get.disabled = true;
-        get.classList.add("busy");
-        const a = await api(updatePath("update/install"), {}).catch((e) => ({ state: "error", error: e.message, current: u.current }));
-        if (r.isConnected) renderUpdate(r, a);
-      });
+      btn(t("Download update"), (e) => ((e.currentTarget.disabled = true), import("./versionrow.js").then(() => getUpdate(r, u))));
       btn(t("Check"), check);
       page();
       break;
