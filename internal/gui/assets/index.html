@@ -181,13 +181,13 @@
 
 <main class="view" id="view-plugins" hidden></main>
 
-<main class="view" id="view-settings" hidden>
+<main class="view set-wait" id="view-settings" hidden>
   <div class="row-head set-head"><div class="warm-tabs set-tabs" id="setTabs" role="tablist" aria-label="Settings">
     <button type="button" role="tab" id="setTab-general" data-set="general" aria-controls="setPage-general" data-t>General</button>
     <button type="button" role="tab" id="setTab-usage" data-set="usage" aria-controls="setPage-usage" data-t>Allowances</button>
     <button type="button" role="tab" id="setTab-network" data-set="network" aria-controls="setPage-network" data-t>Network and sharing</button>
     <button type="button" role="tab" id="setTab-models" data-set="models" aria-controls="setPage-models" data-t>Models</button>
-    <button type="button" role="tab" id="setTab-privacy" data-set="privacy" aria-controls="setPage-privacy" data-t>Privacy</button>
+    <button type="button" role="tab" id="setTab-privacy" data-set="privacy" aria-controls="setPage-privacy" data-t>Privacy &amp; Security</button>
     <button type="button" role="tab" id="setTab-otel" data-set="otel" aria-controls="setPage-otel" data-feature="otel" data-t>Observability</button>
     <button type="button" role="tab" id="setTab-sync" data-set="sync" aria-controls="setPage-sync" data-t>Sync and backup</button>
     <button type="button" role="tab" id="setTab-plugins" data-set="plugins" aria-controls="setPage-plugins" data-t hidden>Plugins</button>
@@ -602,7 +602,7 @@
     <div class="list prefs" id="sessionReadsList"></div>
     <details class="adv-fold prefs-more" id="privacyMore" hidden>
       <summary data-t>Advanced</summary>
-      <div class="list prefs" id="privacyMoreList" data-parts="pm ocr img keep"></div>
+      <div class="list prefs" id="privacyMoreList" data-parts="pm ocr img keep check"></div>
     </details>
   </section>
   <section class="set-page" id="setPage-otel" role="tabpanel" aria-labelledby="setTab-otel" data-feature="otel">

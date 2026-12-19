@@ -1233,6 +1233,9 @@ func (p Provider) fetchOne(ctx context.Context) (fetched, error) {
 			// this side is found again by the fetch after this one
 			sideBase = base
 		}
+		if proto == Chat {
+			p.llamaCppEfforts(ctx, u, ms)
+		}
 		sides = append(sides, side{sideBase, ms})
 		answered[sideBase] = true
 		got[u] = true
@@ -2353,6 +2356,28 @@ func (p Provider) NoAPI() func(model string) bool {
 	return func(model string) bool {
 		apis := p.apisAmong(speaks, model)
 		return len(apis) > 0 && !slices.ContainsFunc(speaks, func(s Protocol) bool { return slices.Contains(apis, s) })
+	}
+}
+
+// NoAPIListed is NoAPI for a caller that has read ListedAPIs(model)
+// already and passes it in: the Providers page shows both for each model,
+// and NoAPI looked the model up in the list a second time.
+func (p Provider) NoAPIListed() func(model string, listed []Protocol) bool {
+	if p.Account != nil {
+		return func(string, []Protocol) bool { return false }
+	}
+	speaks := p.Speaks()
+	if len(speaks) == 0 {
+		return func(string, []Protocol) bool { return false }
+	}
+	return func(model string, listed []Protocol) bool {
+		// the one the user said it is asked on, as apisAmong
+		if proto, ok := p.apiSet(model); ok {
+			if proto, ok := p.modelAPIAmong(len(speaks), proto); ok {
+				return !slices.Contains(speaks, proto)
+			}
+		}
+		return len(listed) > 0 && !slices.ContainsFunc(speaks, func(s Protocol) bool { return slices.Contains(listed, s) })
 	}
 }
 
