@@ -425,7 +425,7 @@ function routingPage(part) {
     fitCols();
     inMetaFit = false;
     for (const [p, top] of kept) if (p.scrollTop !== top) p.scrollTop = top;
-    if (colA.classList.contains("meta-under") !== under) redrawList(); // the rows' heights changed
+    if (colA.classList.contains("meta-under") !== under) { redrawList(); fitSoon(); } // the rows' heights changed
   }); };
   // only a new width can make the numbers wrap or fit: measured on its
   // height too, the mark it sets made the rows taller and measured them
@@ -3587,7 +3587,7 @@ function routingPage(part) {
   function jumpMarks() {
     const all = src();
     for (const row of rows.values()) {
-      const gid = all?.get?.(row.rid)?.group?.id || "";
+      const gid = row.gid || all?.get?.(row.rid)?.group?.id || "";
       const g = gid && !row.w.fallback ? groups?.groups.find((x) => x.id === gid && !x.auto) : null;
       const acct = g ? planAccount(row.w) : "", first = !!acct && !isGroupPin(g.first) && sameAccount(acct, g.first);
       row.jump = acct ? { gid, acct } : null;
@@ -3597,7 +3597,7 @@ function routingPage(part) {
     }
     for (const f of folds.values()) {
       const r0 = f.ids?.length ? rows.get(f.ids[0]) : null;
-      const gid = r0 ? all?.get?.(r0.rid)?.group?.id || "" : "";
+      const gid = r0 ? r0.gid || all?.get?.(r0.rid)?.group?.id || "" : "";
       const g = gid && !f.w.fallback ? groups?.groups.find((x) => x.id === gid && !x.auto) : null;
       const mem = g ? foldMember(f.w) : "", first = !!mem && sameAccount(mem, g.first);
       f.jump = mem ? { gid, acct: mem } : null;
@@ -3736,7 +3736,7 @@ function routingPage(part) {
     for (const r of rs) latest.set(setOf(r), r);
     sets = [...sets.filter((k) => latest.has(k)), ...[...latest.keys()].filter((k) => !sets.includes(k))];
     // a Set beside the list: hundreds of keys looked each other up (#3164)
-    const ids = [], has = new Set(), wOf = new Map(), rOf = new Map();
+    const ids = [], has = new Set(), wOf = new Map(), rOf = new Map(), gOf = new Map();
     // the routes the sets are of, each its sets together. With more than
     // one on the stage, each route's rows hang under a heading naming it:
     // under a header naming one route, the rows of the other agents'
@@ -3757,7 +3757,7 @@ function routingPage(part) {
     for (const r of rs) {
       const mine = new Map(), left = r.left || [];
       for (const w of [...r.order, ...left.filter((x) => !x.held), ...left.filter((x) => x.held)]) if (!mine.has(seatRow(r, w))) mine.set(seatRow(r, w), w);
-      for (const [id, w] of mine) { wOf.set(id, w); rOf.set(id, r.id); }
+      for (const [id, w] of mine) { wOf.set(id, w); rOf.set(id, r.id); gOf.set(id, r.group?.id || ""); }
     }
     // where each was, of those on the stage: a key folded away was nowhere
     const before = new Map([...[...rows].map(([id, row]) => [id, row.li]), ...[...folds].map(([k, f]) => ["\u0001" + k, f.li])]
@@ -3773,6 +3773,7 @@ function routingPage(part) {
       }
       row.w = wOf.get(id);
       row.rid = rOf.get(id);
+      row.gid = gOf.get(id) || "";
       // its way down: its route's heading, then the groups in the group
       row.path = ways ? [wayAt.get(id), ...(row.w.via || [])] : row.w.via || [];
     }
@@ -6078,7 +6079,7 @@ function routingPage(part) {
     // measuring the rows' lines forces a layout: only when a row was made
     // anew or the rows moved (a resize measures them through the
     // ResizeObserver)
-    if (rowsMoved) metaFit();
+    if (rowsMoved) { metaFit(); fitSoon(); }
     renderActs(rs);
   }
   // rowSays: what a request's row says, worked out once for each route the
@@ -6226,7 +6227,7 @@ function routingPage(part) {
       reqs.style.setProperty("--rt-cols", px.join(" "));
     }
     redrawList(); // the rows' heights measured in the columns before are dropped (listKey)
-    if (!inMetaFit) { metaFit(); sideFit(); } // new columns, not metaFit's own: whether the numbers fit asked again
+    if (!inMetaFit) { metaFit(); sideFit(); fitSoon(); } // new columns, not metaFit's own: whether the numbers fit asked again
   };
   // told a frame later: the rows taking their columns can move the list's
   // scrollbar and with it the probes, which within the observer's own turn
@@ -16365,8 +16366,44 @@ function routingPage(part) {
     if (v.hidden || !reqs.offsetParent) return;
     const above = reqs.getBoundingClientRect().top - box.getBoundingClientRect().top;
     const room = v.clientHeight - above - 28;
-    const most = more.classList.contains("min1150") && !hist.classList.contains("solo") ? Infinity : 420;
-    const h = Math.round(Math.max(216, Math.min(most, room))) + "px";
+    const side = more.classList.contains("min1150") && !hist.classList.contains("solo");
+    const most = side ? Infinity : 420;
+    const budget = Math.round(Math.max(216, Math.min(most, room)));
+    let target = budget;
+    // At the top of an overflowing list, snap the height to the seam between
+    // two whole rows so the next row's text never peeks out clipped at the
+    // bottom edge (chen on Discord).
+    if (!reqs.classList.contains("none") && reqs.scrollTop < 1) {
+      const cs = getComputedStyle(reqs);
+      const bt = parseFloat(cs.borderTopWidth) || 0, bb = parseFloat(cs.borderBottomWidth) || 0;
+      if (reqs.scrollHeight > budget - bt - bb + 1) {
+        const base = reqs.getBoundingClientRect().top;
+        const floor = side ? Math.max(216, 216 + (actFoot.offsetHeight || 0)) : 0;
+        const items = [];
+        for (const e of reqs.children) {
+          if (e === sizer || e.classList.contains("rt-gap")) continue;
+          items.push(e);
+        }
+        const needMore = reqs.classList.contains("win") && gapBelow.offsetHeight > 0 &&
+          items.length > 0 && items[items.length - 1].getBoundingClientRect().bottom - base + bb < budget;
+        if (needMore) {
+          // Windowed list hasn't mounted rows up to the grown budget yet: let
+          // it expand once so drawList mounts them, then snap on the next frame.
+          fitSoon();
+        } else if (items.length >= 2) {
+          let best = 0, firstAfterFloor = 0;
+          for (let i = 0; i < items.length - 1; i++) {
+            const cut = Math.floor(items[i + 1].getBoundingClientRect().top - base) + bb;
+            if (cut <= budget) best = cut;
+            if (!firstAfterFloor && cut >= floor) firstAfterFloor = cut;
+            if (cut > budget && (!floor || firstAfterFloor)) break;
+          }
+          if (best >= floor && best > 0) target = best;
+          else if (firstAfterFloor > 0 && firstAfterFloor <= most) target = firstAfterFloor;
+        }
+      }
+    }
+    const h = target + "px";
     if (reqs.style.maxHeight !== h) reqs.style.maxHeight = h;
   }
   // the accounts beside the requests end where they do, so a new height

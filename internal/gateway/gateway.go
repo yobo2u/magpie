@@ -1939,24 +1939,6 @@ func (s *Server) codexReset(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, out)
 }
 
-// cindyLevels are the levels Cindy is offered of a model with levels
-// efforts: all of them but Codex's Ultra. Cindy's picker offers the
-// levels this list gives (parseModelsListResponse) and hands the one
-// picked to the Codex it runs, whose catalog for a provider's model is
-// Codex's own entry or, for one Codex doesn't know, an entry with no
-// levels (catalogWithModels, nativeCodexFallbackModel). Codex sends Ultra
-// as the multi-agent effort, max or the highest level of that entry, and
-// medium where it has none (ModelInfo::resolve_reasoning_effort), so
-// gpt-6.2-astra, which Codex knows from 0.171 and Cindy's runs 0.166 of,
-// went out at medium when Ultra was picked (Zanghaihuase6m on X). Max is
-// still offered, which is what the gateway sends for Ultra (fitEffort).
-func cindyLevels(efforts []string) []string {
-	if !slices.Contains(efforts, "ultra") {
-		return efforts
-	}
-	return slices.DeleteFunc(slices.Clone(efforts), func(e string) bool { return e == "ultra" })
-}
-
 func modelObject(e provider.Entry) map[string]any {
 	type reasoningLevel struct {
 		Effort string `json:"effort"`
@@ -2454,8 +2436,14 @@ func viaOf(e provider.Entry) []string {
 }
 
 // catalogFor is the catalog as the agent asking is shown it.
+// Another magpie is listed Codex's own levels (ultra, persistent), which
+// it offers its own Codex (provider.CatalogWithCodexLevels); any other
+// agent the levels an API takes (provider.AgentEfforts, #10878).
 func catalogFor(r *http.Request) []provider.Entry {
 	agent := agentOf(r)
+	if r.Header.Get(provider.DrawersHeader) != "" {
+		return keyListed(r, provider.CatalogWithCodexLevels(agent), provider.ModelOff(agent))
+	}
 	shown, _ := provider.CatalogFor(agent)
 	return keyListed(r, shown, provider.ModelOff(agent))
 }
@@ -2665,9 +2653,6 @@ func (s *Server) listModels(w http.ResponseWriter, r *http.Request) {
 			// on its own key too (#8838)
 			cursorRuntime := cursorUA(r.Header.Get("User-Agent"))
 			for i, e := range rows {
-				if agent == "cindy" {
-					e.Efforts = cindyLevels(e.Efforts)
-				}
 				m := rs.row(e, labels[i])
 				id, bare := ids[i]
 				if bare {
@@ -2814,6 +2799,10 @@ func (s *Server) model(w http.ResponseWriter, r *http.Request) {
 	shown := keyListed(r, provider.CatalogOf(agentOf(r)), nil)
 	for _, e := range shown {
 		if e.ID == id || e.Group != "" && provider.SameRef(e.ID, id) {
+			// its levels as the list gives them (catalogFor)
+			if r.Header.Get(provider.DrawersHeader) == "" {
+				e.Efforts, e.Shared = provider.AgentEfforts(agentOf(r), e.Efforts), provider.AgentEfforts(agentOf(r), e.Shared)
+			}
 			if agentOf(r) == ScienceID {
 				// by the alias it asked by, which it keeps what it reads
 				// under
@@ -7274,6 +7263,28 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 			skipped = append(skipped, c.label()+": "+call.Error)
 			continue
 		}
+		if !last && hw.failed() && (hw.sessionRequired || sessionIDRequired(hw.code(), hw.errBody())) {
+			// Command Code refused the request for lacking a session id (#10934):
+			// another provider in the group may answer, and neither the key nor
+			// the account is at fault, so none rests and other candidates on the
+			// same provider are asked last.
+			if other == nil {
+				other = &Try{Status: call.Status, Error: call.Error, errType: call.Usage.ErrType}
+			}
+			try.Fail = failOther
+			s.trace.update(tr, func(t *Route) { t.Tries[len(t.Tries)-1] = try })
+			skipped = append(skipped, c.label()+": "+call.Error)
+			var same, diff []candidate
+			for _, x := range cands[i+1:] {
+				if x.p.ID == c.p.ID {
+					same = append(same, x)
+				} else {
+					diff = append(diff, x)
+				}
+			}
+			copy(cands[i+1:], append(diff, same...))
+			continue
+		}
 		if !last && hw.failed() && hw.wantWhole && strings.HasPrefix(hw.failMsg, incompleteReply) {
 			// a summary the model cut short — its output limit reached —
 			// is the model's doing, not the account's: the next is asked,
@@ -7918,7 +7929,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 			// ends when it would
 			// WorkBuddy's 400 11133 is the model's moment, and rests
 			// nobody here either (wbModelState)
-			if (try.Fail == failVerify || try.Fail == failRestricted || strictAlone && try.Rest == nil) && !held && !heldRestricted && !hw.modelState {
+			if (try.Fail == failVerify || try.Fail == failRestricted || strictAlone && try.Rest == nil) && !held && !heldRestricted && !hw.modelState && !hw.sessionRequired {
 				// the last one left rests too, for the app to show and the
 				// next requests to be held
 				rest := s.restAfter(c, call.Status, hw.header, []byte(call.Error))
@@ -8765,7 +8776,8 @@ func (s *Server) forwardOnce(ctx context.Context, p provider.Provider, to provid
 	// derived only for a provider that sends it: Mistral's affinity, or a
 	// header or extraBody value naming it. Elsewhere nothing reads it: an
 	// empty Session expands nowhere (provider.SentHeaders)
-	conv := provider.Conversation{Session: sessionOf(in), Subagent: subOf(in)}
+	namedSession := sessionOf(in)
+	conv := provider.Conversation{Session: namedSession, Subagent: subOf(in)}
 	if conv.Session == "" && (isMistral(p) || p.NamesConversation(ctx)) {
 		conv.Session = conversationID(in, body)
 	}
@@ -8876,6 +8888,9 @@ func (s *Server) forwardOnce(ctx context.Context, p provider.Provider, to provid
 	req.Header.Set("User-Agent", userAgentFor(p, orcaUAAsTUI(ua)))
 	if v := mistralAffinity(p, in, conv.Session); v != "" {
 		req.Header.Set(mistralAffinityHeader, v)
+	}
+	if v := commandCodeSession(p, in, body, namedSession, conv.Session); v != "" {
+		req.Header.Set(provider.CommandCodeSessionHeader, v)
 	}
 	if to == provider.Anthropic {
 		req.Header.Set("anthropic-version", "2023-06-01")
@@ -12365,6 +12380,37 @@ func mistralAffinity(p provider.Provider, in http.Header, session string) string
 	return hex.EncodeToString(sum[:16])
 }
 
+// commandCodeSession returns the CommandCode-Session-Id header value for an
+// API-key request to Command Code's Provider API (#10934): the caller's own
+// CommandCode-Session-Id, else any agent session header (sessionOf, then
+// OpenCode 2's x-opencode-session-id), else the request body's
+// prompt_cache_key, else the deterministic conversation id derived from the
+// opening turn. Normalized to printable ASCII 1..256 chars. Empty for other
+// providers and subscription plugins. User-configured provider headers run
+// after this in Sign and win.
+func commandCodeSession(p provider.Provider, in http.Header, body []byte, namedSession, convSession string) string {
+	if !p.IsCommandCodeAPI() {
+		return ""
+	}
+	if v := provider.CommandCodeSessionValue(in.Get(provider.CommandCodeSessionHeader)); v != "" {
+		return v
+	}
+	seed := namedSession
+	if seed == "" {
+		seed = sessionOf(in)
+	}
+	if seed == "" {
+		seed = strings.TrimSpace(in.Get("x-opencode-session-id"))
+	}
+	if seed == "" {
+		seed = strings.TrimSpace(topGet(body, "prompt_cache_key").String())
+	}
+	if seed == "" {
+		seed = cmp.Or(convSession, conversationID(in, body))
+	}
+	return provider.CommandCodeSessionValue(seed)
+}
+
 // withMistralCacheKey gives a Chat or Responses body bound for Mistral the
 // prompt_cache_key Mistral routes a conversation by to where its prompt is
 // cached (daoche_wuzui on X: poor cache hits). The key is a hash of the
@@ -14171,7 +14217,7 @@ func developerAsSystem(body []byte) []byte {
 var sessionHeaders = canonicalKeys(
 	"x-opencode-session", "x-session-affinity", "x-session-id",
 	"session_id", "session-id", "x-claude-code-session-id",
-	"x-conversation-id", "x-deepseek-harness-session-id",
+	"x-conversation-id", "x-deepseek-harness-session-id", "agent-session-id",
 	"x-mavis-session-id", grokSessionHeader, claudeSessionHeader,
 )
 

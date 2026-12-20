@@ -55,7 +55,7 @@
 <url><loc>https://usemagpie.ai/docs/huaweicloud</loc><lastmod>2026-11-11</lastmod></url>
 <url><loc>https://usemagpie.ai/docs/images</loc><lastmod>2026-11-13</lastmod></url>
 <url><loc>https://usemagpie.ai/docs/import</loc><lastmod>2026-12-18</lastmod></url>
-<url><loc>https://usemagpie.ai/docs/integrate</loc><lastmod>2026-12-19</lastmod></url>
+<url><loc>https://usemagpie.ai/docs/integrate</loc><lastmod>2026-12-20</lastmod></url>
 <url><loc>https://usemagpie.ai/docs/intent</loc><lastmod>2026-12-03</lastmod></url>
 <url><loc>https://usemagpie.ai/docs/jcode</loc><lastmod>2026-11-12</lastmod></url>
 <url><loc>https://usemagpie.ai/docs/jetbrains-air</loc><lastmod>2026-11-11</lastmod></url>
@@ -108,7 +108,7 @@
 <url><loc>https://usemagpie.ai/docs/raycast</loc><lastmod>2026-11-11</lastmod></url>
 <url><loc>https://usemagpie.ai/docs/reasonix</loc><lastmod>2026-11-12</lastmod></url>
 <url><loc>https://usemagpie.ai/docs/relay</loc><lastmod>2026-11-14</lastmod></url>
-<url><loc>https://usemagpie.ai/docs/remote</loc><lastmod>2026-12-14</lastmod></url>
+<url><loc>https://usemagpie.ai/docs/remote</loc><lastmod>2026-12-20</lastmod></url>
 <url><loc>https://usemagpie.ai/docs/routing-groups</loc><lastmod>2026-11-26</lastmod></url>
 <url><loc>https://usemagpie.ai/docs/shelley</loc><lastmod>2026-11-12</lastmod></url>
 <url><loc>https://usemagpie.ai/docs/siliconflow</loc><lastmod>2026-11-11</lastmod></url>
@@ -122,7 +122,7 @@
 <url><loc>https://usemagpie.ai/docs/tencent-cloud</loc><lastmod>2026-11-28</lastmod></url>
 <url><loc>https://usemagpie.ai/docs/troubleshooting</loc><lastmod>2026-12-03</lastmod></url>
 <url><loc>https://usemagpie.ai/docs/tuanjie-cowork</loc><lastmod>2026-11-12</lastmod></url>
-<url><loc>https://usemagpie.ai/docs/usage</loc><lastmod>2026-12-08</lastmod></url>
+<url><loc>https://usemagpie.ai/docs/usage</loc><lastmod>2026-12-20</lastmod></url>
 <url><loc>https://usemagpie.ai/docs/vercel</loc><lastmod>2026-12-20</lastmod></url>
 <url><loc>https://usemagpie.ai/docs/vertex</loc><lastmod>2026-11-13</lastmod></url>
 <url><loc>https://usemagpie.ai/docs/volcengine</loc><lastmod>2026-12-18</lastmod></url>
@@ -182,7 +182,7 @@
 <url><loc>https://usemagpie.ai/docs/zh/huaweicloud</loc><lastmod>2026-11-11</lastmod></url>
 <url><loc>https://usemagpie.ai/docs/zh/images</loc><lastmod>2026-11-13</lastmod></url>
 <url><loc>https://usemagpie.ai/docs/zh/import</loc><lastmod>2026-12-18</lastmod></url>
-<url><loc>https://usemagpie.ai/docs/zh/integrate</loc><lastmod>2026-12-19</lastmod></url>
+<url><loc>https://usemagpie.ai/docs/zh/integrate</loc><lastmod>2026-12-20</lastmod></url>
 <url><loc>https://usemagpie.ai/docs/zh/intent</loc><lastmod>2026-12-03</lastmod></url>
 <url><loc>https://usemagpie.ai/docs/zh/jcode</loc><lastmod>2026-11-12</lastmod></url>
 <url><loc>https://usemagpie.ai/docs/zh/jetbrains-air</loc><lastmod>2026-11-11</lastmod></url>
@@ -235,7 +235,7 @@
 <url><loc>https://usemagpie.ai/docs/zh/raycast</loc><lastmod>2026-11-11</lastmod></url>
 <url><loc>https://usemagpie.ai/docs/zh/reasonix</loc><lastmod>2026-11-12</lastmod></url>
 <url><loc>https://usemagpie.ai/docs/zh/relay</loc><lastmod>2026-11-14</lastmod></url>
-<url><loc>https://usemagpie.ai/docs/zh/remote</loc><lastmod>2026-12-14</lastmod></url>
+<url><loc>https://usemagpie.ai/docs/zh/remote</loc><lastmod>2026-12-20</lastmod></url>
 <url><loc>https://usemagpie.ai/docs/zh/routing-groups</loc><lastmod>2026-11-26</lastmod></url>
 <url><loc>https://usemagpie.ai/docs/zh/shelley</loc><lastmod>2026-11-12</lastmod></url>
 <url><loc>https://usemagpie.ai/docs/zh/siliconflow</loc><lastmod>2026-11-11</lastmod></url>
@@ -249,7 +249,7 @@
 <url><loc>https://usemagpie.ai/docs/zh/tencent-cloud</loc><lastmod>2026-11-28</lastmod></url>
 <url><loc>https://usemagpie.ai/docs/zh/troubleshooting</loc><lastmod>2026-12-03</lastmod></url>
 <url><loc>https://usemagpie.ai/docs/zh/tuanjie-cowork</loc><lastmod>2026-11-12</lastmod></url>
-<url><loc>https://usemagpie.ai/docs/zh/usage</loc><lastmod>2026-12-08</lastmod></url>
+<url><loc>https://usemagpie.ai/docs/zh/usage</loc><lastmod>2026-12-20</lastmod></url>
 <url><loc>https://usemagpie.ai/docs/zh/vercel</loc><lastmod>2026-12-20</lastmod></url>
 <url><loc>https://usemagpie.ai/docs/zh/vertex</loc><lastmod>2026-11-13</lastmod></url>
 <url><loc>https://usemagpie.ai/docs/zh/volcengine</loc><lastmod>2026-12-18</lastmod></url>
@@ -361,7 +361,7 @@
 <url><loc>https://usemagpie.ai/docs/ja/raycast</loc><lastmod>2026-11-11</lastmod></url>
 <url><loc>https://usemagpie.ai/docs/ja/reasonix</loc><lastmod>2026-11-12</lastmod></url>
 <url><loc>https://usemagpie.ai/docs/ja/relay</loc><lastmod>2026-11-14</lastmod></url>
-<url><loc>https://usemagpie.ai/docs/ja/remote</loc><lastmod>2026-12-14</lastmod></url>
+<url><loc>https://usemagpie.ai/docs/ja/remote</loc><lastmod>2026-12-20</lastmod></url>
 <url><loc>https://usemagpie.ai/docs/ja/routing-groups</loc><lastmod>2026-11-26</lastmod></url>
 <url><loc>https://usemagpie.ai/docs/ja/shelley</loc><lastmod>2026-11-12</lastmod></url>
 <url><loc>https://usemagpie.ai/docs/ja/siliconflow</loc><lastmod>2026-11-11</lastmod></url>
@@ -375,7 +375,7 @@
 <url><loc>https://usemagpie.ai/docs/ja/tencent-cloud</loc><lastmod>2026-11-28</lastmod></url>
 <url><loc>https://usemagpie.ai/docs/ja/troubleshooting</loc><lastmod>2026-12-03</lastmod></url>
 <url><loc>https://usemagpie.ai/docs/ja/tuanjie-cowork</loc><lastmod>2026-11-12</lastmod></url>
-<url><loc>https://usemagpie.ai/docs/ja/usage</loc><lastmod>2026-12-08</lastmod></url>
+<url><loc>https://usemagpie.ai/docs/ja/usage</loc><lastmod>2026-12-20</lastmod></url>
 <url><loc>https://usemagpie.ai/docs/ja/vercel</loc><lastmod>2026-12-20</lastmod></url>
 <url><loc>https://usemagpie.ai/docs/ja/vertex</loc><lastmod>2026-11-13</lastmod></url>
 <url><loc>https://usemagpie.ai/docs/ja/volcengine</loc><lastmod>2026-12-18</lastmod></url>

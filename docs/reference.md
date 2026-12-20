@@ -396,9 +396,9 @@ magpie claude deepseek/deepseek-chat    # use it
 
 `magpie models <agent>` ends on the address that agent is given, without
 a key: `/agent/<id>/v1` for an agent an address names (Infinitary,
-OpenBot, Craft Agents, Obsidian, PopAgent, Tinycast), the distro's way to
-the gateway for one in WSL, the gateway's `/v1` otherwise (`Agent.V1`,
-#10853).
+OpenBot, Craft Agents, Obsidian, PopAgent, Tinycast, Cindy), the distro's
+way to the gateway for one in WSL, the gateway's `/v1` otherwise
+(`Agent.V1`, #10853).
 
 A word that starts with `-` and is no flag of magpie's is refused with the
 command's usage, and nothing is written; a flag typed where a name, a key
@@ -466,7 +466,15 @@ search for models that search by themselves wins over it.
 `magpie usage` (and `--csv`) takes `today`, `7d`, `30d` or `all`, each from a
 local midnight, or a window ending now: `--last 24h` (any Go duration, `90m`,
 or days as `1d` and `1.5 days`) or `--days 1.5`; the CSV then holds that
-window's calls only (#2075).
+window's calls only (#2075). `--agent <id>`, `--key <gateway key>` (its id
+or its name, or `none` for calls that carried no key), `--model <id>` (as
+the CSV's `model` column has it), `--provider <id>` and `--account <name>`
+narrow the summary and the CSV alike, together (#10921): `magpie usage
+--agent infinitary --key "Host A" today` is one host's calls when every
+host reports as the same agent. `--agent`, `--model` and `--provider` may
+be given more than once, for any of them. The token line ends with the
+calls' `cache hit` rate, worked out as the API's `cache_hit_rate` is
+(below).
 
 `magpie usage` also lists **upstream provider keys** to help check upstream bills.
 Each request records the fingerprint and saved name of the key that actually
@@ -602,9 +610,9 @@ It lists **accounts** too: each Codex, Claude or other subscription account's
 tokens and cost, by the account that actually answered — the one that took
 over after a failover, the one `X-Magpie-Account` pinned. The account is named
 as the Routing view names it (its email or login, never a token); the CSV
-adds `provider_account` (JSON `providerAccount`), `magpie usage --csv
+adds `provider_account` (JSON `providerAccount`), `magpie usage
 --account <name>` keeps one account's calls (`--provider <id>` one provider's,
-by the CSV's `provider` column), and the app's Usage page has an
+by the CSV's `provider` column), in the summary and with `--csv`, and the app's Usage page has an
 Accounts list and an Account filter on Requests. An older record names the
 account its call went out as when its host says so (`chatgpt.com as
 dee@example.com`); otherwise it appears as **account not recorded**, never
@@ -3629,7 +3637,7 @@ takes the same key as the ask above. A container, a package manager's
 copy, a folder it can't write and a build from source take no push.
 
 An app of your own can read the Usage page's numbers too.
-`GET /v1/magpie/usage?period=<today|7d|30d|all>` is the gateway summary,
+`GET /v1/magpie/usage?period=<period>` is the gateway summary,
 the same JSON as the window's `/api/usage` (`path` is left out for another
 machine), with every session in `sessions` where the window's lists the
 top 100 by tokens; `sessionCount` is how many there are. It counts calls
@@ -3643,8 +3651,38 @@ including the session-file calls, while `rows` holds one row. Without
 `period`, `day`, `agent`, `provider`, `model`, `account`, `callerKey`,
 `purpose`, `failed`, `retried`, `q`, `via`, `computer`. `callerKey=none`
 keeps the calls no gateway key made, and `by.callerKey` splits the page's
-calls by key, `none` among them (#2521). What was said in a call is not
-in either. Like `/v1/magpie/quotas`, they answer this machine, and another
+calls by key, `none` among them (#2521). The summary takes `agent`,
+`callerKey`, `model`, `provider`, `account`, `purpose` and `computer` too,
+and every filter given is kept together on both routes (#10921):
+`?agent=infinitary&callerKey=<id>` is one host's calls when every host
+reports as one agent. `agent`, `model` and `provider` may be given more
+than once (`agent=a&agent=b`) for any of them; an agent may be named as its
+app shows it (`Infinitary`). What was said in a call is not in either.
+
+Both say how much of the prompt was read from the cache as
+`cache_hit_rate`, a fraction from 0 to 1, on the whole reply and on each
+group of the summary (by agent, model, provider, account and gateway key):
+
+    cache_read / (input + cache_read + cache_write - cache_unknown)
+
+the same rate the Usage page's Cache hit rate shows and `magpie usage`
+prints as `cache hit`. magpie records `input` as the prompt's tokens that
+were neither read from nor written to the cache, for every vendor, so the
+three together are the whole prompt; `cache_read / (input + cache_read)`
+would leave the tokens written to the cache out of it. `cache_unknown` is
+the prompt of calls whose vendor didn't say what it cached (Kiro), left out
+of both sides. `cache_hit_rate` is missing when no call's vendor counted
+its prompt (#10921).
+
+A period is `today`, `7d`, `30d` or `all`, which begin at a local
+midnight; days picked as `YYYY-MM-DD..YYYY-MM-DD` (either end may name its
+minute, `YYYY-MM-DDTHH:MM`); or a window ending now, `last:<duration>`
+(`last:24h`, `last:90m`). No `period` is `30d`. A parameter either route
+doesn't take, or a value it can't read, is answered 400
+(`invalid_request_error`, `code` `invalid_parameter`) with the parameter in
+`param` and the way to write it in `message`, never as the 30-day default
+(#10921): `period=1d` says `period=last:24h`, and
+`failed`, `retried` and `stream` take `1`, `true`, `0` or `false`. Like `/v1/magpie/quotas`, they answer this machine, and another
 only with a gateway key. A key held to a budget, to some models or to some
 accounts is told its own calls alone: `/v1/magpie/usage` refuses it with a
 403, and `/v1/magpie/usage/requests` keeps only its rows, filter lists and

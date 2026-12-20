@@ -1324,7 +1324,7 @@ func hashes(b backup.Bundle) map[string]string {
 			settingsHash = h([]any{s, *b.GatewayKeys, *b.AccountGroups})
 		}
 	}
-	providers := []any{syncedProviders(b.Providers), b.Icons, b.Groups}
+	providers := []any{syncedProviders(b.Providers), b.Icons, syncedGroups(b.Groups)}
 	if b.Searches != nil && len(*b.Searches) > 0 { // as before them, without one
 		providers = append(providers, *b.Searches)
 	}
@@ -1333,6 +1333,9 @@ func hashes(b backup.Bundle) map[string]string {
 	}
 	if len(b.GroupOrder) > 0 { // as before it, when never arranged
 		providers = append(providers, map[string][]string{"groupOrder": b.GroupOrder})
+	}
+	if b.AutoGroups != nil && !b.AutoGroups.Zero() { // as before them, when left as they come
+		providers = append(providers, map[string]provider.AutoGroupChoices{"autoGroups": *b.AutoGroups})
 	}
 	if b.Plugins != nil && len(*b.Plugins) > 0 { // as before them, without one
 		providers = append(providers, map[string][]plugin.Entry{"plugins": *b.Plugins})
@@ -1410,6 +1413,17 @@ func syncedProviders(ps []provider.Provider) []provider.Provider {
 		ps[i].Edited = time.Time{}
 	}
 	return ps
+}
+
+// syncedGroups is gs as they are compared and uploaded: this computer's
+// own Routing-stage pin (First) and local reroute stamp (RoutedAt), kept
+// by Mirror and never synced, left out.
+func syncedGroups(gs []provider.Group) []provider.Group {
+	gs = slices.Clone(gs)
+	for i := range gs {
+		gs[i].First, gs[i].RoutedAt = "", time.Time{}
+	}
+	return gs
 }
 
 // unset says whether b holds nothing of its own in part p: no provider,
@@ -1551,7 +1565,8 @@ func take(to *backup.Bundle, from backup.Bundle, part string) {
 			}
 			searches = &ss
 		}
-		to.Providers, to.Icons, to.Groups, to.Searches, to.Order, to.GroupOrder = ps, from.Icons, from.Groups, searches, from.Order, from.GroupOrder
+		to.Providers, to.Icons, to.Groups, to.Searches, to.Order, to.GroupOrder = ps, from.Icons, syncedGroups(from.Groups), searches, from.Order, from.GroupOrder
+		to.AutoGroups = from.AutoGroups
 		to.Plugins = from.Plugins
 		if from.Proxies != nil { // the saved proxies the providers name, their passwords as the keys are
 			px := slices.Clone(*from.Proxies)
@@ -1699,6 +1714,11 @@ func bring(b backup.Bundle, part string, own map[string]bool) error {
 		}
 		if err := provider.MirrorGroupOrder(b.GroupOrder); err != nil {
 			return err
+		}
+		if b.AutoGroups != nil { // nil from a magpie before them: the choices here stay
+			if err := provider.MirrorAutoGroupChoices(*b.AutoGroups); err != nil {
+				return err
+			}
 		}
 		// the plugins the providers come from, added here; never taken
 		// away, and one that can't be added is said, not a failed sync
