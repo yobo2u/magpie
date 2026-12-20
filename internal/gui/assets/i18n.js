@@ -1075,6 +1075,7 @@ const I18N = {
     "Limit removed for {name}": "已取消 {name} 的限额",
     "Clears the caps; Save makes it": "清空上限，保存后生效",
     "every {n} days": "每 {n} 天",
+    "per month from day {day}": "每月 {day} 日起",
     "every 1 day": "每 1 天",
     "Every N days": "每 N 天",
     "Every N hours": "每 N 小时",
@@ -3538,6 +3539,8 @@ const I18N = {
     "Same as the Balance URL": "同余额查询地址",
     "URL": "地址",
     "Resets at": "重置时间",
+    "Expiring": "快过期额度",
+    "Expires at": "过期时间",
     "Period": "周期",
     "Every day": "每天",
     "Every week": "每周",
@@ -5271,6 +5274,12 @@ const I18N = {
     "Pink": "粉色",
     "Graphite": "石墨",
     "A background image is 16 MB at most": "背景图片最大 16 MB",
+    "Choose folder": "选择文件夹",
+    "Choose image": "选择图片",
+    "Background image folder": "背景图片文件夹",
+    "Folder path": "文件夹路径",
+    "Pick a folder on the computer or container running magpie. Each time magpie opens, a random PNG, JPEG, GIF or WebP image from it is used as the background.": "填写运行 magpie 所在的本机或容器内的文件夹路径。每次打开 magpie 时，会自动从该文件夹中随机挑选一张 PNG、JPEG、GIF 或 WebP 图片作为背景（其余非图片文件会被自动过滤）。",
+    "Enter a folder path": "请输入文件夹路径",
     "Reduce motion": "减弱动态效果",
     "Loading bird": "加载时的喜鹊",
     "Routing savings": "智能路由已省",
@@ -7923,6 +7932,7 @@ const I18N = {
     "Limit removed for {name}": "已取消 {name} 的限額",
     "Clears the caps; Save makes it": "清空上限，儲存後生效",
     "every {n} days": "每 {n} 天",
+    "per month from day {day}": "每月 {day} 日起",
     "every 1 day": "每 1 天",
     "Every N days": "每 N 天",
     "Every N hours": "每 N 小時",
@@ -10366,6 +10376,8 @@ const I18N = {
     "Same as the Balance URL": "同餘額查詢位址",
     "URL": "位址",
     "Resets at": "重設時間",
+    "Expiring": "快過期額度",
+    "Expires at": "過期時間",
     "Period": "週期",
     "Every day": "每天",
     "Every week": "每週",
@@ -12081,6 +12093,12 @@ const I18N = {
     "Pink": "粉紅色",
     "Graphite": "石墨",
     "A background image is 16 MB at most": "背景圖片最大 16 MB",
+    "Choose folder": "選擇資料夾",
+    "Choose image": "選擇圖片",
+    "Background image folder": "背景圖片資料夾",
+    "Folder path": "資料夾路徑",
+    "Pick a folder on the computer or container running magpie. Each time magpie opens, a random PNG, JPEG, GIF or WebP image from it is used as the background.": "填寫執行 magpie 的本機或容器內的資料夾路徑。每次開啟 magpie 時，會自動從該資料夾中隨機挑選一張 PNG、JPEG、GIF 或 WebP 圖片作為背景（其餘非圖片檔案會自動過濾）。",
+    "Enter a folder path": "請輸入資料夾路徑",
     "Reduce motion": "減少動態效果",
     "Loading bird": "載入時的喜鵲",
     "Routing savings": "智慧路由已省",
@@ -14723,6 +14741,7 @@ const I18N = {
     "Limit removed for {name}": "{name} の上限を解除しました",
     "Clears the caps; Save makes it": "上限を消去します。保存すると反映されます",
     "every {n} days": "{n} 日ごと",
+    "per month from day {day}": "毎月 {day} 日から",
     "every 1 day": "1 日ごと",
     "Every N days": "N 日ごと",
     "Every N hours": "N 時間ごと",
@@ -17158,6 +17177,8 @@ const I18N = {
     "Same as the Balance URL": "残高 URL と同じ",
     "URL": "URL",
     "Resets at": "リセット時刻",
+    "Expiring": "まもなく失効",
+    "Expires at": "失効時刻",
     "Period": "周期",
     "Every day": "毎日",
     "Every week": "毎週",
@@ -18895,6 +18916,12 @@ const I18N = {
     "Pink": "ピンク",
     "Graphite": "グラファイト",
     "A background image is 16 MB at most": "背景画像は 16 MB までです",
+    "Choose folder": "フォルダを選択",
+    "Choose image": "画像を選択",
+    "Background image folder": "背景画像フォルダ",
+    "Folder path": "フォルダパス",
+    "Pick a folder on the computer or container running magpie. Each time magpie opens, a random PNG, JPEG, GIF or WebP image from it is used as the background.": "magpie が動いているコンピュータまたはコンテナ上のフォルダを指定します。起動するたびに、フォルダ内の PNG・JPEG・GIF・WebP 画像からランダムに背景が選ばれます。",
+    "Enter a folder path": "フォルダパスを入力してください",
     "Reduce motion": "視差効果を減らす",
     "Loading bird": "読み込み中のカササギ",
     "Routing savings": "ルーティングで節約",
@@ -21545,6 +21572,7 @@ const I18N = {
     "Limit removed for {name}": "Limit für {name} entfernt",
     "Clears the caps; Save makes it": "Leert die Obergrenzen; „Speichern“ übernimmt es",
     "every {n} days": "alle {n} Tage",
+    "per month from day {day}": "pro Monat ab dem {day}.",
     "every 1 day": "alle 24 Stunden",
     "Every N days": "Alle N Tage",
     "Every N hours": "Alle N Stunden",
@@ -23997,6 +24025,8 @@ const I18N = {
     "Same as the Balance URL": "Wie die Guthaben-URL",
     "URL": "URL",
     "Resets at": "Setzt zurück um",
+    "Expiring": "Verfällt bald",
+    "Expires at": "Verfällt um",
     "Period": "Zeitraum",
     "Every day": "Täglich",
     "Every week": "Wöchentlich",
@@ -25734,6 +25764,12 @@ const I18N = {
     "Pink": "Pink",
     "Graphite": "Graphit",
     "A background image is 16 MB at most": "Ein Hintergrundbild ist höchstens 16 MB groß",
+    "Choose folder": "Ordner wählen",
+    "Choose image": "Bild wählen",
+    "Background image folder": "Ordner für Hintergrundbilder",
+    "Folder path": "Ordnerpfad",
+    "Pick a folder on the computer or container running magpie. Each time magpie opens, a random PNG, JPEG, GIF or WebP image from it is used as the background.": "Wähle einen Ordner auf dem Computer oder Container, auf dem magpie läuft. Bei jedem Öffnen wird zufällig ein PNG-, JPEG-, GIF- oder WebP-Bild daraus als Hintergrund gewählt.",
+    "Enter a folder path": "Ordnerpfad eingeben",
     "Reduce motion": "Bewegung reduzieren",
     "Loading bird": "Elster beim Laden",
     "Routing savings": "Durch Routing gespart",
@@ -28372,6 +28408,7 @@ const I18N = {
     "Limit removed for {name}": "{name} 키의 제한을 제거했어요",
     "Clears the caps; Save makes it": "상한을 비워요. 저장을 누르면 적용돼요",
     "every {n} days": "{n}일마다",
+    "per month from day {day}": "매달 {day}일부터",
     "every 1 day": "1일마다",
     "Every N days": "N일마다",
     "Every N hours": "N시간마다",
@@ -30818,6 +30855,8 @@ const I18N = {
     "Same as the Balance URL": "잔액 URL과 같음",
     "URL": "URL",
     "Resets at": "초기화 시각",
+    "Expiring": "곧 만료",
+    "Expires at": "만료 시각",
     "Period": "주기",
     "Every day": "매일",
     "Every week": "매주",
@@ -32561,6 +32600,12 @@ const I18N = {
     "Pink": "분홍색",
     "Graphite": "그래파이트",
     "A background image is 16 MB at most": "배경 이미지는 최대 16MB예요",
+    "Choose folder": "폴더 선택",
+    "Choose image": "이미지 선택",
+    "Background image folder": "배경 이미지 폴더",
+    "Folder path": "폴더 경로",
+    "Pick a folder on the computer or container running magpie. Each time magpie opens, a random PNG, JPEG, GIF or WebP image from it is used as the background.": "magpie가 실행 중인 컴퓨터 또는 컨테이너의 폴더 경로를 입력하세요. magpie를 열 때마다 폴더의 PNG, JPEG, GIF, WebP 이미지 중 하나를 무작위로 배경에 적용해요.",
+    "Enter a folder path": "폴더 경로를 입력하세요",
     "Reduce motion": "동작 줄이기",
     "Loading bird": "로딩 까치",
     "Routing savings": "라우팅 절감액",
@@ -34368,7 +34413,18 @@ function t(s, vars) {
 // window's sense of its own is kept as "window: <word>": "Daily" is a
 // day's allowance (每日), not the update channel (每日版, Axel Burks on
 // Discord).
-function winWord(s) { return I18N[locale]?.["window: " + s] ?? t(s); }
+function winWord(s) {
+  const dict = I18N[locale];
+  if (dict && ("window: " + s) in dict) return dict["window: " + s];
+  if (dict && s in dict) return dict[s];
+  const sep = typeof s === "string" ? s.indexOf(" · ") : -1;
+  if (sep > 0) {
+    const head = s.slice(0, sep);
+    const th = dict?.["window: " + head] ?? dict?.[head];
+    if (th != null) return th + s.slice(sep);
+  }
+  return t(s);
+}
 
 // windowWords is a model's window as its tooltips say it: n tokens in all,
 // and, when smaller, prompt, the most a prompt may hold of them, which is
