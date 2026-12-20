@@ -133,6 +133,19 @@ window still puts the accounts under the requests across the page's width.
 In English and Chinese on Chromium and WebKit; `MAGPIE_ASSETS` selects
 older assets to see the regression fail, `BROWSER` and `LANGS` narrow a run.
 
+`routing-hint-in-window.test.cjs` checks the card that says what a routing
+does (LShayc1owN on X: in Chinese it was drawn over the routings it was
+about, and ran out of the window). Pointing at each routing in a provider
+editor's Routing and on Routing's row for an account pool: the card says
+that routing's words whole, stays inside the window and covers none of the
+picker's options; with no room for it over or under the whole picker (many
+lines, long words), at least not the one pointed at. At 1100x800, 760x420 and
+420x640, and at 150% text size (a picker of three lines) at 640x1000,
+640x700 and 480x700, in every language on Chromium and WebKit, dark theme.
+`MAGPIE_ASSETS` selects older assets to see it fail; `BROWSER`, `LANGS` and
+`SIZES` narrow a run, and `ARTIFACT_DIR` keeps a screenshot of each
+failure.
+
 `usage-range-pins.test.cjs` checks that the Usage page's Custom spans can be
 tabs (iXerol on X: why are This month and Last month only presets under
 Custom?). The pin at the end of the Custom menu's spans, or a right-click
@@ -2677,6 +2690,16 @@ proxy's line says the sign-in won't go direct in its place, and Sign in on
 this computer then starts once through the picked proxy. Every language,
 Chromium and WebKit, 900 and 380 wide; `MAGPIE_ASSETS` selects older assets
 to see it fail.
+
+`provider-proxy-custom-test.test.cjs` checks a provider's Custom proxy is
+tested from its editor as typed, with no proxy saved (7up6666 on X): the
+Test shows beside the address in Custom only, on its line at 420 wide too,
+posts nothing before a click, then sends `{custom, url, user, pass}` (the
+login apart, the password in no address) and says the latency and region,
+or why it failed in red, in the hint; typing over the address or login or
+another mode puts the hint back, a server's refusal is translated, and an
+empty address is focused with nothing sent. Every language, Chromium and
+WebKit, 900 and 420 wide.
 
 `claude-usage-asked.test.cjs` checks a Claude account's usage is only asked
 for when the reader opens Usage or presses Refresh (the header's, the only

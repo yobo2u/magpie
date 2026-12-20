@@ -3357,7 +3357,7 @@ body.window .ag-sk-icon { width: 22px; height: 22px; border-radius: 6px; }
    provider button at top-right. Entering Add mode swaps the page in place
    (.pv-adding) so only one search box is ever on screen. */
 #view-providers .pv-head { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin: 0 0 var(--find-gap); flex: none; }
-#view-providers.pv-adding > :is(#movable, #pvHead, #pvSel, #pvNone, #providers, #pvGroups, #offHead, #offProviders, #excluded, .after-list) { display: none; }
+#view-providers.pv-adding > :is(#movable, #pvHead, #pvSel, #pvNone, #providers, #pvGroups, #offHead, #offProviders, .after-list), #view-providers.pv-adding:not(.pv-empty) > #excluded { display: none; }
 /* Hide accounts, on Routing, Usage and (its own switch) Providers. On, it
    says so in its struck eye and its words, a shade darker: a page tool,
    not a banner */
@@ -4293,6 +4293,8 @@ body.panel .row.provider.pv-added::before { border-radius: 10px; }
 .acc .aq { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; padding-left: 25px; font-size: 10.5px; color: var(--muted); min-height: 14px; }
 /* its refresh always shown, after its plan on the line that never wraps: on the readings' line it added a line where the meters filled it (the owner asked for a button here) */
 .acc-line > .quota-refresh { width: 14px; margin: 0 0 0 -5px; opacity: 1; }
+.accts.keys .acc > .quota-refresh { width: 22px; height: 22px; margin: 0; border-radius: 5px; color: var(--muted); opacity: 1; flex: none; }
+.accts.keys .acc > .quota-refresh:hover { color: var(--fg); background: var(--pill-hover); }
 .acc .aq-w { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; max-width: 100%; white-space: nowrap; }
 /* a window named for a long model ends in an ellipsis inside the row,
    its meter and its own cap wrapping under it whole (chen on Discord) */
@@ -4654,8 +4656,10 @@ body.window :is(#pvHead, #addSheet > .row-head) { top: -2px; }
 .editor .proxy-row input.proxy-url.off { display: none; }
 .editor .proxy-row .gone { display: none; }
 .editor .proxy-row .proxy-saved { flex: 1 1 auto; min-width: 0; overflow: var(--line-clip, hidden); text-overflow: ellipsis; white-space: nowrap; text-align: left; }
+/* the address or saved proxy and their Test: none for Global proxy or Direct */
+.editor .proxy-row .proxy-at { display: flex; align-items: center; gap: 8px; flex: 1 1 auto; min-width: 0; }
+.editor .proxy-row .proxy-at:has(> input.proxy-url.off + .proxy-saved[hidden]) { display: none; }
 .editor .proxy-row .proxy-test { flex: none; }
-.editor .proxy-row .proxy-saved[hidden] + .proxy-test { display: none; }
 .editor .proxy-pick .hint.err { color: var(--red); }
 .saved-proxy .sub { overflow-wrap: anywhere; }
 .proxy-form { flex-wrap: wrap; }
@@ -4796,6 +4800,10 @@ body.window :is(#pvHead, #addSheet > .row-head) { top: -2px; }
 .editor .qg-adv { margin: 0; }
 .editor .qg-adv > .qg-in { margin-top: 8px; }
 .editor .qg .sess-pick { max-width: 100%; justify-self: start; }
+.editor .socket-box { min-width: 0; }
+.editor .socket-pick { max-width: 100%; }
+.editor .socket-fallback { margin-top: 4px; font-size: 11.5px; line-height: 1.4; color: var(--amber); overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+.editor .socket-fallback[hidden] { display: none; }
 .editor .pair.qg-alert input { flex: 0 1 88px; width: 88px; min-width: 0; }
 .editor .qg-pct { color: var(--muted); font-size: 12px; }
 .editor .qgs > .qg-add { align-self: flex-start; }
@@ -5664,6 +5672,7 @@ input.words.remote-key { width: 160px; }
 /* its buttons and switch: the whole row's width when it needs it, and
    wrapped under each other rather than past the window's edge */
 .prefs .row.pref.search-api .val { max-width: 100%; flex-wrap: wrap; justify-content: flex-end; }
+.row.pref.search-api .proto.pick.search-depth { margin-left: 0; }
 .row.pref.search-api .search-on { margin-left: 6px; }
 /* a rule open to edit (nf1qaz2w on Discord): laid out as the add row; a
    narrow window puts the match, Save and Cancel on a line of their own under
@@ -6086,6 +6095,9 @@ body.panel .modal { padding: 16px 12px; }
   body.web .editor .route-pick .opt { max-width: 100%; white-space: normal; overflow-wrap: anywhere; height: auto; min-height: 28px; }
   body.web .editor .proxy-row { flex-wrap: wrap; }
   body.web .editor .proxy-row input.proxy-url { flex-basis: 100%; }
+  /* a provider's Custom address keeps its Test beside it, on a line of their own */
+  body.web .editor .proxy-row .proxy-at:has(> input.proxy-url:not(.off)) { flex-basis: 100%; }
+  body.web .editor .proxy-row .proxy-at > input.proxy-url { flex-basis: auto; }
   body.web .editor .bar { flex-wrap: wrap; }
   body.web .pop { max-width: calc(100vw - 16px); max-height: calc(100% - 16px); }
   body.web .pop .picker-body { min-height: 0; }
