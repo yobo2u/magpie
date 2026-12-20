@@ -507,11 +507,25 @@ func SavedURL() string { return "http://" + settings.SavedAddr() }
 // listening on every interface is reached here on loopback.
 func URL() string {
 	a := Addr()
-	if h, p, err := net.SplitHostPort(a); err == nil && (h == "" || net.ParseIP(h) != nil && net.ParseIP(h).IsUnspecified()) {
-		a = net.JoinHostPort("127.0.0.1", p)
+	// the last address's URL, kept: every agent's wiring asks for it,
+	// dozens of times a page's list of agents, and each parsed the
+	// address twice and joined the URL again
+	if u := lastURL.Load(); u != nil && u.addr == a {
+		return u.url
 	}
-	return "http://" + a
+	b := a
+	if h, p, err := net.SplitHostPort(a); err == nil && (h == "" || net.ParseIP(h) != nil && net.ParseIP(h).IsUnspecified()) {
+		b = net.JoinHostPort("127.0.0.1", p)
+	}
+	u := &addrURL{addr: a, url: "http://" + b}
+	lastURL.Store(u)
+	return u.url
 }
+
+// addrURL is a listen address and URL's answer for it.
+type addrURL struct{ addr, url string }
+
+var lastURL atomic.Pointer[addrURL]
 
 // Window says this process shows the routing of the gateway it serves:
 // the app's window (a tray's too, when opened) or magpie web's page, and
@@ -3162,11 +3176,18 @@ func (s *Server) countOn(w http.ResponseWriter, r *http.Request, p provider.Prov
 					continue
 				}
 			}
+			if res.StatusCode == http.StatusUnauthorized && azureSuspended(c, res.StatusCode) {
+				s.restSuspendedSide(c, res.StatusCode, string(b))
+				if i+1 < len(counts) {
+					continue
+				}
+			}
 			keepRetryOut(w.Header(), res.Header, b)
 			passReplyHeaders(w.Header(), c.p, res)
 			writeError(w, provider.Anthropic, res.StatusCode, explained(c.p, model, res, b))
 			return
 		}
+		servedSideKey(c)
 		defer res.Body.Close()
 		passReplyHeaders(w.Header(), c.p, res)
 		w.Header().Set("Content-Type", "application/json")
@@ -4535,7 +4556,11 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 	// of a request with three): the account it stays on and the turn's
 	// trace (convOf) read the one hash
 	convID := sync.OnceValue(func() string { return conversationID(r.Header, body) })
-	cands, pl, aff, stuck := affineAt(stickKeyOf(scope, r.Header, affinityIDOf(r.Header, convID)), scope, mode, rotate, spread, inOrder, hit != nil && hit.Ended > 0, r.Header, from, plain, cands, pl)
+	affinity := affinityIDOf(r.Header, convID)
+	// the reasoning given back to a client that keeps none is this
+	// conversation's own (reasoning_recall.go)
+	r = withRecallConversation(r, stickKeyOf("", r.Header, affinity))
+	cands, pl, aff, stuck := affineAt(stickKeyOf(scope, r.Header, affinity), scope, mode, rotate, spread, inOrder, hit != nil && hit.Ended > 0, r.Header, from, plain, cands, pl)
 	if isGroup && g.NoReroute && mode == provider.AffinityStrict && aff.Why == "gone" {
 		// the key or account a strict conversation is on is gone from
 		// the group, and the user set it to be refused then, not routed
@@ -6344,9 +6369,9 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 				TTFT: try.TTFT, FirstText: try.FirstText, FirstReasoning: try.FirstReasoning, ReasoningHidden: try.ReasoningHidden, Flow: try.Flow, Session: sessionOf(r.Header), NativeSession: nativeSessionOf(r.Header), Kind: call.Kind,
 				RequestID: call.Usage.RequestID, Endpoint: endpointOf(r, from, call.To, c.p, c.model), Archive: call.archiveName(), HandedOn: true}
 			failedWith(&rec, call.Status, call.Error, call.Usage.ErrType)
-			failed := &Call{RequestBody: call.RequestBody, RequestTruncated: call.RequestTruncated, ResponseBody: string(hw.errBody()), maskIn: call.maskIn}
+			failed := &Call{RequestBody: call.RequestBody, RequestTruncated: call.RequestTruncated, ResponseBody: string(hw.errRaw()), maskIn: call.maskIn}
 			if call.wholeIn != nil {
-				failed.wholeIn, failed.wholeOut = call.wholeIn, hw.errBody()
+				failed.wholeIn, failed.wholeOut = call.wholeIn, hw.errRaw()
 			}
 			withBodies(&rec, failed)
 			appendAdvised(r, rec, call.Usage)
@@ -6354,7 +6379,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 		sentMs, ownMs, retriedMs, queuedMs = 0, 0, 0, 0
 		if at := wrote.Load(); at > 0 && call.TTFT > 0 {
 			sentMs = min(max(time.Unix(0, at).Sub(start).Milliseconds(), 1), call.TTFT)
-			ownMs, retriedMs, queuedMs = splitSent(sentMs, start, firstBegan, began, asked.Load(), queued)
+			ownMs, retriedMs, queuedMs = splitSent(sentMs, start, firstBegan, began, asked.Load(), queued, try.Net)
 		}
 		if r.Context().Err() != nil && !hw.ended {
 			// the agent went away: nobody failed, and nobody else is asked
@@ -6453,6 +6478,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 		}
 		try.Reviewed = reviewedAs
 		watched.attempt(call, try, c.p.ID, sent, hw, capture)
+		c.retryDeclined = hw.noRetry
 		// its vendor said it is overloaded (vendorOverloaded): it rests,
 		// longer each time (restOverload), and is asked no more than
 		// overloadAsks times in this request (overSpent), never again at
@@ -6820,9 +6846,9 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 				failedWith(&rec, call.Status, call.Error, call.Usage.ErrType)
 				// what this account answered is its refusal, the reply
 				// captured so far being no one's yet
-				refusal := &Call{RequestBody: call.RequestBody, RequestTruncated: call.RequestTruncated, ResponseBody: string(hw.errBody()), maskIn: call.maskIn}
+				refusal := &Call{RequestBody: call.RequestBody, RequestTruncated: call.RequestTruncated, ResponseBody: string(hw.errRaw()), maskIn: call.maskIn}
 				if call.wholeIn != nil {
-					refusal.wholeIn, refusal.wholeOut = call.wholeIn, hw.errBody()
+					refusal.wholeIn, refusal.wholeOut = call.wholeIn, hw.errRaw()
 				}
 				withBodies(&rec, refusal)
 				appendAdvised(r, rec, call.Usage)
@@ -6865,9 +6891,9 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 				failedWith(&rec, call.Status, call.Error, call.Usage.ErrType)
 				// what this account answered is its refusal, the reply
 				// captured so far being no one's yet
-				refusal := &Call{RequestBody: call.RequestBody, RequestTruncated: call.RequestTruncated, ResponseBody: string(hw.errBody()), maskIn: call.maskIn}
+				refusal := &Call{RequestBody: call.RequestBody, RequestTruncated: call.RequestTruncated, ResponseBody: string(hw.errRaw()), maskIn: call.maskIn}
 				if call.wholeIn != nil {
-					refusal.wholeIn, refusal.wholeOut = call.wholeIn, hw.errBody()
+					refusal.wholeIn, refusal.wholeOut = call.wholeIn, hw.errRaw()
 				}
 				withBodies(&rec, refusal)
 				appendAdvised(r, rec, call.Usage)
@@ -7124,11 +7150,11 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 			// the agent is told
 			route := wayOf(c)
 			unreachedAsked[route]++
-			// (none on a provider set never to be asked again in place,
+			// (none on a provider set never to be asked again or declining another try,
 			// provider.RetryInPlaceOff)
 			// (and as often as the user's count says, at a status they
 			// leave to be asked again, #10287)
-			if rr := hw.retryRules(); unreachedAsked[route] <= rr.most(lastRetries) && !rr.leftOut(hw.code()) && !c.p.RetryInPlaceOff && hw.mayAskAgain() {
+			if rr := hw.retryRules(); unreachedAsked[route] <= rr.most(lastRetries) && !rr.leftOut(hw.code()) && !c.retryInPlaceOff() && hw.mayAskAgain() {
 				if other == nil {
 					other = &Try{Status: call.Status, Error: call.Error, errType: call.Usage.ErrType}
 				}
@@ -8194,7 +8220,7 @@ func (s *Server) attempt(w http.ResponseWriter, r *http.Request, from provider.P
 		// the Chat API usable puts first, where the picture came at the
 		// model's default size (#3820); any other goes to the first API
 		// usable gives
-		if topGet(body, "generationConfig").Get("imageConfig").IsObject() {
+		if topGet(body, "generationConfig").Get("imageConfig").IsObject() || bodyTier(from, body) != "" {
 			ownAPI = true
 		}
 	}
@@ -9716,12 +9742,12 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 	// a member of Codex's passthrough the upstream turned away before
 	// (passthrough_refused.go)
 	body = s.withoutRefusedPassthrough(p.ID, proto, body)
-	// a conversation the client ended with the assistant's message, to a
-	// model that took no prefill before, is asked with a user turn after
-	// it (prefill.go, #1447)
-	turnAfter := (proto == provider.Chat || proto == provider.Responses) && !s.fits(p.ID, prefillRefused(model), proto)
+	// a conversation the client ended with the assistant's/model's turn,
+	// to a model that took no prefill before, is asked ending with a user
+	// turn (prefill.go, #1447, #10836)
+	turnAfter := (proto == provider.Chat || proto == provider.Responses || proto == provider.Gemini) && !s.fits(p.ID, prefillRefused(model), proto)
 	if turnAfter {
-		body, _ = userLastBody(proto == provider.Chat, body)
+		body, _ = prefillBody(proto, body)
 	}
 	// Codex's image tool, which a vendor that knows no namespaces turned
 	// away before (#949)
@@ -10074,10 +10100,10 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 		}
 		if len(fs) == 0 && len(ms) == 0 && !turnAfter && refusesPrefill(res.StatusCode, b) {
 			// the model takes no prefill (#1447: Volcengine's Agent Plan
-			// for Codex's resumed reply): the conversation is asked once
-			// more with a user turn after the assistant's message, and so
-			// from then on
-			if nb, ok := userLastBody(proto == provider.Chat, body); ok {
+			// for Codex's resumed reply; #10836: Gemini /v1beta relays
+			// refusing a trailing model turn): the conversation is asked
+			// once more ending with a user turn, and so from then on
+			if nb, ok := prefillBody(proto, body); ok {
 				turnAfter = true
 				refused = append(refused, prefillRefused(model))
 				body = nb
@@ -15463,7 +15489,7 @@ var paceWords = lazyre.New(`(?i)rate.?limit|per (minute|hour|day)|\bTP[MD]\b|ple
 // after it is connecting and sending the body, which is neither. #1532:
 // OpenCode Go held a try ~100 s before its 503, and the detail called the
 // whole of it magpie's.
-func splitSent(sent int64, start, firstBegan, began time.Time, asked, queued int64) (own, retried, waited int64) {
+func splitSent(sent int64, start, firstBegan, began time.Time, asked, queued int64, timing *TryNet) (own, retried, waited int64) {
 	retried = min(max(began.Sub(firstBegan).Milliseconds(), 0), sent)
 	waited = min(max(queued, 0), sent-retried)
 	own = sent - retried - waited
@@ -15471,6 +15497,13 @@ func splitSent(sent int64, start, firstBegan, began time.Time, asked, queued int
 		// before the first try, and in this one up to its going out
 		before := firstBegan.Sub(start) + time.Unix(0, asked).Sub(began)
 		own = min(max(before.Milliseconds()-waited, 0), own)
+		// asked is the last GetConn. Time from the first to the last
+		// includes the vendor's wait before a resend in this same try.
+		if timing != nil && timing.Before > 0 {
+			earlier := min(int64(timing.Before), own)
+			own -= earlier
+			retried += earlier
+		}
 	}
 	if own < 1 {
 		// under a ms, still known: a record with none has no split

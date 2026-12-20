@@ -35,6 +35,7 @@ import (
 
 	"github.com/tidwall/gjson"
 
+	"github.com/yetone/magpie/internal/lazy"
 	"github.com/yetone/magpie/internal/lazyre"
 	"github.com/yetone/magpie/internal/plugin"
 	"github.com/yetone/magpie/internal/provider"
@@ -131,6 +132,13 @@ type candidate struct {
 	// to (settings' Fallback) reached: the routing groups the user built
 	// around the model asked come before it (onlyEveryOnes)
 	everyOne bool
+	// retryDeclined is the upstream reply's hint on this try only.
+	retryDeclined bool
+}
+
+// Either the user or the upstream can rule out another try (#10269).
+func (c candidate) retryInPlaceOff() bool {
+	return c.p.RetryInPlaceOff || c.retryDeclined
 }
 
 // onlyEveryOnes says nothing in cs is the provider's own nor one of its
@@ -862,26 +870,40 @@ func planGroupAs(g provider.Group, ms []provider.Member, from provider.Protocol,
 }
 
 // jumpFirst is out, a group's candidates as its routing planned them,
-// with those on account first ("<provider>/<account id>", Group.First)
-// moved ahead of the rest, and order, what the trace says of each, kept
-// with them (xiaoyumuxi on Discord). Every routing's order is so
-// jumped: the user picked the account by hand, over what Smart, a turn
-// or a weight would choose. The others keep their order, and those of
-// account in theirs (a model of each member it serves). It runs before
-// the rules that move one behind (peakBehind, sinkPlanned, restLast)
-// and leaves the used up and set aside where they are, so an account
-// put first that is out of its allowance, rate limited or resting goes
-// behind as any other would, and a request it fails goes on to the
-// next as planned. account "" or of no candidate leaves out as it is.
+// with what the user pinned first (Group.First) moved ahead of the rest,
+// and order, what the trace says of each, kept with them. Group.First is
+// either one account/key ("<provider>/<account id>", xiaoyumuxi on
+// Discord) or a folded parent member group ("member:<provider>/<model>"
+// or with ":<effort>", chen on Discord), which puts every account/key of
+// that member first in its planned order so routing stays within that
+// member's accounts while any can answer. Every routing's order is so
+// jumped: the user picked it by hand, over what Smart, a turn or a weight
+// would choose. The others keep their order, and the pinned ones keep
+// theirs among themselves. It runs before the rules that move one behind
+// (peakBehind, sinkPlanned, restLast) and leaves the used up and set aside
+// where they are, so a pinned seat (or every seat of a pinned member) that
+// is out of its allowance, rate limited or resting goes behind as any other
+// would, and a request it fails goes on to the next as planned. account ""
+// or of no candidate leaves out as it is.
 func jumpFirst(account string, out []candidate, order []Weighed) ([]candidate, []Weighed) {
 	if account == "" || len(order) < len(out) {
 		return out, order
 	}
 	// matched as the trace names it, which is what the Routing page
-	// sends back (its row's provider and accountId)
-	first := func(i int) bool {
-		w := order[i]
-		return w.AccountID != "" && strings.EqualFold(w.Provider+"/"+w.AccountID, account)
+	// sends back (either "<provider>/<accountId>" for one row, or
+	// "member:<provider>/<model>[:<fixed>]" for a folded parent group)
+	var first func(int) bool
+	if prov, model, fixed, ok := provider.FirstMember(account); ok {
+		first = func(i int) bool {
+			w := order[i]
+			return !w.Fallback && strings.EqualFold(w.Provider, prov) &&
+				strings.EqualFold(w.Model, model) && strings.EqualFold(w.Fixed, fixed)
+		}
+	} else {
+		first = func(i int) bool {
+			w := order[i]
+			return w.AccountID != "" && strings.EqualFold(w.Provider+"/"+w.AccountID, account)
+		}
 	}
 	cs, ws := make([]candidate, 0, len(out)), make([]Weighed, 0, len(order))
 	for i, c := range out {
@@ -3369,7 +3391,7 @@ func withRoom(left []candidate, c candidate, tokens int) []candidate {
 // holds is whether c's model may hold a request of about tokens: its
 // window isn't known, or the most it takes (roomIn) is larger.
 func holds(c candidate, tokens int) bool {
-	w := roomIn(sync.OnceValue(provider.Served), c.p, c.model)
+	w := roomIn(lazy.Value(provider.Served), c.p, c.model)
 	return w <= 0 || tokens < w
 }
 
@@ -3402,7 +3424,7 @@ func roomy(cs []candidate, pl planned, from provider.Protocol, body []byte) (out
 	if len(cs) < 2 {
 		return cs, pl, nil, nil
 	}
-	served := sync.OnceValue(provider.Served) // the catalog, read once
+	served := lazy.Value(provider.Served) // the catalog, read once
 	least, windows := 0, map[string]int{}
 	key := func(c candidate) string { return c.p.ID + "\x00" + c.model }
 	for _, c := range cs {
@@ -3588,6 +3610,7 @@ type holdWriter struct {
 	failure    int       // the status the stream's error stands for
 	failMsg    string
 	sharedPool bool // an OpenRouter upstream pool rejected this attempt
+	noRetry    bool // the vendor declined another try for this request
 
 	// the user's retry rules for p (retryRules), read once
 	rules     retryRules
@@ -3695,6 +3718,8 @@ type holdWriter struct {
 	// the agent's shape, was WorkBuddy's 400 11133 (wbModelState): the
 	// told body no longer has the code (writeVendorErrorFrom)
 	modelState bool
+	// echoFrom is the body errBody last read, echoCut it unechoed
+	echoFrom, echoCut []byte
 	// arrivalError keeps an upload timeout's original code and message for
 	// retry classification before writeVendorErrorFrom adds context
 	arrivalError []byte
@@ -4012,6 +4037,7 @@ func (h *holdWriter) letGoLoop(b []byte) (int, error) {
 		h.alive.sent = true
 	} else {
 		h.held.Reset()
+		h.echoFrom = nil
 	}
 	h.relooped = true
 	if h.stop != nil {
@@ -4693,12 +4719,14 @@ func (h *holdWriter) flow() {
 	if h.overActive() {
 		held := bytes.Clone(h.held.Bytes())
 		h.held.Reset()
+		h.echoFrom = nil
 		h.passOver(held)
 		return
 	}
 	h.sent(h.held.Bytes())
 	h.w.Write(h.held.Bytes())
 	h.held.Reset()
+	h.echoFrom = nil
 	h.flush()
 }
 
@@ -4723,8 +4751,25 @@ func (h *holdWriter) code() int {
 	return h.status
 }
 
-// errBody is what the vendor said of the failure.
+// errBody is what the vendor said of the failure, as the classifiers read
+// it: without the request a relay echoes in it (unechoed), worked out once
+// for each body held, and only for a failed reply, so a passing one is
+// never scanned.
 func (h *holdWriter) errBody() []byte {
+	raw := h.errRaw()
+	if h.code() < 400 || len(raw) == 0 {
+		return raw
+	}
+	if len(h.echoFrom) == len(raw) && &h.echoFrom[0] == &raw[0] {
+		return h.echoCut
+	}
+	h.echoFrom, h.echoCut = raw, unechoed(raw)
+	return h.echoCut
+}
+
+// errRaw is what the vendor said of the failure, whole: what the call's
+// record keeps and the agent is shown.
+func (h *holdWriter) errRaw() []byte {
 	if h.failure != 0 {
 		return []byte(h.failMsg)
 	}

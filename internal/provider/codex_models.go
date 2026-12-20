@@ -20,6 +20,7 @@ import (
 
 	"github.com/yetone/magpie/internal/catalog"
 	"github.com/yetone/magpie/internal/codexcat"
+	"github.com/yetone/magpie/internal/lazy"
 	"github.com/yetone/magpie/internal/lazyre"
 	"github.com/yetone/magpie/internal/plugin"
 	"github.com/yetone/magpie/internal/proc"
@@ -1129,7 +1130,7 @@ func codexListedIf(shown []Entry, members func(id string) []Member, listed func(
 	find := func(id string) (Group, []Member, bool) { return Group{}, members(id), true }
 	apart := codexApart(shown, labels, listed)
 	// read once a list, and only where a model may need it (UltraOn)
-	ultra := sync.OnceValue(UltraModels)
+	ultra := lazy.Value(UltraModels)
 	for i, e := range shown {
 		if !listed(e) {
 			continue
@@ -1246,7 +1247,7 @@ func codexApart(shown []Entry, labels []string, listed func(Entry) bool) []strin
 // the /v1/models another magpie that has this one as its provider reads
 // them from (RemoteTiers, #1234).
 func CodexTiers(m *catalog.Model, e Entry, members func(id string) []Member) {
-	CodexTiersWith(m, e, members, sync.OnceValue(UltraModels))
+	CodexTiersWith(m, e, members, lazy.Value(UltraModels))
 }
 
 // CodexTiersWith is CodexTiers with UltraModels read through ultra, once
@@ -1328,11 +1329,12 @@ func CodexSeals(m *catalog.Model, e Entry, members func(id string) []Member) {
 }
 
 // CodexMaySeal says p is a no-sign-in Responses relay that can seal a
-// Codex lead's subagent task. OpenCode Go speaks Responses too, but its
-// gateway serves other vendors' models and does not use ChatGPT's task
-// encryption.
+// Codex lead's subagent task, or a plugin's provider whose config hook
+// says its upstream seals them (PluginSeals, #10456). OpenCode Go speaks
+// Responses too, but its gateway serves other vendors' models and does
+// not use ChatGPT's task encryption.
 func CodexMaySeal(p Provider) bool {
-	return p.Account == nil && p.ID != "" && p.Base(Responses) != "" && p.Preset != "opencode-go" && !p.atOpenCodeGo()
+	return (p.Account == nil || p.PluginSeals()) && p.ID != "" && p.Base(Responses) != "" && p.Preset != "opencode-go" && !p.atOpenCodeGo()
 }
 
 // codexFastTier is Fast's service tier as Codex sends it.

@@ -709,7 +709,7 @@ body.side-nav #nav .nav-gl-fold:active { transform: none; }
   .navlamp body.side-nav :is(#nav button[data-view], #prefs) > span { --lo: var(--fg-2); }
   .navlamp .side-gw:hover { color: var(--muted); }
   .side-gw > span { --lo: var(--muted); }
-  :is(.nav-s, #nav button, #prefs, .side-gw) > span.lit {
+  :is(.nav-s:not(.cur), #nav button:not(.on), #prefs:not(.on), .side-gw) > span.lit {
     --hi: var(--fg);
     --hot: color-mix(in oklab, var(--hi) calc(var(--si) * 100%), var(--lo, var(--ctl-fg)));
     --far: color-mix(in oklab, var(--fg) calc(var(--si) * 15%), var(--lo, var(--ctl-fg)));
@@ -719,7 +719,7 @@ body.side-nav #nav .nav-gl-fold:active { transform: none; }
   /* the row's icon takes the light too, from its own ink: as bright as the
      word would be at its middle (--iw, navlamp.js), and with no lag of its
      own, since the light already moves */
-  :is(.nav-s, #nav button, #prefs) > :is(svg, .nav-ic, .nav-s-ic).lit {
+  :is(.nav-s:not(.cur), #nav button:not(.on), #prefs:not(.on)) > :is(svg, .nav-ic, .nav-s-ic).lit {
     --lo: var(--muted);
     --hi: var(--fg);
     --hot: color-mix(in oklab, var(--hi) calc(var(--si) * 100%), var(--lo));
@@ -728,7 +728,7 @@ body.side-nav #nav .nav-gl-fold:active { transform: none; }
     transition: none;
   }
 }
-@supports (color: oklch(from red round(l) c h)) { :is(.nav-s, #nav button, #prefs, .side-gw) > span.lit, :is(.nav-s, #nav button, #prefs) > :is(svg, .nav-ic, .nav-s-ic).lit { --hi: oklch(from var(--fg) round(l) 0 h); } }
+@supports (color: oklch(from red round(l) c h)) { :is(.nav-s:not(.cur), #nav button:not(.on), #prefs:not(.on), .side-gw) > span.lit, :is(.nav-s:not(.cur), #nav button:not(.on), #prefs:not(.on)) > :is(svg, .nav-ic, .nav-s-ic).lit { --hi: oklch(from var(--fg) round(l) 0 h); } }
 /* a row pressed darkens, as a Mac sidebar's does: it never shrinks the way a
    button does (.seg button:active, .icon:active below) */
 body.side-nav #side button:active { transform: none; }
@@ -745,14 +745,14 @@ body.side-nav :is(#nav button[data-view], #prefs, .side-gw):active:not(.on) { ba
    the tools still drags the window. A page moving in only fades: a moving
    ancestor would carry the pinned tools off the bar while it moves */
 body.side-nav .view { animation-name: fade-in; }
-body.side-nav :is(#view-library .lib-head, #view-plugins .pm-head, #view-settings .set-head) {
+body.side-nav :is(#view-library .lib-head, #view-plugins .pm-head, #view-settings .set-head, #view-agents > .ag-head) {
   position: fixed; z-index: 11; top: 0; left: var(--tools-l, 50%); right: var(--tools-r, 64px);
   height: var(--top-h, 46px); min-height: 0; margin: 0; padding: 0;
   display: flex; flex-wrap: nowrap; align-items: center; justify-content: flex-end; gap: 10px;
   pointer-events: none; --wails-draggable: drag;
 }
-body.side-nav.mac :is(#view-library .lib-head, #view-plugins .pm-head, #view-settings .set-head) { padding-top: calc(2px / var(--zoom, 1)); }
-body.side-nav :is(#view-library .lib-head, #view-plugins .pm-head, #view-settings .set-head) > * { pointer-events: auto; --wails-draggable: no-drag; min-width: 0; }
+body.side-nav.mac :is(#view-library .lib-head, #view-plugins .pm-head, #view-settings .set-head, #view-agents > .ag-head) { padding-top: calc(2px / var(--zoom, 1)); }
+body.side-nav :is(#view-library .lib-head, #view-plugins .pm-head, #view-settings .set-head, #view-agents > .ag-head) > * { pointer-events: auto; --wails-draggable: no-drag; min-width: 0; }
 body.side-nav :is(#view-library .lib-head, #view-plugins .pm-head)::before { display: none; }
 body.side-nav :is(#view-library .lib-headacts) { flex-wrap: nowrap; }
 /* a narrow window (#2625): the buttons keep their size and the fields
@@ -784,7 +784,7 @@ body.side-nav .crumb { display: flex; align-items: baseline; gap: 7px; min-width
    away however far the page is scrolled */
 .crumb > .crumb-up { padding: 0; color: var(--muted); cursor: pointer; transition: color .15s ease; --wails-draggable: no-drag; }
 @media (hover: hover) and (pointer: fine) { .crumb > .crumb-up:hover { color: var(--fg); } }
-body.side-nav :is(#usageTab, #view-library .lib-tabs, #view-plugins .lib-tabs, #setTabs, #view-agents > .ra-head) { display: none !important; }
+body.side-nav :is(#usageTab, #view-library .lib-tabs, #view-plugins .lib-tabs, #setTabs, #view-agents .ra-head) { display: none !important; }
 /* the sidebar's button (app.js toggleSideNav), in the title bar where a Mac
    app has it: the drawing's left pane filled while the sidebar shows */
 .side-toggle { flex: none; }
@@ -1270,7 +1270,7 @@ body.window .field.solo { grid-column: auto; }
    (the owner, 11-10), so it is rounded as the list is inside its border */
 .row.pref.flash { border-radius: 11px; }
 body.panel .row.pref.flash { border-radius: 10px; }
-@keyframes flash { 0%, 35% { box-shadow: inset 0 0 0 1px var(--green); background: var(--green-soft); } 100% {} }
+@keyframes flash { 0%, 35% { box-shadow: inset 0 0 0 1px var(--green); background: var(--lit-bg, var(--green-soft)); } 100% {} }
 
 /* ---- usage ---------------------------------------------------------------- */
 .usage-head { display: flex; align-items: center; gap: 10px; height: 34px; margin: 4px 0 6px; flex: none; }
@@ -2192,6 +2192,10 @@ body.masked :hover > .acct-eye, body.masked .pq-card:hover .acct-eye, body.maske
 .led-hscroll::-webkit-scrollbar-button, .led-hscroll::-webkit-scrollbar-corner { display: none; }
 .reads-note { margin-top: 12px; display: flex; flex-direction: column; align-items: center; gap: 8px; }
 .reads-note p { margin: 0; }
+/* under the empty Overview's .none, the note is the card's own content: the
+   .none already keeps its bottom padding, so only the sides and foot are
+   left to keep the words and the button off the card's border */
+.stats.empty .reads-note { margin-top: 0; padding: 0 16px 18px; }
 .reads-later { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 0 0 9px; padding: 8px 12px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; }
 .reads-later[hidden] { display: none; }
 .reads-later p { margin: 0; flex: 1 1 260px; min-width: 0; color: var(--muted); line-height: 1.45; }
@@ -2940,10 +2944,36 @@ body.panel .foot { min-height: 0; padding: 5px 8px 7px 14px; border-top: 1px sol
 .remote-agents { display: flex; flex-direction: column; gap: 6px; margin-top: 14px; flex: none; min-width: 0; }
 /* the Agents page's tabs (remoteagents.js agentTabs): This computer's list,
    or Other computers' */
-#view-agents > .ra-head { display: flex; flex: none; margin: 0 0 10px; min-width: 0; }
-#view-agents.ra-others > :not(.ra-head, .remote-agents, .view-room),
+#view-agents .ra-head { display: flex; flex: none; min-width: 0; }
+#view-agents.ra-others > :not(.ag-head, .remote-agents, .view-room),
+#view-agents.ra-others .ag-q,
 #view-agents:not(.ra-others) > .remote-agents { display: none !important; }
 #view-agents > .remote-agents { margin-top: 0; }
+/* the page's head (#agHead): the tabs, and the search at its end once the
+   list is long (app.js agentsBox); beside the sidebar the tabs are the
+   sidebar's and the search is in the title bar, as Settings' is. With the
+   tabs across the top it stays at the top as the list scrolls, on the
+   frosted strip Settings' head has, a hairline once something is under */
+#view-agents > .ag-head { gap: 8px; height: auto; min-height: 26px; margin: 0 0 10px; flex: none; min-width: 0; }
+#view-agents .ag-q { flex: 0 1 200px; margin-left: auto; min-width: 120px; }
+body:not(.side-nav) #view-agents > .ag-head { position: sticky; top: 0; z-index: 5; }
+body.window:not(.side-nav) #view-agents > .ag-head { top: -2px; }
+body:not(.side-nav) #view-agents > .ag-head::before {
+  content: ""; position: absolute; z-index: -1; pointer-events: none;
+  top: -6px; bottom: -6px; left: -13px; right: -6px; border-radius: 0 0 13px 13px;
+  background: var(--frost, color-mix(in srgb, var(--bg) 92%, transparent));
+  -webkit-backdrop-filter: saturate(1.6) blur(16px); backdrop-filter: saturate(1.6) blur(16px);
+  box-shadow: 0 1px 0 transparent; opacity: 0; transition: opacity .18s var(--ease-out), box-shadow .18s var(--ease);
+}
+body:not(.side-nav) #view-agents > .ag-head.stuck::before { opacity: 1; box-shadow: 0 1px 0 var(--line-2); }
+@supports not (color: color-mix(in srgb, red 50%, blue)) { body:not(.side-nav) #view-agents > .ag-head::before { background: var(--bg); } }
+/* a row brought into view, or reached with Tab, stops under the held head */
+body:not(.side-nav) #view-agents > #agents * { scroll-margin-top: calc(var(--head-h, 0px) + 12px); }
+#view-agents .ag-none { margin: 18px 2px; }
+#view-agents > #agents.ag-finding:empty { display: none; }
+/* narrow: the search takes a line of its own under the tabs */
+#view-agents > .ag-head { flex-wrap: wrap; row-gap: 8px; }
+@media (max-width: 560px) { body:not(.side-nav) #view-agents .ag-q { flex: 1 1 100%; margin-left: 0; } }
 .remote-agents > .usage-note, .ra-device > .usage-note { margin: 0; }
 /* its head, each device's name and Profiles' after it start on one line,
    the one every section's head over its card keeps (Guanran928 on X: the
@@ -4180,9 +4210,10 @@ body.panel .row.provider.pv-added::before { border-radius: 10px; }
 .color-pop .cp-hex { display: flex; align-items: center; gap: 8px; padding: 0 8px; height: 30px; border-radius: 7px; background: var(--card-2); box-shadow: inset 0 0 0 1px var(--line); }
 .color-pop .cp-hex.bad { box-shadow: inset 0 0 0 1px var(--red); }
 .color-pop .cp-hex input { height: 28px; font: var(--code-style, normal) var(--code-weight, 400) 12px var(--code-font, var(--code)); font-stretch: var(--code-stretch, 100%); text-transform: lowercase; }
-.wall-pick { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+#wallpaperRow { flex-wrap: wrap; row-gap: 8px; }
+.wall-pick { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; margin-left: auto; max-width: 100%; }
 /* how much of the picture shows (wallShow), at rest under Increase contrast */
-.wall-pick .wall-show { width: 92px; flex: none; }
+.wall-pick .wall-show { width: 138px; max-width: 100%; flex: none; }
 .wall-pick .wall-show[aria-disabled] { opacity: .45; cursor: default; }
 .wall-pick .wall-thumb { width: 40px; height: 26px; border-radius: 5px; object-fit: cover; box-shadow: inset 0 0 0 1px var(--line), 0 0 0 .5px var(--line); }
 .pop.proto-menu { width: 262px; max-height: min(360px, 70vh); overflow-y: auto; overscroll-behavior: contain; padding: 4px; border: 1px solid var(--line); display: grid; gap: 1px; }
@@ -4419,6 +4450,7 @@ body.panel .row.provider.pv-added::before { border-radius: 10px; }
 .badge.risk.open { color: var(--fg-2); }
 .badge.risk:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .pop.risk-note { width: auto; max-width: min(320px, calc(100vw - 16px)); max-height: none; display: block; padding: 9px 12px; border: 1px solid var(--line); font-size: 12px; line-height: 1.5; color: var(--fg); white-space: normal; text-transform: none; letter-spacing: normal; }
+.pop.risk-note .risk-lead { color: var(--amber); font-weight: 700; }
 .badge.risk::before { content: ""; display: inline-block; width: 5px; height: 5px; border-radius: 50%; background: var(--amber); margin-right: 4px; vertical-align: 1px; }
 .row.pref .name .badge.risk { margin-left: 6px; vertical-align: 1px; }
 /* a vendor's status page says its API is affected (#971): a button, its
@@ -5318,7 +5350,7 @@ body.web .row.pref.find-row > .who { flex-basis: auto; min-width: 0; }
 .pm-row.find-lit { border-radius: 11px; animation: pm-lit 2.5s ease-out; }
 /* held two seconds before it fades, long enough to find among many rows
    (chen on Discord: 1s was too short); a colour, so reduced motion keeps it */
-@keyframes pm-lit { 0%, 80% { box-shadow: inset 0 0 0 1px var(--green); background: var(--green-soft); } 100% {} }
+@keyframes pm-lit { 0%, 80% { box-shadow: inset 0 0 0 1px var(--green); background: var(--lit-bg, var(--green-soft)); } 100% {} }
 /* the tray panel has Settings' button; the window's header finds */
 body.panel #find { display: none; }
 /* Plugins › Built-in: what the list is over its rows, and a row in use
@@ -5335,8 +5367,16 @@ body.panel #find { display: none; }
    held apart from Off and On. By the controls, not a row's id: the
    images row reuses them and had .prefs .val's 2px (rigentei on X). Each
    row's line, a download, a device or an error, wraps whole by
-   .row.pref .sub */
-.prefs .row.pref > .val.pm-val { gap: 8px; }
+   .row.pref .sub. On narrow screens, turning an installed model off adds
+   Delete model beside the picker and switch: without max-width: 100% and
+   wrapping, .prefs .val's 60% cap pushed the Off/On switch past the screen
+   (ErEbus on Discord). */
+#privacyModelRow, #imageReaderRow { flex-wrap: wrap; row-gap: 8px; }
+#privacyModelRow > .who, #imageReaderRow > .who { flex: 1 1 14em; min-width: 0; }
+.prefs .row.pref > .val.pm-val { gap: 8px; max-width: 100%; flex-wrap: wrap; justify-content: flex-end; }
+.prefs .row.pref > .val.pm-val > .pm-model { min-width: 0; max-width: 100%; }
+.prefs .row.pref > .val.pm-val > .pm-model > span { overflow: var(--line-clip, hidden); min-width: 0; text-overflow: ellipsis; }
+.prefs .row.pref > .val.pm-val > .segs { margin-left: 0; }
 /* Privacy › how it's found: the rules, always on while anything is masked,
    and the local model, which says why it can't be used while nothing is */
 .static-pill { display: inline-flex; align-items: center; height: 24px; padding: 0 10px; border-radius: 7px; font-size: 12px; color: var(--muted); background: var(--pill); white-space: nowrap; }
@@ -5935,6 +5975,9 @@ body.window.mac .modal-grip { top: calc(-1 * var(--grip-h)); }
 .whatsnew .wn-merged .wn-h { display: flex; align-items: baseline; gap: 6px; margin-top: 14px; }
 .whatsnew .wn-merged .wn-n { font-size: 11px; font-weight: calc(500 + var(--ui-shift, 0)); color: var(--muted); font-variant-numeric: tabular-nums; }
 .whatsnew .wn-merged li + li { margin-top: 4px; }
+/* an area under a kind (### Routing under ## Features): quieter than the kind, close to it */
+.whatsnew .wn-notes .wn-h.wn-area { margin: 8px 0 2px; font-size: 11.5px; color: var(--muted); }
+.whatsnew .wn-notes .wn-h:not(.wn-area) + .wn-area { margin-top: 4px; }
 .whatsnew .wn-v { margin-left: 8px; font-size: 11px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
 /* the lines about what you don't use, folded under Other changes (closed) */
 .whatsnew .wn-other { margin-top: 14px; }
@@ -5971,7 +6014,7 @@ body.panel .modal { padding: 16px 12px; }
   /* a row lit where a way led (a Plugins row looked for, the row Routing
      leads to) is a colour, not a move: it stays lit as long, or it was
      gone the moment it came (chen on Discord) */
-  .pm-row.find-lit, .rt-found { animation-duration: 2.5s !important; }
+  .pm-row.find-lit, .rt-found, .rt-found .nm code.mdl { animation-duration: 2.5s !important; }
 }
 
 /* A browser on a phone: keep the desktop and tray's layout independent.
@@ -6026,6 +6069,7 @@ body.panel .modal { padding: 16px 12px; }
   body.web .row.pref > .who { flex-basis: 100%; }
   body.web .row.pref .sub { white-space: normal; }
   body.web .row.pref .segs { margin-left: 0; max-width: 100%; flex-wrap: wrap; }
+  body.web .prefs .row.pref > .val.pm-val { margin-left: 0; justify-content: flex-start; }
   body.web .row.pref .warm-at.times { max-width: 100%; }
   body.web .proxy-segs { margin-left: 0; align-items: flex-start; }
   body.web .proxy-controls, body.web .proxy-auth { justify-content: flex-start; }
@@ -6835,6 +6879,7 @@ input[type="checkbox"]:disabled { opacity: .45; }
 .ag-manage-count, .ag-manage-state { color: var(--fg-2); font-size: 12px; }
 /* a row is a <label>: .editor label (a form field's, right-aligned) is not this */
 .modal .editor label.ag-manage-row { display: flex; align-items: center; gap: 10px; padding: 10px 0; text-align: left; font-size: 13px; color: var(--fg); cursor: pointer; }
+.modal .editor label.ag-manage-split { margin-top: 6px; border-top: 1px solid var(--line-2); padding-top: 16px; }
 .ag-manage-row > input { flex: none; }
 .ag-manage-row > .ic { width: 22px; height: 22px; flex: none; }
 .ag-manage-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }

@@ -68,7 +68,7 @@
 <url><loc>https://usemagpie.ai/docs/lody</loc><lastmod>2026-11-12</lastmod></url>
 <url><loc>https://usemagpie.ai/docs/longcat</loc><lastmod>2026-11-11</lastmod></url>
 <url><loc>https://usemagpie.ai/docs/masking</loc><lastmod>2026-12-19</lastmod></url>
-<url><loc>https://usemagpie.ai/docs/mcp-router</loc><lastmod>2026-12-12</lastmod></url>
+<url><loc>https://usemagpie.ai/docs/mcp-router</loc><lastmod>2026-12-20</lastmod></url>
 <url><loc>https://usemagpie.ai/docs/minimax</loc><lastmod>2026-11-11</lastmod></url>
 <url><loc>https://usemagpie.ai/docs/miniq</loc><lastmod>2026-11-12</lastmod></url>
 <url><loc>https://usemagpie.ai/docs/mirrors</loc><lastmod>2026-11-15</lastmod></url>
@@ -98,7 +98,7 @@
 <url><loc>https://usemagpie.ai/docs/pencil</loc><lastmod>2026-11-12</lastmod></url>
 <url><loc>https://usemagpie.ai/docs/penguin</loc><lastmod>2026-11-12</lastmod></url>
 <url><loc>https://usemagpie.ai/docs/pi</loc><lastmod>2026-12-19</lastmod></url>
-<url><loc>https://usemagpie.ai/docs/plugins</loc><lastmod>2026-12-19</lastmod></url>
+<url><loc>https://usemagpie.ai/docs/plugins</loc><lastmod>2026-12-20</lastmod></url>
 <url><loc>https://usemagpie.ai/docs/prime-agent</loc><lastmod>2026-11-12</lastmod></url>
 <url><loc>https://usemagpie.ai/docs/privacy</loc><lastmod>2026-12-18</lastmod></url>
 <url><loc>https://usemagpie.ai/docs/quota</loc><lastmod>2026-12-04</lastmod></url>
@@ -123,7 +123,7 @@
 <url><loc>https://usemagpie.ai/docs/troubleshooting</loc><lastmod>2026-12-03</lastmod></url>
 <url><loc>https://usemagpie.ai/docs/tuanjie-cowork</loc><lastmod>2026-11-12</lastmod></url>
 <url><loc>https://usemagpie.ai/docs/usage</loc><lastmod>2026-12-08</lastmod></url>
-<url><loc>https://usemagpie.ai/docs/vercel</loc><lastmod>2026-12-09</lastmod></url>
+<url><loc>https://usemagpie.ai/docs/vercel</loc><lastmod>2026-12-20</lastmod></url>
 <url><loc>https://usemagpie.ai/docs/vertex</loc><lastmod>2026-11-13</lastmod></url>
 <url><loc>https://usemagpie.ai/docs/volcengine</loc><lastmod>2026-12-18</lastmod></url>
 <url><loc>https://usemagpie.ai/docs/vscode</loc><lastmod>2026-11-12</lastmod></url>
@@ -195,7 +195,7 @@
 <url><loc>https://usemagpie.ai/docs/zh/lody</loc><lastmod>2026-11-12</lastmod></url>
 <url><loc>https://usemagpie.ai/docs/zh/longcat</loc><lastmod>2026-11-11</lastmod></url>
 <url><loc>https://usemagpie.ai/docs/zh/masking</loc><lastmod>2026-12-19</lastmod></url>
-<url><loc>https://usemagpie.ai/docs/zh/mcp-router</loc><lastmod>2026-12-12</lastmod></url>
+<url><loc>https://usemagpie.ai/docs/zh/mcp-router</loc><lastmod>2026-12-20</lastmod></url>
 <url><loc>https://usemagpie.ai/docs/zh/minimax</loc><lastmod>2026-11-11</lastmod></url>
 <url><loc>https://usemagpie.ai/docs/zh/miniq</loc><lastmod>2026-11-12</lastmod></url>
 <url><loc>https://usemagpie.ai/docs/zh/mirrors</loc><lastmod>2026-11-15</lastmod></url>
@@ -225,7 +225,7 @@
 <url><loc>https://usemagpie.ai/docs/zh/pencil</loc><lastmod>2026-11-12</lastmod></url>
 <url><loc>https://usemagpie.ai/docs/zh/penguin</loc><lastmod>2026-11-12</lastmod></url>
 <url><loc>https://usemagpie.ai/docs/zh/pi</loc><lastmod>2026-12-19</lastmod></url>
-<url><loc>https://usemagpie.ai/docs/zh/plugins</loc><lastmod>2026-12-19</lastmod></url>
+<url><loc>https://usemagpie.ai/docs/zh/plugins</loc><lastmod>2026-12-20</lastmod></url>
 <url><loc>https://usemagpie.ai/docs/zh/prime-agent</loc><lastmod>2026-11-12</lastmod></url>
 <url><loc>https://usemagpie.ai/docs/zh/privacy</loc><lastmod>2026-12-18</lastmod></url>
 <url><loc>https://usemagpie.ai/docs/zh/quota</loc><lastmod>2026-12-04</lastmod></url>
@@ -250,7 +250,7 @@
 <url><loc>https://usemagpie.ai/docs/zh/troubleshooting</loc><lastmod>2026-12-03</lastmod></url>
 <url><loc>https://usemagpie.ai/docs/zh/tuanjie-cowork</loc><lastmod>2026-11-12</lastmod></url>
 <url><loc>https://usemagpie.ai/docs/zh/usage</loc><lastmod>2026-12-08</lastmod></url>
-<url><loc>https://usemagpie.ai/docs/zh/vercel</loc><lastmod>2026-12-09</lastmod></url>
+<url><loc>https://usemagpie.ai/docs/zh/vercel</loc><lastmod>2026-12-20</lastmod></url>
 <url><loc>https://usemagpie.ai/docs/zh/vertex</loc><lastmod>2026-11-13</lastmod></url>
 <url><loc>https://usemagpie.ai/docs/zh/volcengine</loc><lastmod>2026-12-18</lastmod></url>
 <url><loc>https://usemagpie.ai/docs/zh/vscode</loc><lastmod>2026-11-12</lastmod></url>
@@ -321,7 +321,7 @@
 <url><loc>https://usemagpie.ai/docs/ja/lody</loc><lastmod>2026-11-12</lastmod></url>
 <url><loc>https://usemagpie.ai/docs/ja/longcat</loc><lastmod>2026-11-11</lastmod></url>
 <url><loc>https://usemagpie.ai/docs/ja/masking</loc><lastmod>2026-12-20</lastmod></url>
-<url><loc>https://usemagpie.ai/docs/ja/mcp-router</loc><lastmod>2026-12-12</lastmod></url>
+<url><loc>https://usemagpie.ai/docs/ja/mcp-router</loc><lastmod>2026-12-20</lastmod></url>
 <url><loc>https://usemagpie.ai/docs/ja/minimax</loc><lastmod>2026-11-11</lastmod></url>
 <url><loc>https://usemagpie.ai/docs/ja/miniq</loc><lastmod>2026-11-12</lastmod></url>
 <url><loc>https://usemagpie.ai/docs/ja/mirrors</loc><lastmod>2026-11-15</lastmod></url>
@@ -376,7 +376,7 @@
 <url><loc>https://usemagpie.ai/docs/ja/troubleshooting</loc><lastmod>2026-12-03</lastmod></url>
 <url><loc>https://usemagpie.ai/docs/ja/tuanjie-cowork</loc><lastmod>2026-11-12</lastmod></url>
 <url><loc>https://usemagpie.ai/docs/ja/usage</loc><lastmod>2026-12-08</lastmod></url>
-<url><loc>https://usemagpie.ai/docs/ja/vercel</loc><lastmod>2026-12-09</lastmod></url>
+<url><loc>https://usemagpie.ai/docs/ja/vercel</loc><lastmod>2026-12-20</lastmod></url>
 <url><loc>https://usemagpie.ai/docs/ja/vertex</loc><lastmod>2026-11-13</lastmod></url>
 <url><loc>https://usemagpie.ai/docs/ja/volcengine</loc><lastmod>2026-12-18</lastmod></url>
 <url><loc>https://usemagpie.ai/docs/ja/vscode</loc><lastmod>2026-11-12</lastmod></url>
