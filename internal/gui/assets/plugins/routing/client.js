@@ -846,7 +846,7 @@ function routingPage(part) {
   const quota = (w, used, left, vars, model = "") => w.balance != null ? t(left, { n: balText(w), ...vars }) + lapses(w)
     : (w.usedWindow ? usedShort(w, model) + " " : "") + (w.limit > 0 ? quotaCount(w) + " · " : "") + t(quotaLeft ? left : used, { n: pct(share(w)), ...vars });
   const fill = (w) => Math.max(0, Math.min(100, share(w))) + "%";
-  const FAIL = { rate: "rate limited", credit: "out of credit", quota: "quota used up", other: "failed", auth: "sign-in required", canceled: "canceled", foreign: "another account's reasoning", floor: "reply too short", verify: "needs verification", refused: "refused (safety filter)", shape: "request not understood", sight: "images not taken", proxy: "proxy not reachable", unreached: "no reply from its host", offline: "network down", overloaded: "servers overloaded", effort: "reasoning effort not in its plan", overflow: "too long for its model", room: "reply asked past the window left", slow: "slow to start", prompt: "agent's prompt turned away", restricted: "account restricted by the vendor", suspended: "suspended by the vendor" };
+  const FAIL = { rate: "rate limited", credit: "out of credit", quota: "quota used up", other: "failed", auth: "sign-in required", canceled: "canceled", foreign: "another account's reasoning", floor: "reply too short", verify: "needs verification", refused: "refused (safety filter)", shape: "request not understood", sight: "images not taken", proxy: "proxy not reachable", unreached: "no reply from its host", offline: "network down", overloaded: "servers overloaded", local_capacity: "local plugin capacity", effort: "reasoning effort not in its plan", overflow: "too long for its model", room: "reply asked past the window left", slow: "slow to start", prompt: "agent's prompt turned away", restricted: "account restricted by the vendor", suspended: "suspended by the vendor" };
   // a refusal the vendor called a rate limit, resting as out of quota
   // until the time it named (Rest.Rate), says rate limited: WorkBuddy's
   // per-model "频率限制" read as the account's quota used up, its credits
@@ -2214,6 +2214,10 @@ function routingPage(part) {
       return r.tries[i + 1]
         ? t("{who}: the proxy magpie goes through didn't take the connection, so the request never reached the vendor and goes on to the next. Nothing is wrong with {who}, so it doesn't rest: once the proxy is up it is asked first again.", { who: name })
         : t("{who}: the proxy magpie goes through didn't take the connection, so the request never reached the vendor, and nobody is left to try: {agent} gets the error. Start the proxy, or change it in Settings.", { who: name, agent });
+    if (tr.fail === "local_capacity")
+      return r.tries[i + 1]
+        ? t("{who}: magpie's local plugin host had no free call slot, so the request never reached the vendor and moves to a non-plugin candidate. Nothing is wrong with {who}, so it doesn't rest.", { who: name })
+        : t("{who}: magpie's local plugin host had no free call slot, so the request never reached the vendor, and {agent} gets the local capacity error. Nothing is wrong with {who}, so it doesn't rest.", { who: name, agent });
     // the agent left while magpie waited to ask again (#1894): the
     // story ends there, not on a retry that never came
     if (tr.gone)
@@ -3579,6 +3583,7 @@ function routingPage(part) {
     } catch (e) { status(e.message, "err"); return false; }
     status(to ? t("{name} uses {who} first", { name: g.name, who }) : t("{name} follows its own order again", { name: g.name }), "ok");
     jumpMarks();
+    firstMarks(); // the groups page's card shows the pin (unpinFirst)
     return true;
   }
   // jumpMarks: each row and each folded parent group on the stage of a
@@ -13050,6 +13055,7 @@ function routingPage(part) {
     const main = el("div", "main");
     const nm = el("div", "nm");
     nm.append(el("b", "", g.name));
+    if (!g.auto && g.first) nm.append(firstMark(g));
     if (g.pinned && !g.auto) nm.append(pinMark());
     nm.append(el("code", "mdl", g.ref || "group/" + g.id));
     // under the Found by magpie line, the line says it
@@ -13321,6 +13327,63 @@ function routingPage(part) {
     m.setAttribute("aria-label", m.title);
     m.append(svg(PIN_ICON, 11, 1.5));
     return m;
+  }
+  // firstMark: the hollow pin after a group's name while the Routing page
+  // has an account, a sub-model or a provider group pinned first in it
+  // (Group.First, jumpInGroup), so a pin made on the stage is seen here
+  // too; a click unpins it, with Undo for five seconds (chen on Discord,
+  // B18). The Routing page's circles follow (jumpMarks).
+  function firstMark(g) {
+    const b = el("button", "rt-gfirst");
+    b.type = "button";
+    b.title = t(isGroupPin(g.first) ? "A provider group in this group is pinned on Routing and used first. Click to unpin" : "An account in this group is pinned on Routing and used first. Click to unpin");
+    b.setAttribute("aria-label", b.title);
+    const s = svg(PIN, 13, 1.3);
+    s.firstChild.setAttribute("transform", "translate(6.92 9.08) rotate(45) scale(1.05) translate(-8 -8.4)");
+    b.append(s);
+    // the card opens the editor; this unpins
+    b.onclick = (e) => { e.stopPropagation(); unpinFirst(g.id); };
+    return b;
+  }
+  // placeFirst: the name's pin as the group's First is now
+  function placeFirst(nm, g) {
+    const was = nm.querySelector(":scope > .rt-gfirst");
+    const want = !g.auto && g.first ? firstMark(g) : null;
+    if (was && want && was.title === want.title) return;
+    if (want) nm.querySelector(":scope > b").after(want);
+    was?.remove();
+  }
+  // firstMarks: every card's pin as the groups say, in place, so an open
+  // editor and the focus in it stay as they are
+  function firstMarks() {
+    for (const row of gList.querySelectorAll(".rt-group[data-id]")) {
+      const g = cardRows.get(row), nm = row.querySelector(":scope > .main > .nm");
+      const now = g && groups?.groups.find((x) => x.id === g.id);
+      if (now && nm) placeFirst(nm, now);
+    }
+  }
+  // unpinFirst lets the group's own order go first again, and says so at
+  // the window's foot with Undo, which puts the same pin back
+  async function unpinFirst(gid) {
+    const g = groups?.groups.find((x) => x.id === gid);
+    const was = g && !g.auto ? g.first : "";
+    if (!was) return;
+    const set = async (first) => {
+      try {
+        groups = groupsFrom(await api("groups/first", { id: gid, first }));
+      } catch (e) { status(e.message, "err"); return false; }
+      jumpMarks();
+      firstMarks();
+      return true;
+    };
+    if (!(await set(""))) return;
+    const undo = el("button", "status-act", t("Undo"));
+    undo.type = "button";
+    undo.onclick = async () => {
+      status("");
+      await set(was);
+    };
+    status(t("Pinned route unlocked"), "ok", 5000, undo);
   }
   // moveGroup puts the group at index `to` among the ones listed; the
   // removed ones keep their places after them. The list is drawn in its new

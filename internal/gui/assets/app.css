@@ -3079,7 +3079,7 @@ body.window .profiles.detailed > #save { margin-top: 4px; }
    (yogurt36 on Discord). A line said there floats as the pill does, over
    the page's foot, and goes with it. The panel's footer is as it was. */
 body.window footer.foot { position: fixed; left: 0; bottom: 0; width: 0; height: 0; min-height: 0; padding: 0; overflow: visible; z-index: 21; }
-body.window .foot .status:not(:empty):not(.lift) { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); max-width: calc(100vw - 32px); font-size: 12.5px; line-height: 16px; font-weight: calc(500 + var(--ui-shift, 0)); padding: 3px 10px; border-radius: 11px; background: color-mix(in srgb, currentColor 16%, var(--card)); box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 30%, transparent), 0 6px 20px rgba(0, 0, 0, .28); animation: fade-in .2s var(--ease); }
+body.window .foot .status:not(:empty):not(.lift) { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); max-width: calc(100vw - 32px); font-size: 12.5px; line-height: 16px; font-weight: calc(500 + var(--ui-shift, 0)); padding: 3px 10px; border-radius: 11px; background: color-mix(in srgb, currentColor 16%, var(--card)); box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 30%, transparent), 0 6px 20px rgba(0, 0, 0, .28); animation: fade-in .2s var(--ease-out); }
 /* a passing note over the page's foot takes no clicks, as a toast: a press
    on the row under it (the Plugins page's Install at the window's foot)
    lands on the row. An error or warning stays selectable, to be copied. */
@@ -3093,7 +3093,7 @@ body.window .foot .status:not(.err):not(.warn) { pointer-events: none; }
    it fits the footer's 22px, so its coming doesn't make the page above
    it shorter and move it */
 .status.ok, .status.err, .status.warn { font-size: 12.5px; line-height: 16px; font-weight: calc(500 + var(--ui-shift, 0)); padding: 3px 10px; border-radius: 999px; background: color-mix(in srgb, currentColor 16%, var(--bg)); box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 30%, transparent); }
-.status.lift { position: fixed; z-index: 21; font-size: 12.5px; font-weight: calc(500 + var(--ui-shift, 0)); padding: 3px 10px; border-radius: 11px; background: color-mix(in srgb, currentColor 16%, var(--card)); left: 50%; bottom: 18px; transform: translateX(-50%); max-width: calc(100vw - 32px); box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 30%, transparent), 0 6px 20px rgba(0, 0, 0, .28); animation: fade-in .2s var(--ease); }
+.status.lift { position: fixed; z-index: 21; font-size: 12.5px; font-weight: calc(500 + var(--ui-shift, 0)); padding: 3px 10px; border-radius: 11px; background: color-mix(in srgb, currentColor 16%, var(--card)); left: 50%; bottom: 18px; transform: translateX(-50%); max-width: calc(100vw - 32px); box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 30%, transparent), 0 6px 20px rgba(0, 0, 0, .28); animation: fade-in .2s var(--ease-out); }
 /* Scroll to top / Scroll to bottom (scrollends.js, #1090): a quiet capsule at
    the open page's lower right, in when the page is a screen down */
 .view-ends { position: fixed; z-index: 9; right: 16px; bottom: 16px; display: flex; flex-direction: column; align-items: center; padding: 2px; border-radius: 9px; background: var(--pop-bg); -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px); box-shadow: 0 4px 14px rgba(20, 22, 30, .12), 0 0 0 .5px var(--line-2); opacity: 0; visibility: hidden; pointer-events: none; transform: translateY(4px); transition: opacity .18s var(--ease), transform .18s var(--ease), visibility 0s .18s; }
@@ -3819,6 +3819,10 @@ body.panel .row.provider.pv-added::before { border-radius: 10px; }
 .editor .accts .auto-switch :is(.sign-in-moves, .as-wait) { line-height: 1.5; color: var(--fg-2); }
 .editor .accts .auto-switch .as-keep { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; color: var(--fg-2); }
 .editor .accts .auto-switch .keep-as { max-width: 240px; }
+.editor .accts .pi-pool .chips { display: flex; flex-wrap: wrap; gap: 5px; }
+.editor .accts .pi-pool .chip { height: 24px; padding: 0 9px; font-size: 11.5px; }
+.editor .accts .pi-pool .chip.on { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+
 /* Claude Code's interactive mode or -p, with why (claudeModeRow) */
 .claude-mode { display: contents; }
 .cc-run { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-height: 26px; }
@@ -4232,7 +4236,16 @@ body.masked .acc .plan.mono { background: transparent; padding-inline: 4px; }
 .wall-pick .wall-show .wall-show-pct { display: none; position: absolute; right: calc(100% + 8px); top: 50%; transform: translateY(-50%); font-size: 12px; font-variant-numeric: tabular-nums; line-height: 1; color: var(--muted); white-space: nowrap; pointer-events: none; user-select: none; }
 .wall-pick .wall-show.drag .wall-show-pct { display: block; }
 .wall-pick .wall-show.drag.pct-above .wall-show-pct { right: auto; left: 0; top: auto; bottom: calc(100% + 4px); transform: none; }
-.wall-pick .wall-thumb { width: 40px; height: 26px; border-radius: 5px; object-fit: cover; box-shadow: inset 0 0 0 1px var(--line), 0 0 0 .5px var(--line); }
+.wall-pick .wall-thumb-wrap { position: relative; display: inline-flex; width: 40px; height: 26px; border-radius: 5px; overflow: hidden; flex: none; cursor: default; box-shadow: inset 0 0 0 1px var(--line), 0 0 0 .5px var(--line); transition: transform .12s var(--ease-out), box-shadow .15s ease; }
+.wall-pick .wall-thumb-wrap:hover { box-shadow: 0 0 0 1.5px var(--accent); }
+.wall-pick .wall-thumb-wrap:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.wall-pick .wall-thumb-wrap:active { transform: scale(.96); }
+.wall-pick .wall-thumb { display: block; width: 100%; height: 100%; object-fit: cover; }
+.wall-pick .wall-thumb-wrap.off .wall-thumb { opacity: .48; filter: saturate(.45); }
+.wall-pick .wall-thumb-x { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.wall-pick .wall-thumb-x path { fill: none; stroke-linecap: round; }
+.wall-pick .wall-thumb-x .halo { stroke: rgba(0, 0, 0, .55); stroke-width: 4; }
+.wall-pick .wall-thumb-x .mark { stroke: #facc15; stroke-width: 2.2; }
 .pop.proto-menu { width: 262px; max-height: min(360px, 70vh); overflow-y: auto; overscroll-behavior: contain; padding: 4px; border: 1px solid var(--line); display: grid; gap: 1px; }
 .proto-menu .pm-head { padding: 6px 8px 5px; font-size: 11px; color: var(--muted); }
 /* the test's account menu: its accounts shown from its head, where one
@@ -4710,6 +4723,9 @@ body.window :is(#pvHead, #addSheet > .row-head) { top: -2px; }
 .editor .proxy-row .proxy-at:has(> input.proxy-url.off + .proxy-saved[hidden]) { display: none; }
 .editor .proxy-row .proxy-test { flex: none; }
 .editor .proxy-pick .hint.err { color: var(--red); }
+.editor .acct-proxy .proxy-out { font-size: 12px; color: var(--muted); min-width: 0; overflow-wrap: anywhere; }
+.editor .acct-proxy .proxy-out[hidden] { display: none; }
+.editor .acct-proxy .proxy-out.err { color: var(--red); }
 .saved-proxy .sub { overflow-wrap: anywhere; }
 .proxy-form { flex-wrap: wrap; }
 .proxy-form .proxy-controls { justify-content: flex-end; flex: 1 1 100%; }
@@ -5869,8 +5885,10 @@ input.words.remote-key { width: 160px; }
 .chips .chip:active { transform: scale(.96); }
 .status { transition: opacity .2s var(--ease); }
 .status.err, .status.warn { user-select: text; -webkit-user-select: text; cursor: text; }
-/* the status line's way to the rest of what it said (agentnote.js) */
-.status-act { margin-left: 4px; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+/* the status line's way to the rest of what it said (agentnote.js), or
+   its Undo (routing's unpinFirst): the window's passing note takes no
+   clicks, this does */
+.status-act { margin-left: 4px; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; pointer-events: auto; }
 @media (hover: hover) and (pointer: fine) { .status-act:hover { opacity: .75; } }
 
 /* a change of theme or look shows in every region in the frame that draws
@@ -6156,8 +6174,8 @@ body.panel .modal { padding: 16px 12px; }
   body.web .editor .route-pick .opt { max-width: 100%; white-space: normal; overflow-wrap: anywhere; height: auto; min-height: 28px; }
   body.web .editor .proxy-row { flex-wrap: wrap; }
   body.web .editor .proxy-row input.proxy-url { flex-basis: 100%; }
-  /* a provider's Custom address keeps its Test beside it, on a line of their own */
-  body.web .editor .proxy-row .proxy-at:has(> input.proxy-url:not(.off)) { flex-basis: 100%; }
+  /* a Custom address or saved proxy keeps its Test beside it, on a line of their own */
+  body.web .editor .proxy-row .proxy-at:has(> input.proxy-url:not(.off), > .proxy-saved:not([hidden])) { flex-basis: 100%; }
   body.web .editor .proxy-row .proxy-at > input.proxy-url { flex-basis: auto; }
   body.web .editor .bar { flex-wrap: wrap; }
   body.web .pop { max-width: calc(100vw - 16px); max-height: calc(100% - 16px); }

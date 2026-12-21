@@ -19,7 +19,8 @@
 .rt-stage { position: relative; display: grid; grid-template-columns: fit-content(max(124px, 15%)) fit-content(max(124px, 15%)) minmax(0, 1fr); column-gap: 56px; align-items: center; padding: 22px 2px; }
 .rt-stage > :is(.rt-srcs, .rt-hub) { min-width: 124px; }
 .rt-wires { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
-.rt-wires path { fill: none; stroke: var(--line); stroke-width: 1.5; transition: opacity .3s; }
+/* --rt-wire: the dark theme's light ink over a wallpaper (appearance.go wallCSS) */
+.rt-wires path { fill: none; stroke: var(--rt-wire, var(--line)); stroke-width: 1.5; transition: opacity .3s; }
 .rt-wires path.live { stroke: var(--agent, var(--muted)); stroke-dasharray: 3 5; animation: rtflow .7s linear infinite; }
 /* lit: the way the request shown went, over; only a request in flight flows (#2386) */
 .rt-wires path.lit { stroke: var(--agent, var(--muted)); }
@@ -1053,6 +1054,13 @@ body.panel .rt-found { border-radius: 10px; }
 @media (prefers-reduced-motion: reduce) { .rt-gfoundfold > button, .rt-gfoundfold > button::after { transition: none; } }
 /* the pin by a pinned group's name */
 .rt-group .nm .rt-gpin { display: inline-flex; flex: none; margin-left: -3px; color: var(--muted); }
+/* the hollow pin after the name while Routing has one of the group pinned
+   first (client.js firstMark): muted gray matching the Show plans button
+   (--ctl-fg) in both light and dark themes (chen on Discord); a click unpins */
+.rt-group .nm .rt-gfirst { display: inline-grid; place-items: center; flex: none; width: 20px; height: 20px; margin: -2px -5px -2px -4px; padding: 0; border-radius: 5px; color: var(--ctl-fg); cursor: pointer; transition: background-color .15s ease, transform .12s cubic-bezier(.23, 1, .32, 1); }
+.rt-group .nm .rt-gfirst:active { transform: scale(.9); }
+@media (hover: hover) and (pointer: fine) { .rt-group .nm .rt-gfirst:hover { color: var(--fg); background: var(--pill-hover); } }
+@media (prefers-reduced-motion: reduce) { .rt-group .nm .rt-gfirst { transition: none; } .rt-group .nm .rt-gfirst:active { transform: none; } }
 .rt-ghidden { display: flex; align-items: center; padding: 4px 12px 4px 8px; }
 .rt-ghidden .rt-gremoved { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; color: var(--faint); }
 .rt-ghidden .rt-gremoved:hover, .rt-ghidden .rt-gremoved.open { color: var(--fg-2); }

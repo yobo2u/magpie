@@ -277,8 +277,9 @@ const providerUsage = `usage:
                                     and web.run's /alpha/search: those go to it as sent, not through magpie's search)
        magpie provider add lmstudio address=http://192.168.1.5:1234
        magpie provider set lmstudio address=192.168.1.5:1234
-                                   (Ollama, LM Studio, oMLX, MLX-Serve or llama.cpp on another port or computer: each
-                                    of its URLs moves there, keeping its path; address= alone puts it back at the default)
+                                   (Ollama, LM Studio, oMLX, MLX-Serve, llama.cpp, GPUStack or Strata on another port
+                                    or computer: each of its URLs moves there, keeping its path; address= alone puts it
+                                    back at the default)
        magpie provider set ollama unmasked=yes
                                    (Settings' redaction leaves its requests as written, at any address: your call,
                                     so mind a relay that passes them on to a vendor; a subscription or a plugin's
@@ -2345,6 +2346,40 @@ func advertisedURL() string {
 	return gateway.URL()
 }
 
+// printServe prints where `magpie serve`'s gateway is, its key, and what
+// keeps it from serving well: an unreadable providers file, no models,
+// signed-out agents, magpie's folder on a network filesystem.
+func printServe() {
+	public := advertisedURL()
+	fmt.Println(green.Render("●"), "magpie gateway on", bold.Render(gateway.URL()))
+	fmt.Println(muted.Render("  OpenAI  "), public+"/v1/chat/completions", muted.Render("·"), public+"/v1/responses")
+	fmt.Println(muted.Render("  Anthropic"), public+"/v1/messages")
+	fmt.Println(muted.Render("  key     "), gateway.OwnKey(), muted.Render(keyNote()))
+	if l := tlsLine(); l != "" {
+		fmt.Println(l)
+	}
+	for _, l := range shareLines() {
+		fmt.Println(l)
+	}
+	n := len(provider.Catalog())
+	if err := provider.FileError(); err != nil {
+		fmt.Println(amber.Render("!"), err) // served without it, as no providers
+	}
+	if l := netfsLine(); l != "" {
+		fmt.Println(l)
+	}
+	if n == 0 {
+		fmt.Println(amber.Render("!"), "no models yet ·", "magpie provider add deepseek sk-…")
+	} else {
+		fmt.Printf("  %d models · %s\n", n, muted.Render("magpie models"))
+	}
+	for _, x := range provider.Excluded() {
+		if x.SignedOut {
+			fmt.Println(amber.Render("!"), x.Agent+":", x.Why)
+		}
+	}
+}
+
 // serve: `magpie serve` — the gateway alone, in the foreground.
 func serve() error {
 	s := gateway.New()
@@ -2361,31 +2396,7 @@ func serve() error {
 	go agent.KeepAntigravityWSLFollowed(context.Background())
 	// a launch agent an older magpie wrote, brought up to date (#2961)
 	daemon.Mend()
-	public := advertisedURL()
-	fmt.Println(green.Render("●"), "magpie gateway on", bold.Render(gateway.URL()))
-	fmt.Println(muted.Render("  OpenAI  "), public+"/v1/chat/completions", muted.Render("·"), public+"/v1/responses")
-	fmt.Println(muted.Render("  Anthropic"), public+"/v1/messages")
-	fmt.Println(muted.Render("  key     "), gateway.OwnKey(), muted.Render(keyNote()))
-	if l := tlsLine(); l != "" {
-		fmt.Println(l)
-	}
-	for _, l := range shareLines() {
-		fmt.Println(l)
-	}
-	n := len(provider.Catalog())
-	if err := provider.FileError(); err != nil {
-		fmt.Println(amber.Render("!"), err) // served without it, as no providers
-	}
-	if n == 0 {
-		fmt.Println(amber.Render("!"), "no models yet ·", "magpie provider add deepseek sk-…")
-	} else {
-		fmt.Printf("  %d models · %s\n", n, muted.Render("magpie models"))
-	}
-	for _, x := range provider.Excluded() {
-		if x.SignedOut {
-			fmt.Println(amber.Render("!"), x.Agent+":", x.Why)
-		}
-	}
+	printServe()
 	// an update put in where this runs from is restarted into
 	// (serve_follow.go)
 	ctx, stop := context.WithCancel(context.Background())

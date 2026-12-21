@@ -174,6 +174,20 @@
       // pluginlink.js says when a page may
       case "plugin.open":
         return import("./pluginlink.js").then((x) => x.fromPage(p, m));
+      // external http(s) link from a sandboxed frame (chen on Discord):
+      // handled before any await so magpie web's window.open stays inside
+      // the click's user activation
+      case "url.open": {
+        let u, s = m.params?.url;
+        try { if (typeof s === "string" && s.length <= 4096) u = new URL(s); } catch {}
+        if (!u || !/^https?:$/.test(u.protocol) || u.username || u.password || u.origin === location.origin) throw new Error("magpie.open: external http(s) only");
+        if (document.hidden || !(p.context ? p.frame.isConnected && p.frame.offsetParent : view === p.entry.key && p.shown !== false)) throw new Error("magpie.open: only while seen");
+        if (!document.hasFocus() || document.activeElement !== p.frame || navigator.userActivation?.isActive === false) throw new Error("magpie.open: only on the reader's click or key in the page");
+        if (Date.now() - p.openedUrl < 500) throw new Error("magpie.open: one link at a time");
+        p.openedUrl = Date.now();
+        await api("open", { url: u.href });
+        return { ok: true };
+      }
       // what the frame can't reach itself (a file, the clipboard): the
       // window does it, in pageshare.js, loaded the first time
       case "asset":
@@ -321,7 +335,7 @@
       if (part) part.title = titled(e);
       let b = nav.querySelector(`button[data-plugin-page][data-view="${e.key}"]`);
       if (!b) b = tab(e);
-      else b.querySelector("span").textContent = titled(e);
+      else b.querySelector(":scope > span").textContent = titled(e);
       b.classList.toggle("on", view === e.key);
       // in the place of the built-in page it replaces, which steps aside
       // (and the reader on it is taken to the plugin's); else in the
