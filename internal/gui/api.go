@@ -2922,6 +2922,26 @@ func Handler(w Windows, gw *gateway.Server) http.Handler {
 		}
 		writeJSON(rw, settingsState())
 	})
+	// an agent's own masking (settings.AgentRedact, rgb_cn on X): Mode
+	// follow, on or off, as a gateway key's (access.RedactFor has the
+	// order)
+	mux.HandleFunc("POST /api/settings/agent-redact", func(rw http.ResponseWriter, r *http.Request) {
+		var in struct{ Agent, Mode string }
+		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+			fail(rw, err)
+			return
+		}
+		a, err := agent.Find(in.Agent)
+		if err != nil {
+			fail(rw, err)
+			return
+		}
+		if err := access.SetAgentRedact(a.ListsFor(), in.Mode); err != nil {
+			fail(rw, err)
+			return
+		}
+		writeJSON(rw, settingsState())
+	})
 	// takes out of Codex's config the keys it reads before Long
 	// conversations (agent.CodexCompactHeld), on the user's click
 	mux.HandleFunc("POST /api/settings/codex-compact-held/drop", func(rw http.ResponseWriter, r *http.Request) {
@@ -5095,6 +5115,12 @@ func fail(rw http.ResponseWriter, err error) {
 	var agyRunning *provider.AgyRunning
 	if errors.As(err, &agyRunning) {
 		out["code"], out["said"], out["pids"], out["plugin"] = "agy_running", agyRunningSaid(*agyRunning), joinPIDs(append(slices.Clone(agyRunning.PIDs), agyRunning.Plugin...)), joinPIDs(agyRunning.Plugin)
+	}
+	// a Take over of a project's own skill turned down (git keeps it,
+	// the library has another by its name): why, in the reader's language
+	var refused *library.TakeOverRefused
+	if errors.As(err, &refused) {
+		out["code"], out["said"], out["name"] = "take_over", refused.Said, refused.Name
 	}
 	var agyTurn *provider.AgyTurnError
 	if errors.As(err, &agyTurn) {

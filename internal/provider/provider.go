@@ -18,6 +18,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -30,6 +31,7 @@ import (
 	"github.com/yetone/magpie/internal/filememo"
 	"github.com/yetone/magpie/internal/lastgood"
 	"github.com/yetone/magpie/internal/lazy"
+	"github.com/yetone/magpie/internal/lazyre"
 	"github.com/yetone/magpie/internal/netproxy"
 	"github.com/yetone/magpie/internal/plugin"
 	"github.com/yetone/magpie/internal/settings"
@@ -525,6 +527,14 @@ type Provider struct {
 	// provider of a key takes it (TakesStreamOff, AsksWhole). It is not
 	// detected yet (#8226).
 	StreamOff bool `json:"streamOff,omitempty"`
+
+	// StreamOnly, `stream=only`, declares that the provider only accepts
+	// streaming requests (#10980, okerivy): non-streaming requests are sent
+	// streamed and gathered back into a complete JSON response for the
+	// client, while streaming requests pass straight through. Mutually
+	// exclusive with StreamOff; only a provider of a key takes it
+	// (TakesStreamOff, AsksStreamOnly).
+	StreamOnly bool `json:"streamOnly,omitempty"`
 
 	// Patience is how many seconds more a request to this provider alone,
 	// not through a group, may be kept once it has failed in a way that
@@ -3512,6 +3522,20 @@ func urlOrigin(u string) string {
 	}
 	return scheme + "://" + host
 }
+
+// MaskError hides the key a vendor repeated in its explanation of a failure.
+func (p Provider) MaskError(msg string) string {
+	if p.Key == "" || !strings.Contains(msg, p.Key) {
+		return msg
+	}
+	// A short key like "k" can also be part of a word like "unknown".
+	if len(p.Key) <= 8 && shortKeyWord.MatchString(p.Key) {
+		return regexp.MustCompile(`\b`+p.Key+`\b`).ReplaceAllString(msg, Mask(p.Key))
+	}
+	return strings.ReplaceAll(msg, p.Key, Mask(p.Key))
+}
+
+var shortKeyWord = lazyre.New(`^\w+$`)
 
 // Mask hides all but the ends of a secret.
 func Mask(s string) string {
