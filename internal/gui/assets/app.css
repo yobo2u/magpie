@@ -4188,6 +4188,12 @@ body.masked .acc .plan.mono { background: transparent; padding-inline: 4px; }
 #gatewayKeys .amodels.key-mcp { display: inline-block; flex: 0 1 auto; min-width: 24px; max-width: 180px; line-height: 20px; overflow: var(--line-clip, hidden); text-overflow: ellipsis; white-space: nowrap; }
 /* long limit, excluded-account, and session badges shrink and truncate on narrow cards (#10224) */
 #gatewayKeys .amodels:is(.limit, .key-out, .key-sessions) { display: inline-block; flex: 0 1 auto; min-width: 0; max-width: 100%; line-height: 20px; overflow: var(--line-clip, hidden); text-overflow: ellipsis; white-space: nowrap; }
+/* a key's group (Firefox on Discord), its name the user's own: cut, and
+   gives way like the models badge so the row's name and its ⋯ keep room
+   on a narrow window; the add form's pick and the name typed in place
+   the same */
+#gatewayKeys .amodels:is(.key-group, .key-group-draft) { display: inline-block; flex: 0 1 auto; min-width: 24px; max-width: 140px; line-height: 20px; overflow: var(--line-clip, hidden); text-overflow: ellipsis; white-space: nowrap; }
+#gatewayKeys .acc .key-group-in { flex: 0 1 120px; width: 120px; min-width: 48px; }
 /* a read-only key's tag, always shown, never a button */
 #gatewayKeys .amodels.key-readonly { display: inline-block; flex: 0 1 auto; min-width: 0; line-height: 20px; overflow: var(--line-clip, hidden); text-overflow: ellipsis; white-space: nowrap; cursor: default; }
 #gatewayKeys .amodels.key-readonly:hover { color: var(--accent); background: var(--accent-soft); }
@@ -5300,10 +5306,14 @@ body:is(.mac, .web) .msheet { --msheet-pad: 24px; }
    reasoning: the app menu's button, beside its speed */
 .mname .mupstream, .mname .meffortby { flex: 0 1 auto; }
 .mname .mupstream .sess-pick, .mname .meffortby .sess-pick { height: 25px; min-width: 0; font-size: 11.5px; }
-.mname .mmore { order: 1; flex: 1 1 100%; min-width: 0; font-size: 11.5px; }
-.mname .mmore summary { width: max-content; color: var(--muted); cursor: default; }
-.mname .mmore[open] summary { margin-bottom: 4px; }
+.mname :is(.mmore, .madv) { order: 1; flex: 1 1 100%; min-width: 0; font-size: 11.5px; }
+.mname :is(.mmore, .madv) summary { width: max-content; color: var(--muted); cursor: default; }
+.mname :is(.mmore, .madv)[open] summary { margin-bottom: 4px; }
 .mname .mmore .mfast { margin-top: 4px; }
+/* a model's note, under its Advanced fold: the fold's width */
+.mname .madv.prefs-more { margin: 0; }
+.mname .madv.prefs-more > summary { margin-left: 0; }
+.mname .madv .mnote { width: 100%; }
 .mname .msys { order: 1; display: flex; align-items: flex-start; gap: 6px; flex: 1 1 100%; min-width: 0; font-size: 11.5px; color: var(--muted); }
 .mname .msys span { flex: none; padding-top: 5px; }
 .editor .mname .msys textarea { flex: 1; min-width: 0; min-height: 25px; box-sizing: border-box; padding: 4px 8px; border-radius: 7px; border: 1px solid var(--line); background: var(--card); color: var(--fg); font: inherit; font-size: 11.5px; line-height: 1.45; resize: vertical; outline: none; transition: border-color .12s ease, box-shadow .12s ease; }
