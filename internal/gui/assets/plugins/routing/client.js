@@ -893,7 +893,7 @@ function routingPage(part) {
     // guhailin3 on X (routes.PaceDrain)
     "pace-drain": ["Before expiry, one by one", "Before expiry, one by one: the account with the most left per hour until it is lost is picked, as Use before expiry picks, and takes every request until it is used up or fails; then the next is picked the same way."],
     // the unit that goes round is the user's message (Wing8Aqua on X)
-    rotate: ["In turn", "In turn: each message you send goes to the next account, round the list; the agent's tool calls for it stay on the same one. With Stays on Session, a whole conversation stays on one instead."],
+    rotate: ["In turn", "In turn: each message you send goes to the next account, round the list; the agent's tool calls for it stay on the same one. With Stays on Auto, a conversation on DeepSeek's API stays on one while DeepSeek still has it cached; with Stays on Session, a whole conversation stays on one instead."],
     usage: ["Least used first", "Least used first: the account with the most of its allowance left goes first; a key by the tokens magpie sent it lately."],
     pace: ["Use before expiry", "Use before expiry: the account with the most left per hour until it is lost goes first — at its reset, or, when credits in it expire sooner, by those that expire first; an account with five hours and no week by what its five hours have left per hour. One at 90% or more waits until the others can't answer; a key by the tokens magpie sent it lately."],
     manual: ["Manual", "Manual: every request goes to the model picked on the group's card, over its own accounts or keys."],
@@ -3096,6 +3096,12 @@ function routingPage(part) {
       const up = f?.open ? f : row.up && subs.get(row.up), a = b(row.li);
       sets.push([row.wire, up ? fromSub(up, a) : fromHub(a)]);
     }
+    // a Remote magpie's own routing: each line from the one over it, the
+    // first from its seat
+    for (const f of fars.values()) for (const x of f.nodes.values()) {
+      const up = x.up ? x.up.li : f.up;
+      sets.push([x.wire, x.li.isConnected && (up.isConnected || gapOf.has(up)) ? fromSub({ li: up }, b(x.li)) : null]);
+    }
     // set after this frame: the keys not drawn changing size resize the
     // stage, which in its own ResizeObserver WebKit reports as a loop
     if (rowH && list.style.getPropertyValue("--rt-row") !== rowH + "px") requestAnimationFrame(() => list.style.setProperty("--rt-row", rowH + "px"));
@@ -3334,22 +3340,65 @@ function routingPage(part) {
     commandcode: 1, mimocode: 8, deveco: 7,
   };
   const given = new Map(); // agent → its colour
+  // An agent's colour of the reader's own (cxzlw on Discord: the one
+  // magpie gave DeepSeek Harness looked wrong, and with several agents at
+  // once the dots stay): right-click its node on the stage, Custom
+  // color (Settings' accent picker, colorPop) or Automatic color. Kept
+  // in localStorage magpie.routingAgentHues, an agent → #rrggbb. An agent
+  // magpie colours itself is never given one the reader chose for another.
+  const HUE_KEY = "magpie.routingAgentHues";
+  let chosen = {};
+  try { const v = JSON.parse(localStorage.getItem(HUE_KEY) || "{}"); if (v && typeof v === "object" && !Array.isArray(v)) chosen = v; } catch {}
+  const ownHue = (id) => typeof chosen[id] === "string" && /^#[0-9a-f]{6}$/i.test(chosen[id]) ? chosen[id].toLowerCase() : "";
   function hueOf(id, near) {
+    const own = ownHue(id);
+    if (own) return own;
     let c = given.get(id);
     if (c && !near?.has(c)) return c;
     let h = HUES[id];
     if (h == null) { h = 0; for (const ch of String(id || "")) h = (h * 31 + ch.charCodeAt(0)) >>> 0; }
-    const had = new Set(given.values()), from = (k) => PALETTE[(h + k) % PALETTE.length];
+    const had = new Set([...given.values(), ...Object.keys(chosen).map(ownHue)]), from = (k) => PALETTE[(h + k) % PALETTE.length];
     const ks = [...PALETTE.keys()];
     c = from(ks.find((k) => !had.has(from(k)) && !near?.has(from(k))) ?? ks.find((k) => !near?.has(from(k))) ?? 0);
     given.set(id, c);
     return c;
   }
-  // hues: the agents shown together, each its own colour
+  // hues: the agents shown together, each its own colour; the ones the
+  // reader chose are held first, so the others go round them
   function hues(ids) {
-    const near = new Set();
+    const near = new Set(ids.map(ownHue).filter(Boolean));
     for (const id of ids) near.add(hueOf(id, near));
   }
+  // setHue: an agent's own colour, or "" for magpie's again. An agent
+  // magpie had given that colour is given another; the stage, its wires,
+  // the list's swatches and the panel's stage take it at once
+  function setHue(id, c) {
+    if (c) chosen[id] = c.toLowerCase(); else delete chosen[id];
+    try { if (Object.keys(chosen).length) localStorage.setItem(HUE_KEY, JSON.stringify(chosen)); else localStorage.removeItem(HUE_KEY); } catch {}
+    given.delete(id);
+    if (c) for (const [k, v] of given) if (v === c.toLowerCase()) given.delete(k);
+    sync();
+    render();
+    renderHist();
+    pDraw();
+  }
+  const HUE_GLYPH = "M8 2.5s4.25 4.4 4.25 7.25a4.25 4.25 0 0 1-8.5 0C3.75 6.9 8 2.5 8 2.5Z";
+  function hueMenu(e) {
+    const n = e.target.closest?.(".rt-src[data-agent]");
+    if (!n) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const id = n.dataset.agent, again = agentMenu?.anchor === n || protoMenu?.anchor === n;
+    closeAgentMenu();
+    closeProtoMenu();
+    if (again) return;
+    const acts = [{ name: "Custom color", icon: HUE_GLYPH, run: () => {
+      import(new URL("appearance.js", document.baseURI).href).then(() => window.colorPop?.(n, hueOf(id), (v) => setHue(id, v)), () => {});
+    } }];
+    if (ownHue(id)) acts.push({ name: "Automatic color", icon: REAPPLY, run: () => setHue(id, "") });
+    openRowMenu(n, acts, { x: e.clientX, y: e.clientY });
+  }
+  srcs.addEventListener("contextmenu", hueMenu);
 
   // foldersOf: the folders routes say, each once, in their order;
   // lastLevel, a folder's last level ("workspace/magpie" → "magpie")
@@ -3364,6 +3413,7 @@ function routingPage(part) {
     sub.append(mdl, ef);
     node.append(ic, name, sub);
     a = { node, ic, name, sub, mdl, ef, wire: path() };
+    node.dataset.agent = id;
     node.style.setProperty("--agent", hueOf(id));
     a.wire.style.setProperty("--agent", hueOf(id));
     agents.set(id, a);
@@ -3700,6 +3750,174 @@ function routingPage(part) {
     else rebuild(rs, false);
     builtFrom = from(); // as built: rebuild takes cur from the routes
   }
+  // The routing behind a Remote magpie (enocxzlw on X: 我希望这个图也能
+  //体现出 remote magpie 背后的路由): a seat that is another magpie's
+  // model, a routing group there, has that group hung under it, read from
+  // that magpie (GET /v1/magpie/plan, with the key the seat sends; the
+  // gateway's remote_plan.go): its routing, the groups in it and each
+  // member with how many accounts or keys serve it, never whose. The
+  // read is kept here FAR_FOR, and asked again sooner (FAR_FRESH) only
+  // when a member answered there that it doesn't have. Unknown (a read
+  // failing, an older magpie, a key told nothing) the seat is a leaf as
+  // before. Its lines are headings' (rt-sub), read-only but the group's
+  // own, which folds as a group in the group does.
+  const FAR_FOR = 60_000, FAR_FRESH = 10_000;
+  const farPlans = new Map(); // provider\nmodel → { plan, at, reading }
+  const fars = new Map();     // provider\nmodel → { k, up, upWire, head, nodes: key → { li, wire, up, m }, open, pk }
+  const farOf = (w) => w && w.preset === "remote-magpie" && w.kind !== "account" && w.model ? w.provider + "\n" + w.model : "";
+  // the gateway key a seat's last try there went with (its fingerprint)
+  function farKey(rs, k) {
+    for (let i = rs.length - 1; i >= 0; i--) {
+      const r = rs[i];
+      for (let j = r.tries.length - 1; j >= 0; j--) { const tr = r.tries[j]; if (tr.remote?.key && farOf(tried(r, tr)) === k) return tr.remote.key; }
+    }
+    return "";
+  }
+  function farAsk(k, w, key, fresh) {
+    let s = farPlans.get(k);
+    if (s?.reading || s && Date.now() - s.at < (fresh ? FAR_FRESH : FAR_FOR)) return s?.plan || null;
+    if (!s) farPlans.set(k, s = { plan: null, at: 0 });
+    s.reading = true;
+    const q = { provider: w.provider, model: w.model, key: key || "" };
+    if (fresh) q.fresh = "1";
+    api("gateway/remote-plan?" + new URLSearchParams(q))
+      .then((j) => j?.plan && Array.isArray(j.plan.members) && j.plan.members.length ? j.plan : null, () => null)
+      .then((plan) => {
+        const was = JSON.stringify(s.plan);
+        s.plan = plan;
+        s.at = Date.now();
+        s.reading = false;
+        if (JSON.stringify(plan) === was || !shown()) return;
+        s.late = !was || was === "null";
+        const rs = staged();
+        if (rs.length) steady(() => rebuild(rs, false));
+        render();
+      });
+    return s.plan;
+  }
+  function farLi(f, key, cls, up) {
+    let x = f.nodes.get(key);
+    if (!x) {
+      x = { li: el("li", ("rt-sub rt-far " + cls).trim()), wire: path(), key, sig: "" };
+      // read after the seat was drawn: its lines come in, once (a node
+      // moved in the list would play it again)
+      if (f.late) {
+        x.li.classList.add("in");
+        x.li.addEventListener("animationend", () => x.li.classList.remove("in"), { once: true });
+      }
+      f.nodes.set(key, x);
+    }
+    x.up = up;
+    f.want.add(key);
+    return x;
+  }
+  // farLines: the lines of k's plan under up (a row or a fold), at depth d
+  function farLines(k, w, up, upWire, d, rs) {
+    const plan = farAsk(k, w, farKey(rs, k), false);
+    let f = fars.get(k);
+    if (!plan) { if (f) farGone(f); return []; }
+    if (!f) fars.set(k, f = { k, nodes: new Map(), pk: "far\n" + k });
+    f.up = up;
+    f.upWire = upWire;
+    f.want = new Set();
+    const st = farPlans.get(k);
+    f.late = st.late && !still();
+    st.late = false;
+    const out = [];
+    const h = farLi(f, "", "rt-farhead", null);
+    if (!h.sig) {
+      h.name = el("b");
+      h.id = el("code", "mdl");
+      h.n = el("span", "n");
+      h.mode = el("i");
+      const chev = el("span", "chev");
+      chev.append(svg(CHEV, 12, 1.7));
+      h.li.append(svg(FAN, 14, 1.5), h.name, h.id, h.n, h.mode, chev);
+      h.li.tabIndex = 0;
+      h.li.setAttribute("role", "button");
+      const flip = () => { keepOpen(f.pk, !f.open); const rs = staged(); if (rs.length) steady(() => rebuild(rs, false)); render(); };
+      h.li.onclick = flip;
+      h.li.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); flip(); } };
+      h.sig = "made";
+    }
+    h.li.style.setProperty("--depth", d);
+    setText(h.name, plan.name || plan.id || "");
+    setText(h.id, plan.ref || "group/" + plan.id);
+    setText(h.mode, t(modeOf(plan.routing || "")[0]));
+    f.head = h;
+    const hs = { li: h.li, rules: "" };
+    shut(hs, isOpen(f.pk, openTo ? true : plan.members.length < LONG), "Fold this group into one row", "Show what this group routes to");
+    f.open = hs.open;
+    setText(h.n, f.open ? "" : t(plan.members.length === 1 ? "one on" : "{n} on", { n: plan.members.length }));
+    out.push(h.li);
+    if (f.open) {
+      const subs = new Map((plan.subs || []).map((x) => [x.id, x]));
+      for (const m of plan.members) {
+        const via = Array.isArray(m.via) ? m.via : [];
+        let upNode = h;
+        for (let i = 0; i < via.length; i++) {
+          const key = "s\u0000" + via.slice(0, i + 1).join(">"), sub = subs.get(via[i]) || { id: via[i] };
+          const had = f.want.has(key), x = farLi(f, key, "", upNode);
+          if (!had) {
+            const sig = JSON.stringify([sub.name, sub.id, sub.routing]);
+            if (x.sig !== sig) {
+              x.sig = sig;
+              x.li.replaceChildren(svg(FAN, 14, 1.5), el("b", "", sub.name || sub.id), el("i", "", t(modeOf(sub.routing || "")[0])));
+            }
+            x.li.style.setProperty("--depth", d + 1 + i);
+            out.push(x.li);
+          }
+          upNode = x;
+        }
+        const key = "m\u0000" + [via.join(">"), m.provider, m.model, m.fixed || "", m.kind, m.fallback ? 1 : 0].join("\u0000");
+        if (f.want.has(key)) continue;
+        const x = farLi(f, key, "", upNode);
+        x.m = m;
+        const n = m.n > 0 ? m.n : 0;
+        const count = m.kind === "account" ? t(n === 1 ? "1 account" : "{n} accounts", { n })
+          : m.kind === "key" && n > 1 ? t("{n} keys", { n }) : "";
+        const sig = JSON.stringify([m.icon, m.preset, m.name, m.provider, m.model, m.fixed, count, m.fallback]);
+        if (x.sig !== sig) {
+          x.sig = sig;
+          x.li.replaceChildren(icon(m.icon || m.preset || "generic"), el("b", "", m.name || m.provider), el("code", "mdl", m.fixed ? m.model + ":" + m.fixed : m.model),
+            el("span", "n", count), ...(m.fallback ? [el("small", "fb", t("fallback"))] : []));
+        }
+        x.li.classList.toggle("rest", !(m.ready > 0));
+        x.li.style.setProperty("--depth", d + 1 + via.length);
+        out.push(x.li);
+      }
+    }
+    for (const [key, x] of f.nodes) if (!f.want.has(key)) { x.li.remove(); x.wire.remove(); f.nodes.delete(key); }
+    return out;
+  }
+  function farGone(f) {
+    for (const x of f.nodes.values()) { x.li.remove(); x.wire.remove(); }
+    fars.delete(f.k);
+  }
+  // farLight lights the member that answered there (or last tried, as its
+  // reply named it, X-Magpie-Model) while the seat over it is lit, and
+  // the headings on the way down to it; a member the plan doesn't have
+  // asks the plan again
+  function farLight(f, rs) {
+    const on = f.up.classList.contains("on"), now = f.up.classList.contains("now");
+    let said = "", w = null;
+    if (on) {
+      for (let i = rs.length - 1; i >= 0 && !said; i--) {
+        const r = rs[i];
+        for (let j = r.tries.length - 1; j >= 0; j--) { const tr = r.tries[j], x = tried(r, tr); if (tr.remote?.model && farOf(x) === f.k) { said = tr.remote.model; w = x; break; } }
+      }
+    }
+    const hit = said ? [...f.nodes.values()].find((x) => x.m && x.m.provider + "/" + x.m.model === said) : null;
+    if (said && !hit && f.open) farAsk(f.k, w, farKey(rs, f.k), true);
+    const lit = new Set();
+    for (let x = hit; x; x = x.up) lit.add(x);
+    if (said && !f.open) lit.add(f.head);
+    for (const x of f.nodes.values()) {
+      const l = lit.has(x);
+      lightRow(x.li, x.wire, l, l && now);
+      tint(x.wire, l ? f.upWire : null);
+    }
+  }
   function rebuild(rs, force) {
     // live, the request the card tells of stays (told), not the newest staged
     const stay = pinned || (!rp && !day && cur && src().get(cur.id)) || rs[rs.length - 1];
@@ -3711,6 +3929,7 @@ function routingPage(part) {
       subs.clear();
       for (const f of folds.values()) f.wire.remove();
       folds.clear();
+      for (const f of fars.values()) farGone(f);
       list.replaceChildren();
       for (const a of agents.values()) a.wire.remove();
       agents.clear();
@@ -3856,6 +4075,14 @@ function routingPage(part) {
     const els = [], want = new Set(), infos = rs.flatMap((r) => r.group?.subs || []);
     const elWay = []; // the route each of els is under, null for a route's own heading
     const add = (e, w) => { els.push(e); elWay.push(w); };
+    // a Remote magpie's own routing hangs under its seat, once a model
+    const farsHung = new Set();
+    const hang = (li, wire, w, d, way) => {
+      const k = farOf(w);
+      if (!k || farsHung.has(k)) return;
+      farsHung.add(k);
+      for (const e of farLines(k, w, li, wire, d, rs)) add(e, way);
+    };
     for (const id of ids) {
       const row = rows.get(id), via = row.path, f = foldOf.get(id);
       row.fold = f ? f.key : null;
@@ -3888,10 +4115,12 @@ function routingPage(part) {
           f.li.style.setProperty("--depth", via.length);
           add(f.li, wayAt.get(id));
         }
-        if (!f.open) continue;
+        if (!f.open) { hang(f.li, f.wire, row.w, via.length + 1, wayAt.get(id)); continue; }
       }
       add(row.li, wayAt.get(id));
+      hang(row.li, row.wire, row.w, via.length + (f ? 1 : 0) + 1, wayAt.get(id));
     }
+    for (const f of [...fars.values()]) if (!farsHung.has(f.k)) farGone(f);
     for (const [k, s] of subs) if (!want.has(k)) { s.li.remove(); s.wire.remove(); subs.delete(k); }
     for (const [k, f] of folds) if (!want.has("\u0001" + k)) { f.li.remove(); f.wire.remove(); folds.delete(k); }
     jumpMarks();
@@ -4627,6 +4856,7 @@ function routingPage(part) {
       lightRow(s.li, s.wire, !!lit, ms.some((row) => row.li.classList.contains("now")));
       tint(s.wire, lit?.wire);
     }
+    for (const f of fars.values()) farLight(f, rs);
     for (const [id, a] of agents) a.wire.classList.toggle("live", busy.has(id));
     // a line come to a card holding no room for it while requests are
     // under way: every card takes a line's room with it, at once. Held
@@ -6110,18 +6340,18 @@ function routingPage(part) {
   const rowSaid = new WeakMap(); // route → { lang, shows, name, icon, cost, said, how, tr, ag, meta, metrics, title, sig }
   function rowSays(r) {
     const lang = document.documentElement.lang, shows = visibleMetrics.join();
-    const ag = agentOf(r.agent), name = agentName(r.agent), icon = ag?.icon, cost = routeCost(r);
+    const ag = agentOf(r.agent), name = agentName(r.agent), icon = ag?.icon, cost = routeCost(r), hue = hueOf(srcOf(r));
     let s = rowSaid.get(r);
-    if (s && s.lang === lang && s.shows === shows && s.name === name && s.icon === icon && s.cost === cost) { s.ag = ag; return s; }
+    if (s && s.lang === lang && s.shows === shows && s.name === name && s.icon === icon && s.cost === cost && s.hue === hue) { s.ag = ag; return s; }
     const [said, how, tr] = outcome(r);
     const meta = [];
     if (r.tries.length > 1) meta.push(t("{n} tries", { n: r.tries.length }));
     const metrics = requestMetrics(r, how);
     // all the row says, and its titles
     const title = reqTitle(r, how, tr);
-    const sig = JSON.stringify([lang, said, how, title, r.time, r.agent, name, ag?.icon, r.model, r.provider, tagKind(r), r.effort,
+    const sig = JSON.stringify([lang, said, how, title, r.time, r.agent, name, ag?.icon, hue, r.model, r.provider, tagKind(r), r.effort,
       tr?.effort, tr?.picked, tr?.fixed, tr?.fast, r.tier, tr?.tier, tr?.tierServed, tr?.done, tr?.entry, tr?.entryWhy, tr?.swapped && tr.done && tryOk(tr) ? [tr.model, tr.served] : 0, tr?.routed && tr.done && tryOk(tr) ? tr.served : 0, tr?.done && tryOk(tr) ? tr.upstream : 0, meta, metrics, cost]);
-    s = { lang, shows, name, icon, cost, said, how, tr, ag, meta, metrics, title, sig };
+    s = { lang, shows, name, icon, cost, hue, said, how, tr, ag, meta, metrics, title, sig };
     rowSaid.set(r, s);
     return s;
   }
@@ -7924,7 +8154,7 @@ function routingPage(part) {
     const on = p.plan.filter((g) => playing.has(g.r.id) || (p.routes.has(g.r.id) && !p.routes.get(g.r.id).done));
     const shown_ = on.length ? on : p.plan.filter((g) => p.routes.has(g.r.id)).slice(-1);
     for (const g of p.plan) g.mark.classList.toggle("on", on.includes(g));
-    const key = shown_.map((g) => g.r.id + ":" + p.routes.get(g.r.id)?.tries.length + ":" + p.routes.get(g.r.id)?.done).join(",") + (shown_.length ? "" : "-");
+    const key = shown_.map((g) => g.r.id + ":" + p.routes.get(g.r.id)?.tries.length + ":" + p.routes.get(g.r.id)?.done + ":" + hueOf(srcOf(g.r))).join(",") + (shown_.length ? "" : "-");
     if (rWhat.dataset.key === key) return;
     rWhat.dataset.key = key;
     rWhat.replaceChildren(...(shown_.length ? shown_.map((g) => {
@@ -8674,7 +8904,7 @@ function routingPage(part) {
     order: "In order: the first model until it can't answer, then the next — each over its own accounts or keys as its provider routes them.",
     drain: "Until used up: one account or key, across the members, takes every request until it is used up; then the next in the list, which keeps them even after an earlier one renews. One rate limited or failing is passed over only while it rests.",
     "pace-drain": MODES["pace-drain"][1],
-    rotate: "In turn: each message you send goes to the next member's account or key, round the list; the agent's tool calls for it stay on the same one. A move costs some prompt cache; with Stays on Session, a whole conversation stays on one instead.",
+    rotate: "In turn: each message you send goes to the next member's account or key, round the list; the agent's tool calls for it stay on the same one. A move costs some prompt cache, so with Stays on Auto a conversation on DeepSeek's API stays on one while DeepSeek still has it cached; with Stays on Session, a whole conversation stays on one instead.",
     usage: "Least used first: the account or key with the most of its allowance left goes first.",
     pace: "Use before expiry: the account with the most left per hour until it is lost goes first — its week at its reset, or credits in it that expire sooner — so less of each member's allowance is lost; an account with five hours and no week (Claude Enterprise) by what its five hours have left per hour until they renew, so almost always first; a key by the tokens magpie sent it lately.",
     weight: GROUP_WEIGHT,
@@ -8823,7 +9053,7 @@ function routingPage(part) {
       rules: opt(g.rules, (rs) => objs(rs).map((r) => ({ ...r, agents: opt(r.agents, ids), folders: opt(r.folders, ids), exceptFolders: opt(r.exceptFolders, ids), where: opt(r.where, objs) }))) });
     const refs = (v) => objs(v).filter((m) => typeof m.id === "string");
     return { ...x, groups: objs(x.groups).filter((g) => typeof g.id === "string" && g.id).map(group),
-      models: refs(x.models), deciders: refs(x.deciders), pools: objs(x.pools), gatewayKeys: x.gatewayKeys == null ? null : refs(x.gatewayKeys),
+      models: refs(x.models), deciders: refs(x.deciders), decisions: refs(x.decisions), pools: objs(x.pools), gatewayKeys: x.gatewayKeys == null ? null : refs(x.gatewayKeys),
       templates: objs(x.templates).filter((tp) => tp.group && typeof tp.group === "object").map((tp) => ({ ...tp, group: group(tp.group) })) };
   }
   // quiet: the window focused again; the same groups aren't drawn again
@@ -9127,14 +9357,19 @@ function routingPage(part) {
   // their own under that name, each saying its provider (#10832: under
   // their providers' names, Jev and a chat model of one provider read
   // alike)
+  // An OpenAI key's Decisions models ticked in its editor (groups.decisions,
+  // new_niu_ma on X) are asked at OpenAI's Decisions API, so they are
+  // in the System One section too, and out of the chat models'
+  const askedOnSO = () => [...(groups?.deciders || []), ...(groups?.decisions || [])];
   const classifierOptions = (self) => {
     const opt = (x, section) => ({ value: x.id, label: x.name || x.id, note: x.providerName, icon: x.icon, group: section || x.providerName, ref: x.id, context: x.context, free: x.free, zero: x.zero });
     const subs = (groups?.groups || []).filter((x) => !x.hidden && x.id !== self)
       .map((x) => ({ value: "group/" + x.id, label: x.name, note: "group/" + x.id, icons: groupIcons(x), group: ROUTING_GROUPS, ref: "group/" + x.id }));
-    return [...newestFirst(groups?.deciders || []).map((x) => opt(x, t("System One"))), ...subs, ...newestFirst(groups?.models || []).map((x) => opt(x))];
+    const so = askedOnSO(), soIds = new Set(so.map((x) => x.id));
+    return [...newestFirst(so).map((x) => opt(x, t("System One"))), ...subs, ...newestFirst((groups?.models || []).filter((x) => !soIds.has(x.id))).map((x) => opt(x))];
   };
   const classifierName = (id) => {
-    const s = subOf(id), x = [...(groups?.deciders || []), ...(groups?.models || [])].find((y) => y.id === id);
+    const s = subOf(id), x = [...askedOnSO(), ...(groups?.models || [])].find((y) => y.id === id);
     return s ? `${s.name} · ${t("routing group")}` : x ? `${x.name || x.id} · ${x.providerName}` : id;
   };
   // offOf: a member whose provider takes no request (groupsState's
@@ -11484,7 +11719,45 @@ function routingPage(part) {
   // Advanced's Group drafting (settings.GroupDraft), kept for every draft
   // after, and the last ask is drafted again with it
   function draftBy(g, d) {
-    return drafterButton(t("Drafted by {m}", { m: memberLabel(g, d.model) }), d.missing ? "" : d.picked || "", d.auto, (v) => pickDrafter(v, d));
+    const at = el("span", "rt-gsmart-drafted");
+    at.style.display = "contents";
+    at.append(drafterButton(t("Drafted by {m}", { m: memberLabel(g, d.model) }), d.missing ? "" : d.picked || "", d.auto, (v) => pickDrafter(v, d)));
+    const lvl = draftEffortBy(d);
+    if (lvl) at.append(lvl);
+    return at;
+  }
+  // draftEffortBy: how hard the model that drafts thinks (chen on
+  // Discord: Smart create took a model and no level), Settings' Group
+  // drafting level (settings.GroupDraftEffort) beside its model. Picked
+  // in a draft (d), the last ask is drafted again at it. Nothing shown
+  // for a model whose levels aren't known
+  function draftEffortBy(d) {
+    const levels = prefs?.groupDraftEfforts;
+    if (!levels?.length) return null;
+    const saved = prefs.groupDraftEffort || "", shown = saved ? prefs.groupDraftEffortNow || saved : "";
+    const b = el("button", "text rt-gsmart-effort");
+    b.type = "button";
+    menuOpener(b);
+    b.title = t("How hard this model thinks");
+    b.append(el("span", "", t("Thinking") + ": " + (shown ? t(shown) : t("Default"))), svg(CHEV, 11, 1.6));
+    b.onclick = (e) => {
+      e.stopPropagation();
+      if (b.classList.contains("open")) return closeProtoMenu();
+      openProtoMenu(b, [{ v: "", name: "Default", note: "thinking off" }, ...levels.map((l) => ({ v: l, name: l, note: "" }))], shown,
+        (v) => pickDraftEffort(v, d, b), "Thinking", "side-effort-menu");
+    };
+    return b;
+  }
+  async function pickDraftEffort(v, d, b) {
+    try { if (!prefs) await loadSettings(); } catch (e) { return status(e.message, "err"); }
+    if (v === (prefs.groupDraftEffort || "")) return;
+    await savePrefs({ ...prefsKeep(prefs), groupDraftEffort: v });
+    if ((prefs.groupDraftEffort || "") !== v) return; // the save failed, and said so
+    if (!d) return drafterAgain();
+    const again = gSmart?.draft === d && !gSmart.busy ? gSmart.again : null;
+    if (again) return askSmart(again.text, again.before);
+    const now = draftEffortBy(d);
+    if (now && b.isConnected) b.replaceWith(now);
   }
   // drafterPick: before anything is drafted, the model that will draft
   // it, which the same picker changes (YALLFM on X: Drafted by showed
@@ -11508,6 +11781,8 @@ function routingPage(part) {
     const pick = prefs.groupDraft || "", gone = !!pick && pick === prefs.groupDraftMissing, auto = prefs.translateAuto || "";
     const m = pick && !gone ? pick : auto;
     if (m) at.append(drafterButton(t("Drafts with {m}", { m: memberLabel({}, m) }), gone ? "" : pick, auto, (v) => pickDrafter(v, null)));
+    const lvl = m && draftEffortBy(null);
+    if (lvl) at.append(lvl);
     return at;
   }
   function drafterAgain() {
@@ -15503,8 +15778,10 @@ function routingPage(part) {
     const ciW = el("div", "rt-pickrow rt-cls-imagerow");
     ciW.append(segs([["", t("Count only")], ["thumb", t("A small copy")]], d.classifyImage ? "thumb" : "", (v) => { d.classifyImage = v === "thumb"; }),
       infoTip(t("The classifier is told how many images the message comes with. With a small copy, one that sees images is also shown the first, 384 px on its long side, sent to its provider. Jev is told the count either way.")));
-    const deciders = groups.deciders || [];
-    const isJev = (id) => deciders.some((x) => x.id === id);
+    // the first of these is picked for a new classifier; an OpenAI key's
+    // Decisions model is asked on System One too, but never picked unasked
+    const deciders = groups.deciders || [], soModels = askedOnSO();
+    const isJev = (id) => soModels.some((x) => x.id === id);
     // asked on System One: a decision model, or a group of them
     const asksSO = (id) => isJev(id) || !!subOf(id)?.decides;
     // how sure a System One answer is before its intent counts
@@ -15557,7 +15834,7 @@ function routingPage(part) {
       // a model, or another group: its models are asked in turn, failing
       // over as any request to it does (never this group: it would ask
       // itself)
-      const m = [...deciders, ...groups.models].find((x) => x.id === d.classifier), sg = subOf(d.classifier);
+      const m = [...soModels, ...groups.models].find((x) => x.id === d.classifier), sg = subOf(d.classifier);
       const options = classifierOptions(g?.id);
       // the classifiers in order, as a rule's models are: the first asked
       // as each turn begins, the next only when one fails or doesn't
@@ -15569,7 +15846,7 @@ function routingPage(part) {
       const chip = (id, k) => {
         const b = el("button", "rt-cond rt-cls" + (id ? " on" : ""));
         b.type = "button";
-        const s = subOf(id), x = [...deciders, ...groups.models].find((y) => y.id === id);
+        const s = subOf(id), x = [...soModels, ...groups.models].find((y) => y.id === id);
         if (s) b.append(stackIcon(groupIcons(s)), el("span", "", clsName(id)));
         else if (id) b.append(icon(x?.icon || "generic"), el("span", "", clsName(id)));
         else b.append(el("span", "", t("choose a model")));
@@ -15689,8 +15966,8 @@ function routingPage(part) {
       chips.hidden = !own;
       lHint.textContent = own
         ? t("Agents are offered these. A model without the level asked is sent the one it has nearest.")
-        : shared?.length ? t("Agents are offered the levels every model has: {levels}.", { levels: shared.join(", ") })
-        : t("Agents are offered the levels every model has.");
+        : (shared?.length ? t("Agents are offered the levels every model has: {levels}.", { levels: shared.join(", ") })
+          : t("Agents are offered the levels every model has.")) + " " + t("Codex also gets Persistent, unless levels are named.");
     };
     for (const v of LEVELS) {
       // a toggle each, said as one (aria-pressed), as the provider

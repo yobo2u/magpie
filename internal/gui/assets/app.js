@@ -8456,39 +8456,16 @@ function proxyLines(items, hint, foldKeys, { lineOf = proxyLine, own = (it) => !
     box.append(tail);
     return box;
   }
-  let q = null; // the filter's text while the whole list is open
-  let tools = null;
+  // the first few, and those with a value of their own; All N keys opens
+  // the whole list on a filter (keysopen.js), Show fewer clears it and
+  // comes back here
   const draw = () => {
-    for (const n of [...box.childNodes]) if (n !== tools && n !== tail) n.remove();
     const add = (n) => box.insertBefore(n, tail);
-    if (q === null) {
-      for (const it of items.filter((it, i) => i < KEYS_FIRST || own(it)).slice(0, KEYS_PAGE)) add(lineOf(it));
-      const more = el("button", "text acct-proxy-more", t("All {n} keys", { n: items.length }));
-      more.type = "button";
-      more.onclick = () => { q = ""; openTools(); draw(); tools.querySelector("input").focus(NO_SCROLL); };
-      add(more);
-      return;
-    }
-    const matched = items.filter((it) => keyMatches(it.info, q));
-    for (const it of matched.slice(0, KEYS_PAGE)) add(lineOf(it));
-    if (!matched.length) add(el("div", "hint acct-proxy-none", t("No key matches")));
-    else if (matched.length > KEYS_PAGE) add(el("div", "hint acct-proxy-rest", t("{n} more — type to narrow them down", { n: matched.length - KEYS_PAGE })));
-  };
-  const close = () => { q = null; tools?.remove(); tools = null; draw(); };
-  const openTools = () => {
-    tools = el("div", "acct-proxy-tools");
-    const f = input("", t("Filter {n} keys — name, key, off, resting…", { n: items.length }));
-    f.className = "acct-proxy-filter";
-    f.setAttribute("aria-label", f.placeholder);
-    // only the lines are drawn again: the filter stays in the page, so an
-    // IME's text never lands twice (#1055)
-    f.oninput = () => { q = f.value; draw(); };
-    f.onkeydown = (e) => { e.stopPropagation(); if (e.key === "Escape") { if (f.value) { f.value = ""; f.oninput(); } else close(); } };
-    const fewer = el("button", "text", t("Show fewer"));
-    fewer.type = "button";
-    fewer.onclick = close;
-    tools.append(f, fewer);
-    box.prepend(tools);
+    for (const it of items.filter((it, i) => i < KEYS_FIRST || own(it)).slice(0, KEYS_PAGE)) add(lineOf(it));
+    const more = el("button", "text acct-proxy-more", t("All {n} keys", { n: items.length }));
+    more.type = "button";
+    more.onclick = () => import("./keysopen.js").then(() => proxyLinesOpen(box, items, lineOf, tail, draw), statusErr);
+    add(more);
   };
   box.append(tail);
   draw();
@@ -9341,9 +9318,9 @@ function openModal(content, quiet) {
   const prevBody = fresh ? null : d.querySelector(".ebody");
   const top = prevBody?.scrollTop || 0;
   const wasHolds = !!prevBody?.classList.contains("holds");
-  // Model settings scrolls inside the body: keep its place.
-  const names = !fresh && d.querySelector(".mnames:not([hidden])");
-  const namesAt = names && { provider: names.dataset.provider, top: names.scrollTop };
+  // a part scrolled inside the body (Model settings' names, a long list of
+  // keys) keeps its place, found again by its data-keep
+  const kept = fresh ? [] : [...d.querySelectorAll("[data-keep]")].map((n) => [n.dataset.keep, n.scrollTop]);
   m.classList.remove("out");
   d.classList.remove("swap");
   if (!fresh && !quiet) { void d.offsetWidth; d.classList.add("swap"); } // content changed: a soft refresh, not a re-entrance
@@ -9391,8 +9368,7 @@ function openModal(content, quiet) {
   modalHold.copy = copy;
   const body = content.querySelector(":scope > .ebody");
   if (body) { body.scrollTop = top; if (wasHolds && body.scrollHeight > body.clientHeight + 1) body.classList.add("holds"); } // a re-render keeps the place
-  const nextNames = content.querySelector(".mnames:not([hidden])");
-  if (namesAt && nextNames?.dataset.provider === namesAt.provider) nextNames.scrollTop = namesAt.top;
+  for (const [k, top] of kept) { const n = content.querySelector(`[data-keep="${CSS.escape(k)}"]`); if (n) n.scrollTop = top; }
   if (fresh) {
     m.classList.remove("held");
     d.style.top = d.style.maxHeight = "";
@@ -10357,7 +10333,7 @@ function drawEditor(p, presetID) {
   const addressOf = (k) => (draft[k] ?? (isNew && pr ? pr[k] : "")) || "";
   const addresses = () => ["chat", "responses", "anthropic", "gemini", "decide", "decisions"].map(addressOf);
   // the Decisions URL, its row in decisionsurl.js (provider.TakesDecisions, #5749)
-  if (p ? p.takesDecisions : pr?.id === "openai") { const at = new Comment(), of = draft; advIn.append(at); import("./decisionsurl.js").then(() => draft === of && decisionsRow(draft, p, at, addressOf("chat")), statusErr); }
+  if (p ? p.takesDecisions : pr?.id === "openai") { const at = new Comment(), of = draft; advIn.append(at); import("./decisionsurl.js").then(() => draft === of && decisionsRow(draft, p, at, addressOf("chat"), () => refreshEndpoints()), statusErr); }
   // another magpie masks by its own Settings (CrazyMouse_TT on X)
   const remote = (p?.preset || pr?.id) === "remote-magpie";
   advIn.append(...unmaskRow(t(remote ? "The other magpie gets requests as written and masks them by its own Settings › Privacy & Security. Off, they are masked here first." : "For a model running on this computer or your local network: secrets, personal data and your masked words go to it as written. Leave it off for a local relay or proxy that passes requests on to a vendor."), () => remote ? [] : addresses()));
@@ -10645,6 +10621,8 @@ function drawEditor(p, presetID) {
         for (const x of row) x.hidden = !src.gemini;
       }
       Object.assign(src, address && movedURLs(draft));
+      // its Decisions API, tested with them (new_niu_ma on X; decisionsurl.js)
+      self.decisionsAt?.(draft, p, src);
       // its Test asks the form as it stands before a Save too (formtests.js)
       ebox.replaceChildren(renderEndpoints(p || { id: "" }, src));
     };
@@ -10692,13 +10670,9 @@ function drawEditor(p, presetID) {
     const bal = input(draft.balanceURL, "https://…/api/usage/token", "url");
     bal.classList.add("bal-url");
     bal.oninput = () => { draft.balanceURL = bal.value; balPath.placeholder = balanceFieldOf(bal.value); };
-    const method = segs([["", "GET"], ["POST", "POST"]], draft.balanceMethod === "POST" ? "POST" : "", (v) => { draft.balanceMethod = v; });
-    method.classList.add("bal-method");
-    method.setAttribute("role", "group");
-    method.setAttribute("aria-label", t("Balance request method"));
-    method.title = t("How the Balance URL is asked: GET, or POST with no body for a vendor that answers only a POST");
+    // its GET or POST goes before it, from quotagroups.js
     const balAsk = el("div", "pair bal-ask");
-    balAsk.append(method, bal);
+    balAsk.append(bal);
     if (p && !draft.balanceURL) import("./balfound.js").then(() => balFound(balAsk, p, draft, bal, () => balPath), () => {});
     balSlot.append(...field(t("Balance URL"), balAsk, t("Where the vendor tells what is left on the key, asked with it like a chat request; {key} in it or in a header is each key's own, for a vendor that takes the key in the URL (…?key={key}); shown on the Usage page")));
     const balPath = input(draft.balancePath, balanceFieldOf(draft.balanceURL));
@@ -10708,11 +10682,12 @@ function drawEditor(p, presetID) {
     const balPair = el("div", "pair");
     balPair.append(balPath);
     balSlot.append(...field(t("Balance field"), balPair, t("Where the amount is in the reply, e.g. data.balance; it can be a sum with + - * / and brackets, e.g. data.total / 500000 or (1 - credits.used / 70) %; \"$\" in front adds the sign, \"%\" after it shows a percent, with a bar; several, each with a label, go apart by \";\", e.g. 5h: a.used / a.cap %; $credits.left; a list's items are a.*.used, or a[status=active].used for those that match, put in sum(), max(), min() or count(); a path with \"@\" after it is a time (Unix seconds or milliseconds, or a date), shown as its date, e.g. Reset: quota.resetsAt@; an amount the reply hasn't shows \"—\" and the others still show")));
-    // Quota groups, a custom provider's, from quotagroups.js
+    // Quota groups, a custom provider's, and Read balance every
+    // (provider.BalanceEvery) before them, from quotagroups.js
     const qg = el("i");
     qg.hidden = 1;
     balSlot.append(qg);
-    import("./quotagroups.js").then(() => { if (qg.isConnected && draft) { if (p) balanceCheck(p, balPair); custom ? qg.replaceWith(...quotaGroupFields(p)) : qg.remove(); } }, () => {});
+    import("./quotagroups.js").then(() => { if (qg.isConnected && draft) { balanceMethodSeg(draft, bal); balanceEveryRow(draft, p, qg); if (p) balanceCheck(p, balPair); custom ? qg.replaceWith(...quotaGroupFields(p)) : qg.remove(); } }, () => {});
   }
 
   const bar = el("div", "bar");
@@ -10773,7 +10748,7 @@ function drawEditor(p, presetID) {
     if (p?.takesListOff) body.listOff = !!draft.listOff;
     if (p) { body.match = draft.match; body.fallback = draft.fallback; body.unlisted = draft.unlisted; Object.assign(body, self.mediaHidden?.(draft)); body.noModels = noneChosen(); body.bestInFamily = bestChosen(); body.freeOnly = freeChosen(); body.modelPrefs = modelPrefsOfDraft(); Object.assign(body, routingOfDraft(p)); }
     body.searches = !!draft.searches && searchable();
-    for (const k of ["libraryMCP", "libraryShared", "connectAgents", "reportAgents", "mediaURL", "mediaAPI", "quotaGroups", "streamOff", "streamOnly"]) if (draft[k] != null) body[k] = draft[k];
+    for (const k of ["libraryMCP", "libraryShared", "connectAgents", "reportAgents", "mediaURL", "mediaAPI", "quotaGroups", "balanceEvery", "streamOff", "streamOnly"]) if (draft[k] != null) body[k] = draft[k];
     body.pinUpstream = !!draft.pinUpstream;
     if (twoKeyHeaders()) body.authHeader = draft.authHeader || "";
     body.unredacted = !!draft.unredacted;
@@ -11194,6 +11169,9 @@ function renderEndpoints(p, src) {
   const eps = el("div", "eps");
   const slots = {};
   const urls = src || {};
+  // an OpenAI key's Decisions API too, tested with the others (new_niu_ma
+  // on X): its row is added to PROTOS by decisionsurl.js, which an editor
+  // with one loads
   for (const [proto, label, hint] of PROTOS) {
     if (!urls[proto]) continue;
     const e = el("div", "ep");
@@ -11322,24 +11300,7 @@ function detectAPIs(p, base, use) {
   const out = el("div", "eps detect-out");
   out.hidden = true;
   box.append(row, out);
-  // the APIs by row: each one's URL and how it answered
-  const byAPI = (results) => {
-    for (const x of results) {
-      const e = el("div", "ep");
-      e.dataset.api = x.protocol;
-      const [, label, hint] = PROTOS.find(([k]) => k === x.protocol) || [x.protocol, x.protocol, ""];
-      const pl = el("span", "pl", label);
-      pl.title = t(hint);
-      const res = el("span", "res " + (x.ok ? "ok" : "bad"));
-      res.append(svg(x.ok ? CHECK : CROSS, 10, 2));
-      const why = testSaid(x);
-      res.append(el("span", "", x.ok ? ledTook(x.ms) : why));
-      res.title = (x.model ? t("model {model}", { model: x.model }) : "") + (x.ok ? "" : "\n" + why);
-      e.append(pl, el("code", "", x.base || "—"), res);
-      if (!x.ok) e.append(copyBtn(why, t("Error")));
-      out.append(e);
-    }
-  };
+
   // what is missing, or what went wrong, said here under the buttons
   // rather than in the toast at the top (#1545)
   const say = (msg, kind) => { out.hidden = false; out.replaceChildren(el("span", "hint detect-say " + kind, msg)); };
@@ -11370,6 +11331,8 @@ function detectAPIs(p, base, use) {
       if (!p && draft.copyOf) Object.assign(body, { new: true, copyOf: draft.copyOf });
       for (const k of ["chat", "responses", "anthropic", "gemini"]) if (body[k] === typedBase) body[k] = "";
       const r = await api("provider/detect", body);
+      // its rows drawn in formtests.js (detectRows)
+      await import("./formtests.js");
       out.replaceChildren();
       return r;
     } catch (e) { say(e.message, "err"); return null; }
@@ -11380,7 +11343,7 @@ function detectAPIs(p, base, use) {
     // no model typed: one of those the form has picked, else the vendor's
     const r = await ask(go, m ? { model: m } : { model: "", picked: picked().slice(0, DETECT_MAX) });
     if (!r) return;
-    byAPI(r.results);
+    detectRows(out, r.results);
     const ok = r.results.filter((x) => x.ok);
     const acts = el("div", "detect-acts");
     if (!ok.length) acts.append(noneAnswered());
@@ -11425,7 +11388,7 @@ function detectAPIs(p, base, use) {
     if (!ids.length) { say(t("Pick models first, or type one and press Detect APIs"), "warn"); return; }
     const r = await ask(each, { detectModels: ids });
     if (!r) return;
-    byAPI(r.results);
+    detectRows(out, r.results);
     // the APIs asked: those with a URL
     const asked = r.results.filter((x) => x.base).map((x) => x.protocol);
     const grid = el("div", "detect-grid");
@@ -11668,7 +11631,7 @@ function renderModels(p) {
   const box = el("div", "models");
   const chips = el("div", "mchips");
   const names = el("div", "mnames");
-  names.dataset.provider = p.id;
+  names.dataset.provider = names.dataset.keep = p.id;
   const q = p.models.length > 24 ? input("", t("filter {n} models…", { n: p.models.length })) : null;
   let showAll = false;
   // the chips are held to a few lines, scrolled within, and let out to
@@ -12487,7 +12450,7 @@ const ROUTINGS = [
   // picked as Use before expiry picks, kept as Until used up keeps
   // (guhailin3 on X; routes.PaceDrain)
   ["pace-drain", "Before expiry, one by one", "Requests go to the subscription with the most left per hour until it is lost, as Use before expiry picks, and stay on it until it is used up or fails; then the next is picked the same way."],
-  ["rotate", "In turn", "Each message you send goes to the next one, round the list; the agent's tool calls for it stay on the same one. A move costs some prompt cache; with Stays on Session, a whole conversation stays on one instead."],
+  ["rotate", "In turn", "Each message you send goes to the next one, round the list; its tool calls stay on the same one. A move costs some prompt cache, so with Stays on Auto a DeepSeek conversation stays while DeepSeek has it cached; on Session, every conversation stays."],
   ["usage", "Least used first", "Each request goes to the one used least: a subscription by the share of its allowance used, a key by the tokens it served in the last hours."],
   ["pace", "Use before expiry", "Each request goes to the subscription with the most left per hour until it is lost, at its reset or as credits expire, counting no more than its five hours still let through before they renew; one at 90% of its five hours waits until the others can't answer, a week at 90% is still spent before its reset. A key goes by the tokens it served in the last hours."],
   ["weight", "By weight", "Requests spread over the keys or accounts by the weight set beside each: one weighing 3 takes three requests for every one weighing 1 takes, evenly over a few requests. One that fails is passed over while it rests, and the others share its requests; a conversation stays with it as Stays says."],
@@ -12501,7 +12464,7 @@ const drawRotFig = (b, on, a) => (b.hidden = !on) ? b.replaceChildren() : (drawR
 // (plugins/rotation): off, their options leave the page (data-feature),
 // and Smart is left — one in use keeps it on. A group's own ones are
 // added by the routing plugin (routing/client.js GROUP_ROUTE_OPTS).
-const ROTATION = new Set(["order", "drain", "pace-drain", "rotate", "usage", "pace", "weight", "free", "fast"]);
+const ROTATION = new Set(ROUTINGS.map((r) => r[0]).filter(Boolean));
 // jsRoutings: the routings JS gateway plugins serve now ("<plugin>/<name>",
 // plugins/middleware's: the state's jsRoutings, which the Routing and
 // Plugins pages' own reads bring up to date too), and saved, a routing
@@ -13463,6 +13426,9 @@ function arrangeAccountRows(list, p) {
     }
   };
   for (const row of rows) {
+    // arranged already: a list drawn a page at a time (keysopen.js) is
+    // arranged again for each page, and only the new rows are taken up
+    if (row.hasAttribute("role")) continue;
     row.tabIndex = 0;
     row.setAttribute("role", "group");
     row.setAttribute("aria-label", row.querySelector(".n").textContent + " · " + t("Drag to reorder · Alt+↑/↓ to move"));
@@ -14952,12 +14918,8 @@ function renderKeyAccounts(p) {
   // the weights of those on, for each one's share (#841)
   const weightOf = (k) => Math.max(k.weight || 0, 1);
   const weights = p.keyList.filter((k) => k.on).reduce((n, k) => n + weightOf(k), 0);
-  // a long list (361 on Discord: hundreds of keys) is folded: the first
-  // few, then All N keys, which opens on a filter and a page of rows
-  const fold = keyFold(p);
-  const folds = fold.folded ? keyFoldRows(p, fold) : { before: [], after: [] };
-  list.append(...folds.before);
-  for (const k of fold.shown) {
+  // one key's row; opened, keysopen.js draws more of them as it scrolls
+  const keyRow = (k) => {
     const row = el("div", "acc" + (k.on ? " in-use" : " off") + (k.id === justAdded ? " new" : ""));
     row.dataset.accountId = k.id;
     // the dot is the switch: every key ticked is in use
@@ -15058,8 +15020,16 @@ function renderKeyAccounts(p) {
     if (restLine) row.append(restLine);
     if (amBox) row.append(amBox), row.classList.add("with-am");
     keySpend(row, p, k);
-    list.append(row);
-  }
+    return row;
+  };
+  // a long list (361 on Discord: hundreds of keys) is folded: the first
+  // few, then All N keys, which opens on a filter over every key, in a box
+  // of their own that scrolls (rows), a page of rows at a time
+  const fold = keyFold(p);
+  const folds = fold.folded ? keyFoldRows(p, fold, keyRow) : { before: [], after: [] };
+  const rows = folds.rows || list;
+  list.append(...folds.before);
+  rows.append(...fold.shown.map(keyRow));
   list.append(...folds.after);
   if (addingKey?.id === p.id && addingKey.bulk) {
     // many keys at once (361 on Discord): pasted one a line, or separated
@@ -15165,33 +15135,24 @@ function renderKeyAccounts(p) {
     list.append(...keyRateField(p, "copyAllKeysRow"));
   }
   // rows folded away keep their places when the shown ones are dragged
-  if (fold.folded) list.accountOrder = p.keyList.map((k) => k.id);
-  arrangeAccountRows(list, p);
+  if (fold.folded) rows.accountOrder = p.keyList.map((k) => k.id);
+  arrangeAccountRows(rows, p);
   return list;
 }
 
 // keyFold: which of a provider's keys its list shows. Up to KEYS_FOLD all
 // of them; past that the first KEYS_FIRST, or, opened, those the filter
-// matches, KEYS_PAGE at most, so hundreds of rows are never drawn at once.
+// matches, KEYS_PAGE at first and a page more each time the list is
+// scrolled near its end (n, keysopen.js), so hundreds of rows are never
+// drawn at once and every one is reached by scrolling.
 const KEYS_FOLD = 8, KEYS_FIRST = 5, KEYS_PAGE = 50;
-let keysOpen = {}; // provider id → { q } while its whole list is open
+let keysOpen = {}; // provider id → { q, n } while its whole list is open
 function keyFold(p) {
   const all = p.keyList;
   if (all.length <= KEYS_FOLD) return { shown: all, folded: false };
   const open = keysOpen[p.id];
   if (!open) return { shown: all.slice(0, KEYS_FIRST), folded: true, open: false, matched: all };
-  const matched = all.filter((k) => keyMatches(k, open.q));
-  return { shown: matched.slice(0, KEYS_PAGE), folded: true, open: true, matched };
-}
-// keyMatches: a key the filter's words all find in its name, its masked
-// key, or what it is (off, resting, and why)
-function keyMatches(k, q) {
-  const words = String(q || "").toLowerCase().split(/\s+/).filter(Boolean);
-  if (!words.length) return true;
-  const resting = k.rest && !k.rest.notice && new Date(k.rest.until) > Date.now();
-  const text = [k.name, k.masked, k.on ? "" : "off " + t("turned off"),
-    resting ? "resting " + t("resting") + " " + keyFail(k.rest) + " " + t(keyFail(k.rest)) + " " + (k.rest.status || "") : ""].join(" ").toLowerCase();
-  return words.every((w) => text.includes(w));
+  return keysOpenFold(all, open);
 }
 // keyDead: a key the gateway is passing over for good reason, not a rate
 // limit that ends by itself: its sign-in refused, or its credit gone
@@ -15199,76 +15160,25 @@ function keyDead(k) {
   return !!k.rest && !k.rest.notice && (k.rest.why === "auth" || k.rest.why === "credit") && new Date(k.rest.until) > Date.now();
 }
 // keyFoldRows: under the rows a folded list shows, All N keys; opened,
-// above them the filter and removing many at once, and under them how many
-// more the filter holds back
-function keyFoldRows(p, fold) {
+// above them the filter and removing many at once, the rows scrolling in a
+// box of their own (keysopen.js, loaded by All N keys)
+function keyFoldRows(p, fold, keyRow) {
+  if (fold.open) return keysOpenRows(p, fold, keyRow);
   const all = p.keyList;
-  if (!fold.open) {
-    const more = el("button", "acc keys-more");
-    more.dataset.provider = p.id;
-    const ic = el("span", "dot");
-    ic.append(svg(CHEV, 10, 1.8));
-    const on = all.filter((k) => k.on).length, dead = all.filter(keyDead).length;
-    more.append(ic, el("span", "n", t("All {n} keys", { n: all.length })),
-      el("span", "plan", [t("{n} in use", { n: on }), dead ? t("{n} failing", { n: dead }) : ""].filter(Boolean).join(" · ")));
-    more.onclick = () => {
-      keysOpen[p.id] = { q: "" };
-      if (modalHold.at === more) modalHold.at = null;
-      renderProviders();
-      focusKeyFilter(p.id);
-    };
-    return { before: [], after: [more] };
-  }
-  const after = [];
-  const bar = el("div", "keys-tools");
-  bar.dataset.provider = p.id;
-  const q = input(keysOpen[p.id].q, t("Filter {n} keys — name, key, off, resting…", { n: all.length }));
-  q.className = "keys-filter";
-  q.dataset.provider = p.id;
-  q.setAttribute("aria-label", q.placeholder);
-  // typing redraws the keys list around the filter, which stays in the
-  // page: taken out and put back, an IME's text lands twice (#1055)
-  q.oninput = () => {
-    keysOpen[p.id].q = q.value;
-    const list = q.closest(".accts.keys"), fresh = renderKeyAccounts(p);
-    const fbar = fresh.querySelector(".keys-tools"), fq = fbar?.querySelector(".keys-filter");
-    if (!list || !fq) { renderProviders(); return; }
-    replaceKeeping(bar, [...fbar.childNodes].map((n) => n === fq ? q : n));
-    list.className = fresh.className;
-    replaceKeeping(list, [...fresh.childNodes].map((n) => n === fbar ? bar : n));
-  };
-  q.onkeydown = (e) => { e.stopPropagation(); if (e.key === "Escape") { if (q.value) q.oninput(q.value = ""); else { delete keysOpen[p.id]; renderProviders(); } } };
-  const count = el("span", "hint keys-count", fold.matched.length === all.length ? t("{n} keys", { n: all.length }) : t("{n} of {m} keys", { n: fold.matched.length, m: all.length }));
-  const fewer = el("button", "text", t("Show fewer"));
-  fewer.onclick = () => { delete keysOpen[p.id]; renderProviders(); };
-  bar.append(q, count, el("span", "grow"));
-  // removing many at once: those turned off, those failing for good, or
-  // those the filter matches; the confirmation names them before they go
-  const removeMany = (label, keys) => {
-    if (!keys.length || keys.length === all.length) return null;
-    const b = el("button", "text keys-remove", label);
-    b.onclick = async () => {
-      if (!await confirmRemoval(keys.map((k) => keyShown(k)).join(", "),
-        "This account or key will stop being used for requests. You will need to add it again to use it.")) return;
-      b.classList.add("busy");
-      accountAction("keys/remove-many", { id: p.id, refs: keys.map((k) => k.id) }, t("{n} keys removed", { n: keys.length }));
-    };
-    return b;
-  };
-  const off = all.filter((k) => !k.on), dead = all.filter(keyDead);
-  const typed = String(keysOpen[p.id].q || "").trim() !== "";
-  for (const b of [
-    removeMany(t("Remove {n} turned off", { n: off.length }), off),
-    removeMany(t("Remove {n} failing", { n: dead.length }), dead),
-    typed ? removeMany(t("Remove the {n} matching", { n: fold.matched.length }), fold.matched) : null,
-  ]) if (b) bar.append(b);
-  bar.append(fewer);
-  if (!fold.matched.length) after.push(el("div", "hint keys-none", t("No key matches")));
-  else if (fold.matched.length > fold.shown.length) after.push(el("div", "hint keys-rest", t("{n} more — type to narrow them down", { n: fold.matched.length - fold.shown.length })));
-  return { before: [bar], after };
-}
-function focusKeyFilter(id) {
-  document.querySelector(`.keys-filter[data-provider="${CSS.escape(id)}"]`)?.focus(NO_SCROLL);
+  const more = el("button", "acc keys-more");
+  more.dataset.provider = p.id;
+  const ic = el("span", "dot");
+  ic.append(svg(CHEV, 10, 1.8));
+  const on = all.filter((k) => k.on).length, dead = all.filter(keyDead).length;
+  more.append(ic, el("span", "n", t("All {n} keys", { n: all.length })),
+    el("span", "plan", [t("{n} in use", { n: on }), dead ? t("{n} failing", { n: dead }) : ""].filter(Boolean).join(" · ")));
+  more.onclick = () => import("./keysopen.js").then(() => {
+    keysOpen[p.id] = { q: "" };
+    if (modalHold.at === more) modalHold.at = null;
+    renderProviders();
+    focusKeyFilter(p.id);
+  }, statusErr);
+  return { before: [], after: [more] };
 }
 
 // splitKeys is the keys in text pasted at once, as provider.SplitKeys
