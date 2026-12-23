@@ -247,7 +247,7 @@ func (s *Server) artifactSession(w http.ResponseWriter, r *http.Request) {
 		runCtx, cancel := context.WithCancel(context.Background())
 		registerSessionRun(a.ID, c.Thread, asstMsg.ID, cancel)
 		running = true
-		go s.runSessionTurn(runCtx, cancel, turn, a.ID, c.Thread, asstMsg.ID, host, reqBody)
+		artifactWork.Go("a session's turn on "+a.ID, func() { s.runSessionTurn(runCtx, cancel, turn, a.ID, c.Thread, asstMsg.ID, host, reqBody) })
 
 		writeJSON(w, http.StatusOK, map[string]any{
 			"id":               asstMsg.ID,
@@ -284,6 +284,8 @@ func (s *Server) runSessionTurn(ctx context.Context, cancel context.CancelFunc, 
 	defer cancel()
 	defer clearSessionRun(artID, thread, msgID)
 	defer turn.done()
+	looked := endWhenGone(ctx, cancel, func() bool { return pageGone(artID) })
+	defer func() { cancel(); <-looked }()
 	if turn.wait(ctx) != nil {
 		_ = artifact.SessionUpdate(artID, msgID, func(m *artifact.SessionMessage) { m.Status = "stopped" })
 		return
