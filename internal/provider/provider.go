@@ -816,7 +816,7 @@ type Provider struct {
 	// (see key_rate.go).
 	KeyPriceRates map[string]float64 `json:"keyPriceRates,omitempty"`
 	// TopUpRate is, for a relay built on sub2api, what one of its dollars
-	// cost the user (@YIXIE233 on X: ¥7 for $100 is 0.07): each key's
+	// cost the user, in US dollars (¥7 for $100 is about 0.01): each key's
 	// group rate is read from the relay (key_rate_read.go) and the key
 	// bills at that times this, unless it has a rate in KeyPriceRates.
 	// 0 is none: no group rate is read.
@@ -2578,6 +2578,13 @@ func ownNetwork(hostport string) bool {
 // openAIEndpoints are the paths magpie asks under an OpenAI base (Chat's
 // and Responses'), which a base given whole is cut of (openAIBase).
 var openAIEndpoints = [...]string{"/chat/completions", "/responses"}
+
+// DecisionsBaseOf is u, a Decisions URL typed in an editor, as a save
+// keeps it: the base /decisions is asked under, so a test before the save
+// asks where a request will after it.
+func DecisionsBaseOf(u string) string {
+	return decisionsBase(strings.TrimRight(WithScheme(u, "https"), "/"))
+}
 
 // decisionsBase is u, a Decisions base, without the /decisions a user may
 // have pasted with it (…/v1/decisions is …/v1), so the endpoint is asked

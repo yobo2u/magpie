@@ -263,14 +263,19 @@ where a folder would be, with "(prompt not recorded)" when no text was kept,
 so it doesn't read as a native session with an empty prompt (#2285: a Pi
 subagent whose session file is in a temp folder). Verification:
 `TestTopSessionsMarkWhatOnlyTheGatewaySaw`, `sessions-overview.test.cjs`.
-`/api/sessions` makes a row only of the gateway sessions its limit can
-show: `usage.EachGatewaySession` walks the projection newest first without
-a copy, `listedExternal` stops at the limit, and `sessions.EachMerged`
-makes each row when the merge reaches it. Every one of ~10k gateway
-sessions past the natives' cap was copied three times and made a row on
-each poll while a session grew. Verification:
+`/api/sessions` makes a row only when it is read, one at a time and in one
+row's room (`listRows` in `internal/gui/session_rows.go`): from the listing,
+the gateway's sessions the listing doesn't hold (`usage.GatewayBeside`,
+which looks the natives' keys up in the projection and stops at the limit)
+and what the gateway sent (`ViaIndex.SeenOf`), in the order
+`sessions.MergedOrder` gives. A poll takes each row's sum (`rowSum`) and
+encodes only the rows the page doesn't have, so a field added to
+`sessionJSON` or to anything in it must be read by `rowSum.session` too, or
+a page goes on showing the old value. Before, each poll while a session grew
+made all ~6,600 rows and encoded each for its hash. Verification:
 `TestSessionsListMakesOnlyTheGatewayRowsItShows`,
-`TestEachMergedMakesOnlyTheRowsItReaches`. Their
+`TestSessionsRowsAreWhatEachWasMadeOf`, `TestRowSumSeesWhatJSONShows`,
+`TestSessionsPollMakesNoRows`, `TestGatewayBesideIsWhatNoNativeHolds`. Their
 models, token totals, start/last timestamps and effective prices come from the
 same usage records used by Usage and stats endpoints.
 
@@ -483,7 +488,18 @@ show it. A rename in Orca changes none of the session's files, so the
 kept listing (`keptList`) and kept ranges (`keptStats`) hold the
 generation of Orca's names (`orcaNamesGen`), which moves only when a name
 does: a turn Orca writes to its journal reads the store again but keeps
-both. Gateway-only rows take the name in `desktopExternalTitles`
+both.
+
+Both follow the files changed since they were made instead of being made
+again: `listKept.grow` makes the rows of the sessions those files are of,
+and `statsHeld.grow` the ranges' shares of them. What they make is what
+reading every file would, which `TestListGrown` and `TestStatsGrown`
+compare after each of many random changes; a field a row takes from
+another session has to put that session among those made again. A change
+`grow` can't follow (an Antigravity database, a full listing that lost a
+row) and a listing older than a minute are read in full.
+
+Gateway-only rows take the name in `desktopExternalTitles`
 ([`external.go`](../../internal/sessions/external.go)), before the
 recorded first prompt. Routing's `/api/gateway/session-titles` (`Titles`)
 names a chat whose CLI transcript is gone. [`CodexNames`](../../internal/sessions/codex_titles.go)
