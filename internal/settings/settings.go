@@ -25,6 +25,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
 
 	"github.com/yetone/magpie/internal/appdir"
 	"github.com/yetone/magpie/internal/capre"
@@ -1988,7 +1989,11 @@ type Settings struct {
 // SkydivePrefs are the choices of magpie's own Skydive window. The zero
 // value is how it comes.
 type SkydivePrefs struct {
-	// Model is "" for the default model, "fastest" for the one ChatGPT
+	// By is the model that works the screen, as the gateway names it
+	// (provider/model, or a routing group): one that is shown still
+	// pictures, a step at a time. "" is ChatGPT's own desktop model.
+	By string `json:"by,omitempty"`
+	// Model is "" for ChatGPT's default model, "fastest" for the one it
 	// gives its largest plan.
 	Model string `json:"model,omitempty"`
 	// Account is the ChatGPT account its sessions are opened on, by its
@@ -2013,6 +2018,9 @@ type SkydivePrefs struct {
 	// Shortcut shows the window from any app: "" for the usual one,
 	// SkydiveNoShortcut for none.
 	Shortcut string `json:"shortcut,omitempty"`
+	// NoMemory has every session begin knowing nothing of the ones before,
+	// and leave nothing (internal/skydive/memory).
+	NoMemory bool `json:"noMemory,omitempty"`
 }
 
 // SkydiveNoShortcut is SkydivePrefs.Shortcut turned off.
@@ -2026,6 +2034,8 @@ const SkydiveInstructionsMost = 16 << 10
 // saved. The shortcut is the app's to judge.
 func (p SkydivePrefs) Check() error {
 	switch {
+	case len(p.By) > 300 || p.By != strings.TrimSpace(p.By) || strings.ContainsFunc(p.By, unicode.IsControl):
+		return fmt.Errorf("%.40q isn't a model", p.By)
 	case p.Model != "" && p.Model != "fastest":
 		return fmt.Errorf("%q isn't a Skydive model", p.Model)
 	case p.Speed != "" && p.Speed != "deliberate" && p.Speed != "fast":
@@ -4034,7 +4044,7 @@ func saveOwn(s Settings, recording, reads bool) error {
 	}
 	s.CodexImages = strings.TrimSpace(s.CodexImages)
 	if s.CodexImages != "" && s.CodexImages != CodexImagesSession && !strings.Contains(s.CodexImages, "/") {
-		return fmt.Errorf("the model for Codex's image generation must be an image model's id such as openai/gpt-image-2, or session, not %q", s.CodexImages)
+		return fmt.Errorf("the model for Codex's image generation must be an image model's id such as openai/gpt-image-2.6-sunburst, or session, not %q", s.CodexImages)
 	}
 	s.CodexSubagentModel = strings.TrimSpace(s.CodexSubagentModel)
 	if s.CodexSubagentModel != "" && s.CodexSubagentModel != CodexSubagentLead && !strings.Contains(s.CodexSubagentModel, "/") {
@@ -4114,12 +4124,12 @@ func saveOwn(s Settings, recording, reads bool) error {
 	}
 	s.ImageGen = strings.TrimSpace(s.ImageGen)
 	if s.ImageGen != "" && s.ImageGen != "off" && !strings.Contains(s.ImageGen, "/") {
-		return fmt.Errorf("the image generation model must be a model's id such as openai/gpt-image-2, or off, not %q", s.ImageGen)
+		return fmt.Errorf("the image generation model must be a model's id such as openai/gpt-image-2.6-sunburst, or off, not %q", s.ImageGen)
 	}
 	for _, f := range []struct {
 		v    *string
 		what string
-	}{{&s.SpeechToText, "speech-to-text model must be a model's id such as openai/whisper-1"}, {&s.TextToSpeech, "text-to-speech model must be a model's id such as openai/gpt-4o-mini-tts"}} {
+	}{{&s.SpeechToText, "speech-to-text model must be a model's id such as openai/gpt-transcribe"}, {&s.TextToSpeech, "text-to-speech model must be a model's id such as google/gemini-3.8-flash-tts"}} {
 		if *f.v = strings.TrimSpace(*f.v); *f.v != "" && *f.v != "off" && !strings.Contains(*f.v, "/") {
 			return fmt.Errorf("the %s, or off, not %q", f.what, *f.v)
 		}

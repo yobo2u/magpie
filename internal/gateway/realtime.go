@@ -184,7 +184,7 @@ func (s *Server) realtime(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if asked == "" {
-		turnAway(http.StatusBadRequest, "name the model: /v1/realtime?model=<provider>/<model> (qwen-token-plan/qwen-audio-3.0-realtime-plus, openai/gpt-realtime)")
+		turnAway(http.StatusBadRequest, "name the model: /v1/realtime?model=<provider>/<model> (qwen-token-plan/qwen-audio-3.0-realtime-plus, openai/gpt-realtime-2.1)")
 		return
 	}
 	if msg, off := idOff(asked); off {
@@ -235,6 +235,9 @@ func (s *Server) realtime(w http.ResponseWriter, r *http.Request) {
 		last := i == len(tries)-1
 		call.Provider, call.Model = try.p.ID, asked
 		u, why := realtimeURL(try.p, try.model)
+		if geminiLive(r.Context()) {
+			u, why = geminiLiveURL(try.p)
+		}
 		var err error
 		code := http.StatusBadRequest
 		if why == "" && isOpenRouter(try.p) {
@@ -281,11 +284,16 @@ func (s *Server) realtime(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sess := &realtimeSession{to: c.p.ID, host: provider.HostOf(c.p.OpenAIBase()), asked: asked, mask: mask}
+	if geminiLive(r.Context()) {
+		sess.live, sess.host = true, provider.HostOf(c.p.Gemini)
+	}
+	sess.heldBack, _ = r.Context().Value(realtimeHeldBack{}).(*atomic.Bool)
 	sess.done = func(status int, u Usage) { recordRealtime(r, c, asked, status, u) }
 	if allowed := keyHeldAt(r, c.p); allowed != nil {
 		sess.hold = &realtimeHold{key: access.Caller(r.Context()).KeyName, to: c.p.ID, upstream: c.model, allowed: allowed}
 	}
 	status, why := s.relayRealtime(ctx, w, r, up, sess)
+	sess.liveCounted()
 	if status == 0 {
 		return
 	}
@@ -535,7 +543,11 @@ func (s *Server) dialRealtime(ctx context.Context, r *http.Request, p provider.P
 	if v := r.Header.Get("OpenAI-Beta"); v != "" {
 		req.Header.Set("OpenAI-Beta", v)
 	}
-	if err := p.Sign(dctx, req, provider.Chat, nil); err != nil {
+	proto := provider.Chat
+	if geminiLive(ctx) {
+		proto = provider.Gemini
+	}
+	if err := p.Sign(dctx, req, proto, nil); err != nil {
 		cancel()
 		return nil, http.StatusBadGateway, err
 	}
@@ -618,14 +630,20 @@ type realtimeSession struct {
 	// done takes a response's usage as it ends; nil for a session whose
 	// usage isn't counted
 	done func(status int, u Usage)
+	// live: the session speaks Gemini Live's protocol (geminiLive)
+	live bool
 
 	// stopped is why magpie ended the session itself (stop); nil while it
 	// hasn't
 	stopped atomic.Pointer[string]
+	// heldBack, if whoever opened the session wants to know, is set before
+	// it ends for a frame held back: a vendor closes with the same code
+	heldBack *atomic.Bool
 
 	mu      sync.Mutex
 	total   Usage
 	lastErr string
+	turn    *Usage // a Gemini Live turn's usage as last said, not counted yet
 }
 
 // stop ends the session for a reason of magpie's own, which only the
@@ -635,6 +653,9 @@ func (rs *realtimeSession) stop(client, up *websocket.Conn, reason string) {
 	go up.Close(websocket.StatusPolicyViolation, "")
 	client.Close(websocket.StatusPolicyViolation, reason)
 }
+
+// realtimeHeldBack is the context's key for a session's heldBack.
+type realtimeHeldBack struct{}
 
 // realtimeEndWait is how long a side that couldn't be written to has to
 // say how it ended: what it sent before it went is read first.
@@ -700,6 +721,9 @@ func (rs *realtimeSession) pipe(ctx context.Context, client, up *websocket.Conn)
 			status = http.StatusBadRequest
 		}
 		code, reason = websocket.StatusPolicyViolation, trimReason(why)
+		if rs.heldBack != nil {
+			rs.heldBack.Store(true)
+		}
 	case code == -1 || code == websocket.StatusNoStatusRcvd || code == websocket.StatusAbnormalClosure || code == websocket.StatusTLSHandshake:
 		if e.fromClient {
 			code, reason = websocket.StatusGoingAway, ""
@@ -812,6 +836,7 @@ func (rs *realtimeSession) copy(ctx context.Context, from, to *websocket.Conn, f
 			kind := topGet(b, "type").String()
 			switch {
 			case audioFrame(kind):
+			case fromClient && rs.live && liveAudio(b):
 			case fromClient && rs.mask != nil:
 				if b, err = rs.mask.out(b); err != nil {
 					return realtimeHeld{err}
@@ -832,6 +857,10 @@ func (rs *realtimeSession) copy(ctx context.Context, from, to *websocket.Conn, f
 // heard reads a vendor event: a response.done's usage is counted (done),
 // an error kept for the record.
 func (rs *realtimeSession) heard(kind string, b []byte) {
+	if rs.live {
+		rs.heardLive(b)
+		return
+	}
 	switch kind {
 	case "error":
 		rs.mu.Lock()

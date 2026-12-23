@@ -240,11 +240,27 @@ type unservedJSON struct {
 
 // chosenInJSON is agent.Agent.ChosenIn: where in the app its file is
 // chosen, the file's whole path (Path is shortened with ~, which a file
-// picker on Windows doesn't read), and the key typed there.
+// picker on Windows doesn't read), and the key typed there. Say: what is
+// wrong instead (agent.Chosen.Say), Mark how the row draws it, with no file
+// to choose again: the app still sends the plain word it was given before
+// ("wait"), or there is no key to give ("bad").
 type chosenInJSON struct {
 	Where string `json:"where"`
 	Path  string `json:"path"`
 	Key   string `json:"key"`
+	Say   string `json:"say,omitempty"`
+	Mark  string `json:"mark,omitempty"`
+}
+
+// chosenInOf is c of the agent whose file is at path, as the row has it.
+func chosenInOf(path string, c agent.Chosen) *chosenInJSON {
+	switch {
+	case c.Err != nil:
+		return &chosenInJSON{Where: c.Where, Say: c.Say, Mark: "bad"}
+	case c.Old:
+		return &chosenInJSON{Where: c.Where, Key: c.Key, Say: c.Say, Mark: "wait"}
+	}
+	return &chosenInJSON{Where: c.Where, Path: path, Key: c.Key}
 }
 
 type agentJSON struct {
@@ -760,6 +776,11 @@ type settingsJSON struct {
 	TextToSpeechAuto    string     `json:"textToSpeechAuto,omitempty"`
 	TextToSpeechMissing string     `json:"textToSpeechMissing,omitempty"`
 	TextToSpeechModels  []modelRef `json:"textToSpeechModels"`
+	// the last day of the model each of those rows and Images' uses, when
+	// its vendor stops serving it (gateway.AudioEnding, PickEnding)
+	SpeechToTextEnds *gateway.Ending `json:"speechToTextEnds,omitempty"`
+	TextToSpeechEnds *gateway.Ending `json:"textToSpeechEnds,omitempty"`
+	ImageGenEnds     *gateway.Ending `json:"imageGenEnds,omitempty"`
 	// the web search APIs a model's search goes to when no provider can
 	// search (#419), their keys masked; the ones that can be added; and
 	// the provider that searches first, if one does
@@ -1205,11 +1226,7 @@ func settingsState() settingsJSON {
 	// (elis_pina on X)
 	newest := provider.NewestFirst(provider.Served())
 	for _, e := range newest {
-		if e.Images && (e.ImageInput == nil || *e.ImageInput) && (e.Group != "" || e.Provider.Ready()) {
-			m := modelRef{ID: e.ID, Name: e.Name, Provider: e.Provider.ID, PName: e.Provider.Name, Icon: e.Provider.Icon}
-			if e.Group != "" {
-				m.Provider, m.PName = "", e.Group
-			}
+		if m, ok := sightRef(e); ok {
 			s.VisionModels = append(s.VisionModels, m)
 		} else if e.Group == "" && !e.Images && e.ImageInput == nil && e.Provider.AddedByAddress() && e.Provider.Ready() &&
 			!slices.Contains(s.VisionNotMarked, cmp.Or(e.Provider.Name, e.Provider.ID)) {
@@ -1309,6 +1326,7 @@ func settingsState() settingsJSON {
 		s.ImageGenShown = v
 	}
 	s.ImageGenHidden = gateway.DrawerHidden(s.ImageGen)
+	s.ImageGenEnds = gateway.PickEnding(s.ImageGen)
 	s.VideoGenAuto, s.VideoGenModels, s.VideoGenMissing = gateway.AutoVideomaker(), []modelRef{}, gateway.VideomakerMissing()
 	for _, p := range provider.All() {
 		if !p.On() || p.DecideOnly() {
@@ -1323,8 +1341,8 @@ func settingsState() settingsJSON {
 		}
 	}
 	shownRefs(s.Settings, s.VideoGenModels)
-	s.SpeechToTextAuto, s.SpeechToTextMissing, s.SpeechToTextModels = audioSettings(catalog.ServesTranscription, s.SpeechToText)
-	s.TextToSpeechAuto, s.TextToSpeechMissing, s.TextToSpeechModels = audioSettings(catalog.ServesSpeech, s.TextToSpeech)
+	s.SpeechToTextAuto, s.SpeechToTextMissing, s.SpeechToTextEnds, s.SpeechToTextModels = audioSettings(catalog.ServesTranscription, s.SpeechToText)
+	s.TextToSpeechAuto, s.TextToSpeechMissing, s.TextToSpeechEnds, s.TextToSpeechModels = audioSettings(catalog.ServesSpeech, s.TextToSpeech)
 	shownRefs(s.Settings, s.SpeechToTextModels)
 	shownRefs(s.Settings, s.TextToSpeechModels)
 	// the Codex subagents row's warning: magpie's multi-agent V1 doesn't reach
@@ -4751,9 +4769,8 @@ func state() stateJSON {
 			}
 			aj.Telemetry = &st
 		}
-		if a.ChosenIn != nil {
-			where, key := a.ChosenIn()
-			aj.ChosenIn = &chosenInJSON{Where: where, Path: a.Path, Key: key}
+		if a.ChosenIn != nil && aj.Wired {
+			aj.ChosenIn = chosenInOf(a.Path, a.ChosenIn())
 		}
 		if a.Import != nil {
 			aj.Import = a.Import()
@@ -5219,7 +5236,7 @@ func fail(rw http.ResponseWriter, err error) {
 	}
 	// magpie has models, and none is left in the agent's lists (#1989)
 	var allHidden *agent.AllHiddenError
-	if errors.As(err, &allHidden) {
+	if errors.As(err, &allHidden) && !allHidden.Kept {
 		out["code"] = "all_hidden"
 		out["agent"] = allHidden.Agent
 	}

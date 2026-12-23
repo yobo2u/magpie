@@ -320,10 +320,12 @@
     else if (typeof reportError === "function") reportError(e);
     else setTimeout(function () { throw e; }, 0);
   }
-  // listener: reads one at a time, again when asked mid-read
+  // listener: reads one at a time, again when asked mid-read, with write-storm
+  // detection (>50 refreshes/sec warns once per burst and debounces to 50ms)
   function reader(read, error) {
     var l = { busy: false, again: false, dead: false };
-    l.refresh = function () {
+    var winStart = 0, winCount = 0, stormWarned = false, stormTimer = 0;
+    function runRead() {
       if (l.dead) return;
       if (l.busy) { l.again = true; return; }
       l.busy = true;
@@ -339,8 +341,105 @@
         disconnect();
         fail(error, e);
       });
+    }
+    l.refresh = function () {
+      if (l.dead) return;
+      var now = Date.now();
+      if (now - winStart >= 1000) { winStart = now; winCount = 0; stormWarned = false; }
+      winCount++;
+      if (winCount > 50) {
+        if (!stormWarned) {
+          stormWarned = true;
+          try { console.warn("db.onSnapshot: high-frequency refresh storm detected (>50/sec); throttling listener"); } catch (e) {}
+        }
+        if (!stormTimer) {
+          stormTimer = setTimeout(function () { stormTimer = 0; runRead(); }, 50);
+        }
+        return;
+      }
+      runRead();
     };
     return l;
+  }
+
+  // -- offline db write queue (IndexedDB with in-memory fallback) ---------
+  var dbOfflineQueue = [], dbFlushing = false, dbIDBName = "magpie-dbq-" + (C.id || "local");
+  function openQueueIDB() {
+    return new Promise(function (resolve) {
+      try {
+        if (typeof indexedDB === "undefined" || !indexedDB || !indexedDB.open) return resolve(null);
+        var req = indexedDB.open(dbIDBName, 1);
+        req.onupgradeneeded = function () {
+          if (!req.result.objectStoreNames.contains("ops")) req.result.createObjectStore("ops", { keyPath: "qid", autoIncrement: true });
+        };
+        req.onsuccess = function () { resolve(req.result); };
+        req.onerror = function () { resolve(null); };
+      } catch (e) { resolve(null); }
+    });
+  }
+  function persistOfflineQueue() {
+    openQueueIDB().then(function (idb) {
+      if (!idb) return;
+      try {
+        var tx = idb.transaction("ops", "readwrite"), st = tx.objectStore("ops");
+        st.clear();
+        dbOfflineQueue.forEach(function (item) { st.add(item); });
+      } catch (e) {}
+    });
+  }
+  function enqueueOfflineDB(op, body) {
+    if (dbOfflineQueue.length >= 200) throw dbError("limit_reached", "offline write queue is full (200 ops)");
+    dbOfflineQueue.push({ op: op, body: body, at: Date.now() });
+    pendingDocs.set(body.path, (pendingDocs.get(body.path) || 0) + 1);
+    persistOfflineQueue();
+  }
+  function flushOfflineDB() {
+    if (dbFlushing || !dbOfflineQueue.length) return Promise.resolve({ flushed: 0, remaining: dbOfflineQueue.length });
+    dbFlushing = true;
+    var flushed = 0;
+    function step() {
+      if (!dbOfflineQueue.length) {
+        dbFlushing = false;
+        persistOfflineQueue();
+        return Promise.resolve({ flushed: flushed, remaining: 0 });
+      }
+      var next = dbOfflineQueue[0];
+      return call(next.op, next.body).then(function () {
+        dbOfflineQueue.shift();
+        flushed++;
+        var p = next.body.path;
+        var n = (pendingDocs.get(p) || 1) - 1;
+        if (n > 0) pendingDocs.set(p, n); else pendingDocs.delete(p);
+        heard([p]);
+        return step();
+      }, function (err) {
+        dbFlushing = false;
+        persistOfflineQueue();
+        if (err && err.code === "unavailable") return { flushed: flushed, remaining: dbOfflineQueue.length };
+        throw err;
+      });
+    }
+    return step();
+  }
+  if (typeof window !== "undefined" && window.addEventListener) {
+    window.addEventListener("online", function () { flushOfflineDB().catch(function () {}); });
+    openQueueIDB().then(function (idb) {
+      if (!idb) return;
+      try {
+        var req = idb.transaction("ops", "readonly").objectStore("ops").getAll();
+        req.onsuccess = function () {
+          var rows = Array.isArray(req.result) ? req.result : [];
+          if (!rows.length) return;
+          rows.forEach(function (r) {
+            if (r && r.op && r.body && r.body.path) {
+              dbOfflineQueue.push({ op: r.op, body: r.body, at: r.at || Date.now() });
+              pendingDocs.set(r.body.path, (pendingDocs.get(r.body.path) || 0) + 1);
+            }
+          });
+          if (typeof navigator === "undefined" || navigator.onLine !== false) flushOfflineDB().catch(function () {});
+        };
+      } catch (e) {}
+    });
   }
 
   // -- refs ---------------------------------------------------------------
@@ -359,7 +458,7 @@
     var id = path.slice(path.lastIndexOf("/") + 1);
     var self;
     var optimistic = new Set();
-    function write(op, data) {
+    function write(op, data, opts) {
       if (op !== "delete" && (data === null || typeof data !== "object" || Array.isArray(data))) {
         return Promise.reject(dbError("invalid_argument", "a document's body is a JSON object"));
       }
@@ -368,7 +467,17 @@
         try { body.data = JSON.parse(JSON.stringify(data)); } catch (e) { return Promise.reject(dbError("transform_error", e.message)); }
       }
       optimistic.forEach(function (f) { f(op, body.data); });
-      return written(path, call(op, body)).then(function () {});
+      var wantQueue = !!(opts && opts.offlineQueue);
+      if (wantQueue && typeof navigator !== "undefined" && navigator.onLine === false) {
+        try { enqueueOfflineDB(op, body); return Promise.resolve(); } catch (e) { return Promise.reject(e); }
+      }
+      return written(path, call(op, body)).then(function () {}, function (e) {
+        if (e && e.code === "unavailable" && (wantQueue || (typeof navigator !== "undefined" && navigator.onLine === false))) {
+          enqueueOfflineDB(op, body);
+          return;
+        }
+        throw e;
+      });
     }
     self = {
       id: id,
@@ -376,9 +485,9 @@
       get: function () {
         return call("get", { path: path }).then(function (j) { return docSnap(id, j.doc, false); });
       },
-      set: function (data) { return write("set", data); },
-      update: function (data) { return write("update", data); },
-      delete: function () { return write("delete"); },
+      set: function (data, opts) { return write("set", data, opts); },
+      update: function (data, opts) { return write("update", data, opts); },
+      delete: function (opts) { return write("delete", undefined, opts); },
       acquire: function (o) {
         o = o || {};
         return call("acquire", { path: path, holder: String(o.holder == null ? "" : o.holder), ttlMs: o.ttlMs | 0, data: o.data || {} })
@@ -504,10 +613,15 @@
       },
     }));
   }
-  var db = freeze({
+  var dbObj = {
     doc: function (p) { return docRef(checkPath(p, true)); },
     collection: function (p) { return collRef(checkPath(p, false)); },
+  };
+  Object.defineProperties(dbObj, {
+    pendingCount: { value: function () { return dbOfflineQueue.length; }, enumerable: false },
+    flush: { value: flushOfflineDB, enumerable: false },
   });
+  var db = freeze(dbObj);
 
   // -- user ---------------------------------------------------------------
   // on this computer the viewer is the artifact's owner, with no name or
@@ -690,14 +804,66 @@
     if (e && e.code === "conflict") reload();
     throw e;
   }
+  function serializeLiveDoc() {
+    var clone = document.documentElement.cloneNode(true);
+    var rm = clone.querySelectorAll("artifact-local, [data-artifact-local], style[data-magpie-sync]");
+    for (var i = 0; i < rm.length; i++) rm[i].remove();
+    var scripts = clone.querySelectorAll("script");
+    for (var j = 0; j < scripts.length; j++) {
+      var t = scripts[j].textContent || "";
+      if (t.indexOf("window.claude && window.claude.use") >= 0) scripts[j].remove();
+    }
+    return "<!doctype html>\n" + clone.outerHTML;
+  }
   var artifactNS = {
     publish: publish,
-    edit: function () { return Promise.reject(artifactError("not_granted", "a page here changes itself with publish")); },
+    edit: function (spec) {
+      if (!arguments.length || spec == null) return Promise.reject(artifactError("not_granted", "a page here changes itself with publish"));
+      if (!mayPublish) return Promise.reject(artifactError("not_granted", "the artifact declares artifact with publish: false"));
+      var edits = Array.isArray(spec) ? spec : (spec && Array.isArray(spec.edits) ? spec.edits : null);
+      if (!edits || !edits.length) return Promise.reject(artifactError("invalid_content", "edit takes an array of {old_str, new_str, path?, replace_all?} patches"));
+      var body = { t: C.token, base: version, edits: edits };
+      if (spec && typeof spec.label === "string" && spec.label) body.label = spec.label;
+      inflight++;
+      return post("publish", body, artifactError, "upstream_error").then(function (j) {
+        mine.add(+j.version);
+        settled();
+        reload();
+        return freeze({ version: j.version });
+      }, function (e) {
+        settled();
+        return lost(e);
+      });
+    },
     sync: function (fn) {
       if (typeof fn !== "function") return Promise.reject(artifactError("transform_error", "sync takes a function"));
       if (!mayPublish) return Promise.resolve().then(function () { return fn(); }).then(function () { throw artifactError("not_granted", "the artifact declares artifact with publish: false"); });
+      var beforeRegions = {};
+      if (artifactKind === "live_doc") {
+        var rNodes = document.querySelectorAll("artifact-sync[id], [artifact-sync][id]");
+        for (var i = 0; i < rNodes.length; i++) {
+          var rid = rNodes[i].getAttribute("id");
+          if (rid) beforeRegions[rid] = rNodes[i].outerHTML;
+        }
+      }
       return Promise.resolve().then(function () { return fn(); }).then(function () {
-        if (artifactKind === "live_doc" || document.querySelector("artifact-sync, [artifact-sync]")) throw artifactError("invalid_content", "artifact-sync saves nothing: publish the page instead");
+        if (artifactKind === "live_doc") {
+          var edits = [];
+          var keys = Object.keys(beforeRegions);
+          for (var j = 0; j < keys.length; j++) {
+            var el = document.getElementById(keys[j]);
+            if (el && el.outerHTML !== beforeRegions[keys[j]]) {
+              edits.push({ old_str: beforeRegions[keys[j]], new_str: el.outerHTML });
+            }
+          }
+          if (edits.length > 0) {
+            return artifactNS.edit({ edits: edits, label: "sync" }).catch(function () {
+              return publish(serializeLiveDoc());
+            });
+          }
+          return publish(serializeLiveDoc());
+        }
+        if (document.querySelector("artifact-sync, [artifact-sync]")) throw artifactError("invalid_content", "artifact-sync saves nothing: publish the page instead");
       });
     },
     metadata: function (refs) {
@@ -746,9 +912,33 @@
   if (served.artifact) {
     // claude.ai's elements for a sync no page here uses take no box
     var css = document.createElement("style");
+    css.setAttribute("data-magpie-sync", "1");
     css.textContent = "artifact-sync,artifact-local{display:contents}";
     (document.head || document.documentElement).appendChild(css);
     connect();
+  }
+  // Real-visit runtime error telemetry (local views only, capped at 10 beacons/session)
+  if (!C.shared && C.api && C.token && typeof addEventListener === "function") {
+    var telSent = 0;
+    var sendTel = function (kind, msg, src, line, col) {
+      if (telSent >= 10 || !msg) return;
+      telSent++;
+      try {
+        fetch(C.api + "/telemetry", {
+          method: "POST",
+          headers: { "Content-Type": "text/plain" },
+          body: JSON.stringify({ t: C.token, kind: kind, message: String(msg).slice(0, 1000), source: String(src || "").slice(0, 300), line: line | 0, col: col | 0, version: version | 0 }),
+          keepalive: true,
+        }).catch(function () {});
+      } catch (e) {}
+    };
+    addEventListener("error", function (ev) {
+      sendTel("error", (ev && ev.message) || (ev && ev.error && ev.error.message) || "Script error", ev && ev.filename, ev && ev.lineno, ev && ev.colno);
+    });
+    addEventListener("unhandledrejection", function (ev) {
+      var r = ev && ev.reason;
+      sendTel("unhandledrejection", (r && r.message) ? r.message : String(r || "Unhandled rejection"), "", 0, 0);
+    });
   }
 
   // -- assets -------------------------------------------------------------
@@ -2700,7 +2890,7 @@
   // manifest names. The shell, at magpie's origin, asks the viewer about
   // each server once and makes the calls with its own token; this keeps
   // the page's cache, its watches and their polling.
-  var MAN = (C.caps.mcp && Array.isArray(C.caps.mcp.servers) ? C.caps.mcp.servers : []).filter(function (s) { return s && typeof s.server === "string"; });
+  var MAN = [].concat(C.caps.mcp && C.caps.mcp.servers || [], C.caps.mcp && C.caps.mcp.artifactServers || []).filter(function (s) { return s && typeof s.server === "string"; });
   var mgrant = {}, mwait = {}, mreq = 0, mnotes = {}, mcache = {}, mflights = {}, mwatches = {}, mwatchN = 0;
   var MDENIALS = { not_in_manifest: 1, needs_reauth: 1, server_not_connected: 1, blocked_by_policy: 1, approval_required: 1 };
   var MREPLY = 130000, MWEEK = 604800000, MGC = 300000, MFLOOR = 30000, MWATCHES = 64, MINPUT = 1 << 20;
@@ -3057,7 +3247,33 @@
       return freeze(h);
     });
   }
-  var mcp = freeze({ callTool: callTool, watchTool: watchTool, invalidate: invalidate, listTools: listTools, server: serverOf, describeTool: describeTool });
+  function listResources(server) {
+    if (typeof server !== "string" || !server) return Promise.reject(mErr("bad_request", "server is a string"));
+    return viaMcp({ op: "list_resources", server: server, ask: true }).then(function (j) { return deepFreeze((j && j.result) || {}); });
+  }
+  function readResource(server, uri) {
+    if (typeof server !== "string" || !server || typeof uri !== "string" || !uri) return Promise.reject(mErr("bad_request", "server and uri are strings"));
+    return viaMcp({ op: "read_resource", server: server, uri: uri, ask: true }).then(function (j) { return deepFreeze((j && j.result) || {}); });
+  }
+  function listPrompts(server) {
+    if (typeof server !== "string" || !server) return Promise.reject(mErr("bad_request", "server is a string"));
+    return viaMcp({ op: "list_prompts", server: server, ask: true }).then(function (j) { return deepFreeze((j && j.result) || {}); });
+  }
+  function getPrompt(server, name, args) {
+    if (typeof server !== "string" || !server || typeof name !== "string" || !name) return Promise.reject(mErr("bad_request", "server and prompt name are strings"));
+    return viaMcp({ op: "get_prompt", server: server, prompt: name, input: args || {}, ask: true }).then(function (j) { return deepFreeze((j && j.result) || {}); });
+  }
+  var mcpObj = {
+    callTool: callTool, watchTool: watchTool, invalidate: invalidate,
+    listTools: listTools, server: serverOf, describeTool: describeTool,
+  };
+  Object.defineProperties(mcpObj, {
+    listResources: { value: listResources, enumerable: false },
+    readResource: { value: readResource, enumerable: false },
+    listPrompts: { value: listPrompts, enumerable: false },
+    getPrompt: { value: getPrompt, enumerable: false },
+  });
+  var mcp = freeze(mcpObj);
 
   // -- files --------------------------------------------------------------
   // The files of the folder the page's version names. The shell, at
@@ -3189,7 +3405,7 @@
     : [];
   var cAsks = served.comments && !composerOnly;
   var anyDevice = declaredDevices.length > 0 && framed;
-  var asksViewer = served.dictation || served.mcp || served.files || cAsks || served.paste || anyDevice || (served.network && netOrigins.length > 0) || served.desktop;
+  var asksViewer = served.dictation || served.call || served.mcp || served.files || cAsks || served.paste || anyDevice || (served.network && netOrigins.length > 0) || served.desktop;
   function mState(server) {
     if (!served.mcp || !shellUp) return "unavailable";
     if (server === null) {
@@ -3265,6 +3481,7 @@
         return viaShell("perms", {
           serves: {
             dictation: !!served.dictation,
+            call: !!served.call,
             paste: !!served.paste,
             devices: declaredDevices.slice(),
             mcp: !!served.mcp,
@@ -5391,7 +5608,7 @@
   // -- call (full-duplex voice session, contract 0.2.110) -----------------
   var callReqN = 0, callWait = {}, handleCallEvent = function () {};
   var voiceCall = (function () {
-    var curState = "idle", starting = false, activeTools = null, sharedSrc = null;
+    var curState = "idle", starting = false, activeTools = null, sharedSrc = null, sharedFrameTimer = null, lastFrameSig = "", lastFrameAt = 0;
     var stateSubs = new Set();
     var evNames = { user: "onUser", reply: "onReply", replyText: "onReplyText", word: "onWord", record: "onRecord", error: "onError", switch: "onSwitch", closing: "onClosing", share: "onShare", end: "onEnd" };
     var evSubs = {};
@@ -5400,9 +5617,41 @@
     function emit(set, payload) {
       Array.from(set).forEach(function (fn) { try { fn(payload); } catch (e) { fail(null, e); } });
     }
+    function stopFrameLoop() {
+      if (sharedFrameTimer) { clearInterval(sharedFrameTimer); sharedFrameTimer = null; }
+      lastFrameSig = "";
+      lastFrameAt = 0;
+    }
+    function pumpSharedFrame(force) {
+      if (!sharedSrc || curState === "idle" || document.hidden) return;
+      grabSharedFrame().then(function (f) {
+        if (!f || !f.data || !sharedSrc || curState === "idle") return;
+        var sig = f.data.length + ":" + f.data.slice(0, 64) + ":" + f.data.slice(-64);
+        var now = Date.now();
+        if (!force && sig === lastFrameSig && now - lastFrameAt < 5000) return;
+        lastFrameSig = sig;
+        lastFrameAt = now;
+        shellCall("frame", [f]).catch(function () {});
+      });
+    }
     function setShared(next) {
+      stopFrameLoop();
       if (sharedSrc && sharedSrc.stream) sharedSrc.stream.getTracks().forEach(function (tr) { tr.stop(); });
       sharedSrc = next;
+      if (next) {
+        if (next.stream && typeof next.stream.getVideoTracks === "function") {
+          next.stream.getVideoTracks().forEach(function (tr) {
+            tr.addEventListener("ended", function () {
+              if (sharedSrc === next) {
+                setShared(null);
+                shellCall("share", [null]).catch(function () {});
+              }
+            }, { once: true });
+          });
+        }
+        setTimeout(function () { if (sharedSrc === next) pumpSharedFrame(true); }, 150);
+        sharedFrameTimer = setInterval(function () { if (sharedSrc === next) pumpSharedFrame(false); }, 1000);
+      }
       emit(evSubs.share, { source: next ? next.source : null, stream: next ? next.stream : null });
     }
     function setState(st, reason) {
@@ -5656,6 +5905,8 @@
       shell: wrapMethods("shell", "openPath showItemInFolder trashItem"),
       window: wrapMethods("window", "setOptions getOptions place show hide getBounds setBounds print setIgnoreMouseEvents setVisibleOnAllWorkspaces setDraggableRegions"),
       notification: wrapMethods("notification", "show"),
+      dialog: wrapMethods("dialog", "showOpenDialog showSaveDialog"),
+      clipboard: wrapMethods("clipboard", "readText writeText clear readImage"),
       screen: wrapMethods("screen", "getCursorScreenPoint getAllDisplays"),
       install: wrapMethods("install", "state request"),
       permissions: freeze({
@@ -5743,7 +5994,8 @@
         popup: function (tpl) {
           var cbs = {}, items = packMenu(tpl, cbs);
           var id = allocHandle("menu", [["click", function (ev) { if (ev && cbs[ev.item]) cbs[ev.item](ev); }]]);
-          return rpc("Menu", "popup", id, items).finally(function () { delete handles[id]; });
+          // the choice comes over the event stream, maybe after this answer
+          return rpc("Menu", "popup", id, items).finally(function () { setTimeout(function () { delete handles[id]; }, 10000); });
         }
       }),
       app: freeze({

@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -30,6 +31,9 @@ type box struct {
 	asked    func()            // runs as macOS asks for the microphone
 	asks     int
 	arranged []Display // the displays, nil for the usual two
+	rate     int       // the bitrate the capture was last started at
+	stills   int       // how many pictures were asked for one by one
+	still    func() ([]byte, time.Time, error)
 }
 
 func (b *box) begins(what string) {
@@ -65,9 +69,10 @@ func (b *box) Permission(p Permission, ask bool) Grant {
 	}
 	return b.grants[p]
 }
-func (b *box) StartScreen(d Display, _ Frame, _, _ int, hide []uint32) error {
+func (b *box) StartScreen(d Display, _ Frame, _, rate int, hide []uint32) error {
 	b.begins("screen")
 	defer b.lock()()
+	b.rate = rate
 	if len(b.noScreen) > 0 {
 		err := b.noScreen[0]
 		b.noScreen = b.noScreen[1:]
@@ -85,7 +90,15 @@ func (b *box) Keyframe() {
 		f(nil, true, time.Now())
 	}
 }
-func (b *box) Bitrate(int)       {}
+func (b *box) Bitrate(r int) { defer b.lock()(); b.rate = r }
+func (b *box) Still(context.Context, time.Duration, time.Duration) ([]byte, time.Time, error) {
+	b.desk.mu.Lock()
+	b.stills++
+	f := b.still
+	b.desk.mu.Unlock()
+	return f()
+}
+func (b *box) taken() int        { defer b.lock()(); return b.stills }
 func (b *box) Hide(ids []uint32) { defer b.lock()(); b.hidden = ids }
 func (b *box) StartMic() error {
 	b.begins("mic")
@@ -283,7 +296,7 @@ func (p *play) result(id string) string {
 		for _, v := range p.wire.all("computer.command.results") {
 			for _, r := range v["results"].([]any) {
 				if r := r.(map[string]any); r["command_id"] == id {
-					if got = r["status"].(string); got == "failed" {
+					if got = r["status"].(string); got != "succeeded" {
 						got = r["code"].(string)
 					}
 					return true
@@ -348,7 +361,7 @@ func TestTakeover(t *testing.T) {
 		t.Error("a key stays held under the user's hand")
 	}
 	p.box.take()
-	if got := p.result(p.model(`{"type":"click"}`)[0]); got != "execution_failed" {
+	if got := p.result(p.model(`{"type":"click"}`)[0]); got != "user_input" {
 		t.Errorf("a click while the user moves the mouse: %s", got)
 	}
 	// waiting and drawing go on meanwhile
@@ -358,7 +371,7 @@ func TestTakeover(t *testing.T) {
 	p.pass(5 * time.Second)
 	// one decided from a picture older than the user's move
 	p.wire.on.Message([]byte(fmt.Sprintf(`{"type":"computer.commands","updates":[{"command_id":"old","input_video_capture_ntp_ms":%f,"command":{"type":"click"}}]}`, unixMS(before)+ntpEpoch)))
-	if got := p.result("old"); got != "execution_failed" {
+	if got := p.result("old"); got != "stale_context" {
 		t.Errorf("a click decided before the takeover: %s", got)
 	}
 	p.box.take()
@@ -366,6 +379,72 @@ func TestTakeover(t *testing.T) {
 		t.Errorf("once the user is done: %s", got)
 	}
 	p.until("back at work", func() bool { s := p.last("state").State; return s == Ready || s == Working })
+	// what was there already is given up with the one being done
+	ids := p.model(`{"type":"sleep","ms":20000}`, `{"type":"click"}`)
+	p.state(Working)
+	p.pass(100 * time.Millisecond)
+	p.Input(UserInput{Kind: UserMoved, X: 6, Y: 6})
+	if a, b := p.result(ids[0]), p.result(ids[1]); a != "user_input" || b != "user_input" {
+		t.Errorf("given up: %s, %s", a, b)
+	}
+}
+
+// The model is told of the user's own hand while they are at it: at what,
+// since when, and not at every step of the pointer. One that was asked
+// nothing isn't told what they do.
+func TestUserAtHand(t *testing.T) {
+	p := started(t, Config{Speed: Fast})
+	var up atomic.Int64
+	p.up = func() time.Duration { return time.Duration(up.Load()) * time.Millisecond }
+	move := func() { p.Input(UserInput{Kind: UserMoved, X: 5, Y: 5}) }
+	told := func(lines ...string) {
+		t.Helper()
+		var got map[string]any
+		p.until("told "+strings.Join(lines, ", "), func() bool {
+			all := p.wire.all("computer.input.nack")
+			if len(all) > 0 {
+				got = all[len(all)-1]
+			}
+			return len(all) > 0 && got["nack"] == "NACK user-input "+strings.Join(lines, "\nNACK user-input ")
+		})
+		if fmt.Sprint(got["held_modifiers"]) != "[]" {
+			t.Errorf("%v", got)
+		}
+	}
+	quiet := func(when string) {
+		t.Helper()
+		n := len(p.wire.all("computer.input.nack"))
+		move()
+		time.Sleep(2 * handTold)
+		if len(p.wire.all("computer.input.nack")) != n {
+			t.Errorf("told %s", when)
+		}
+	}
+	up.Store(90_000)
+	quiet("with nothing asked")
+	p.pass(time.Second)
+	p.Do(Order{Do: "text", Text: "go"})
+	p.model(`{"type":"hold","key":"cmd"}`)
+	p.until("holding", func() bool { return p.box.held() == 1 })
+	up.Store(100_500)
+	move()
+	told("scope=pointer since=100.500000 latest=100.500000")
+	up.Store(101_000)
+	began := time.Now()
+	for range 100 {
+		move()
+		time.Sleep(time.Millisecond)
+	}
+	p.Input(UserInput{Kind: UserClicked})
+	told("scope=pointer since=100.500000 latest=101.000000", "scope=all since=101.000000 latest=101.000000")
+	if n, d := len(p.wire.all("computer.input.nack")), time.Since(began); n > 3+int(d/handTold) {
+		t.Errorf("told %d times in %v", n, d)
+	}
+	up.Store(102_300)
+	p.Input(UserInput{Kind: UserTyped})
+	told("scope=keyboard since=102.300000 latest=102.300000")
+	p.Do(Order{Do: "stop"})
+	quiet("once it was stopped")
 }
 
 func TestComposerIsNoTakeover(t *testing.T) {
@@ -381,7 +460,7 @@ func TestComposerIsNoTakeover(t *testing.T) {
 		t.Errorf("the pointer while a follow-up is typed: %s", got)
 	}
 	// but the model's keys mustn't land in what the user is writing
-	if got := p.result(p.model(`{"type":"text","text":"x"}`)[0]); got != "execution_failed" {
+	if got := p.result(p.model(`{"type":"text","text":"x"}`)[0]); got != "user_input" {
 		t.Errorf("the model's text while a follow-up is typed: %s", got)
 	}
 }
@@ -400,7 +479,7 @@ func TestStop(t *testing.T) {
 			began := time.Now()
 			stop(p)
 			p.state(Paused)
-			if a, b := p.result(ids[0]), p.result(ids[1]); a != "execution_failed" || b != "execution_failed" {
+			if a, b := p.result(ids[0]), p.result(ids[1]); a != "user_input" || b != "user_input" {
 				t.Errorf("stopped: %s, %s", a, b)
 			}
 			if d := time.Since(began); d > 10*time.Second {
@@ -410,7 +489,7 @@ func TestStop(t *testing.T) {
 				t.Errorf("the model wasn't told: %q", p.wire.texts())
 			}
 			p.pass(time.Minute)
-			if got := p.result(p.model(`{"type":"click"}`)[0]); got != "execution_failed" {
+			if got := p.result(p.model(`{"type":"click"}`)[0]); got != "user_input" {
 				t.Errorf("a click after the stop: %s", got)
 			}
 			if p.box.take() != "" {
@@ -435,7 +514,7 @@ func TestStop(t *testing.T) {
 		p.Do(Order{Do: "stop"})
 		held := p.model(wait, draw)
 		for _, id := range held {
-			if got := p.result(id); got != "execution_failed" {
+			if got := p.result(id); got != "user_input" {
 				t.Errorf("while it was stopped: %s", got)
 			}
 		}
@@ -445,7 +524,7 @@ func TestStop(t *testing.T) {
 			t.Errorf("after it: %s", got)
 		}
 		for _, id := range old {
-			if got := p.result(id); got != "execution_failed" {
+			if got := p.result(id); got != "user_input" {
 				t.Errorf("from before it: %s", got)
 			}
 		}
@@ -473,7 +552,7 @@ func TestManyResults(t *testing.T) {
 	p.state(Working)
 	p.Do(Order{Do: "stop"})
 	for _, id := range ids {
-		if got := p.result(id); got != "execution_failed" {
+		if got := p.result(id); got != "user_input" {
 			t.Fatalf("%s: %s", id, got)
 		}
 	}
@@ -730,6 +809,7 @@ func TestLinkLost(t *testing.T) {
 func TestPausedShowsNoScreen(t *testing.T) {
 	p := started(t, Config{})
 	p.box.takes(nil) // the pictures are the test's
+	p.Do(Order{Do: "text", Text: "go"})
 	show := func(s string) {
 		for _, c := range s {
 			p.Picture([]byte(string(c)), c < 'a', p.clock())
@@ -748,6 +828,146 @@ func TestPausedShowsNoScreen(t *testing.T) {
 	defer p.wire.mu.Unlock()
 	if p.wire.video != "AaDdGg" {
 		t.Errorf("sent %q", p.wire.video)
+	}
+}
+
+// shows hands the engine the pictures of s, a capital being a whole one, and
+// says which of them the model was sent.
+func (p *play) shows(s string) string {
+	p.wire.mu.Lock()
+	p.wire.video = ""
+	p.wire.mu.Unlock()
+	for _, c := range s {
+		p.Picture([]byte(string(c)), c < 'a', p.clock())
+	}
+	p.wire.mu.Lock()
+	defer p.wire.mu.Unlock()
+	return p.wire.video
+}
+
+// A session that is only open shows the model nothing of what the user does,
+// and is ready all the same. What they ask for has a whole picture taken at
+// once and waits for it, and the model's stop is the end of the looking.
+func TestNothingAskedNothingShown(t *testing.T) {
+	defer func(d time.Duration) { pictureIn = d }(pictureIn)
+	pictureIn = time.Hour
+	p := newPlay(t)
+	var whole atomic.Int32 // pictures asked for
+	p.box.takes(func([]byte, bool, time.Time) { whole.Add(1) })
+	p.Do(Order{Do: "start", Config: &Config{Speed: Fast}})
+	p.until("offered", func() bool { return p.last("offer").Body != "" })
+	p.Do(Order{Do: "answer", Status: 201, Body: `{"transport":{"sdp":"v=0 answer"}}`})
+	p.until("answered", p.wire.answered)
+	p.wire.on.Message([]byte(`{"type":"session.created"}`))
+	p.state(Ready)
+	none := func(when string) {
+		t.Helper()
+		if got := p.shows("Aa"); got != "" || p.Watched() {
+			t.Errorf("%s it is sent %q", when, got)
+		}
+	}
+	ask := func(say string) {
+		t.Helper()
+		n := whole.Load()
+		p.Do(Order{Do: "text", Text: say})
+		if whole.Load() == n || strings.Contains(p.wire.texts(), say) {
+			t.Errorf("%s: %d pictures asked for, told %q before one", say, whole.Load()-n, p.wire.texts())
+		}
+		if got := p.shows("bCd"); got != "Cd" {
+			t.Errorf("%s: it is sent %q", say, got)
+		}
+		p.until("told", func() bool { return strings.HasSuffix(p.wire.texts(), say) })
+	}
+	stop := func(seen time.Time) {
+		t.Helper()
+		p.seq++
+		id := fmt.Sprintf("c%d", p.seq)
+		p.wire.on.Message(fmt.Appendf(nil, `{"type":"computer.commands","batch_seq":1,"updates":[{"op":"ready","command_id":%q,"input_video_capture_ntp_ms":%f,"command":{"type":"computer.stop"}}]}`, id, unixMS(seen)+ntpEpoch))
+		if got := p.result(id); got != "succeeded" {
+			t.Fatalf("its stop: %s", got)
+		}
+	}
+	none("only open")
+	ask("open Notes")
+	if got := p.result(p.model(`{"type":"click"}`)[0]); got != "succeeded" {
+		t.Error(got)
+	}
+	p.pass(time.Second)
+	stop(p.clock())
+	p.state(Ready)
+	none("done")
+	ask("and Mail")
+	// it said that before it saw the user ask for more
+	stop(p.clock().Add(-time.Second))
+	stop(p.clock().Add(-time.Second)) // whatever the first did is done
+	if got := p.shows("Ef"); got != "Ef" {
+		t.Errorf("asked for more as it stopped, it is sent %q", got)
+	}
+	stop(p.clock())
+	p.state(Ready)
+	ask("and Maps") // with no picture between, as of a screen that stands still
+	stop(p.clock())
+	p.state(Ready)
+	none("done again")
+	// one that goes on by itself sees what it does
+	n := whole.Load()
+	if got := p.result(p.model(`{"type":"click"}`)[0]); got != "succeeded" || whole.Load() == n || p.shows("gHi") != "Hi" {
+		t.Errorf("going on by itself: %s, %d pictures asked for", got, whole.Load()-n)
+	}
+}
+
+// One that listens sees what the user talks about, and no longer than that.
+func TestListeningIsShown(t *testing.T) {
+	p := started(t, Config{Speed: Fast})
+	is := func(want bool, when string) {
+		t.Helper()
+		if got := p.Watched(); got != want {
+			t.Errorf("%s: shown %v", when, got)
+		}
+	}
+	is(false, "only open")
+	p.Do(Order{Do: "voice", On: true})
+	is(true, "listening")
+	if got := p.result(p.model(`{"type":"stop"}`)[0]); got != "succeeded" {
+		t.Error(got)
+	}
+	p.state(Ready)
+	is(true, "done, and still listening")
+	p.Do(Order{Do: "mute", On: true})
+	is(false, "muted")
+	p.Do(Order{Do: "mute"})
+	is(true, "not muted any more")
+	p.model(`{"type":"sleep","ms":20000}`)
+	p.state(Working)
+	p.Do(Order{Do: "voice"})
+	is(true, "at work on what it heard")
+
+	p = started(t, Config{Voice: true})
+	is(true, "opened with voice")
+	p.Do(Order{Do: "voice"})
+	is(false, "voice turned off")
+	// "go on" is no task where there was none
+	p.Do(Order{Do: "pause", Reason: "usage"})
+	p.Do(Order{Do: "resume"})
+	p.state(Ready)
+	if s := p.wire.texts(); s != "" || p.Watched() {
+		t.Errorf("told %q, shown %v", s, p.Watched())
+	}
+}
+
+// A display chosen while nothing is asked is told of with the next task: a
+// word by itself would begin one.
+func TestDisplayChangesWhileNothingIsAsked(t *testing.T) {
+	p := started(t, Config{Speed: Fast})
+	p.Do(Order{Do: "display", ID: 2})
+	p.until("taken", func() bool { return len(p.box.shots()) == 2 })
+	p.Arranged() // waits for the change to be over
+	if s := p.wire.texts(); s != "" {
+		t.Errorf("told %q unasked", s)
+	}
+	p.Do(Order{Do: "text", Text: "go"})
+	if s := p.wire.texts(); !strings.Contains(s, "640 by 1280.|go") {
+		t.Errorf("told %q", s)
 	}
 }
 
@@ -872,6 +1092,7 @@ func TestDrawingsCleared(t *testing.T) {
 
 func TestOtherDisplay(t *testing.T) {
 	p := started(t, Config{Speed: Fast})
+	p.Do(Order{Do: "text", Text: "go"})
 	p.Do(Order{Do: "display", ID: 2})
 	p.until("told", func() bool { return strings.Contains(p.wire.texts(), "640 by 1280") })
 	p.pass(time.Second)
@@ -894,8 +1115,9 @@ func TestDisplaysChange(t *testing.T) {
 		}
 		return p.box.take()
 	}
+	p.Do(Order{Do: "text", Text: "go"})
 	p.Arranged()
-	if n := len(p.box.shots()); n != 1 || p.wire.texts() != "" {
+	if n := len(p.box.shots()); n != 1 || p.wire.texts() != "go" {
 		t.Errorf("nothing changed, and it was taken %d times and told %q", n, p.wire.texts())
 	}
 	// the other side is the main one now: this one is left of it, smaller
@@ -905,10 +1127,10 @@ func TestDisplaysChange(t *testing.T) {
 	p.box.opening = func(string) { during = p.result(p.model(`{"type":"click"}`)[0]) }
 	p.box.take()
 	p.Arranged()
-	if during != "execution_failed" {
+	if during != "stale_context" {
 		t.Errorf("a click by the old picture: %s", during)
 	}
-	if s := p.wire.texts(); !strings.HasPrefix(s, "The display changed.") {
+	if s := p.wire.texts(); !strings.HasPrefix(s, "go|The display changed.") {
 		t.Errorf("told %q", s)
 	}
 	if got := click(); !strings.Contains(got, "@-1600,0") {

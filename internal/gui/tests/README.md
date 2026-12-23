@@ -263,6 +263,15 @@ Chromium and WebKit. It covers hooks, service, both and pure pages, with
 and without reads, in the sidebar and replacing a built-in page. All APIs
 are fixtures; no plugin host or local service runs.
 
+`plugin-panel-ground.test.cjs` reads the pixels of a plugin's panel in
+Settings › Plugins and in a provider's editor: what the panel draws nothing
+on is its card's colour (Gray's "Connecting to Gray plugin…" was a grey
+block in the white card), a ground the panel sets itself is kept, and a
+plugin's page still has the window's ground. All five languages, light and
+dark, at 1280px and 420px, on Chromium and WebKit. `MAGPIE_ASSETS` and
+`MAGPIE_BRIDGE` select an older window and bridge to see it fail, and
+`ARTIFACT_DIR` keeps the screenshots.
+
 `plugin-page-busy.test.cjs` checks the header pill for a plugin page at work
 that the reader left (chen on Discord: a chat left mid-answer). The page
 says it is busy with the bare `busy` message page-chat sends, or through the
@@ -735,6 +744,17 @@ at 440px, in English, Chinese, Japanese and German on Chromium and WebKit.
 
 ```sh
 node --test internal/gui/tests/agent-unreachable.test.cjs
+```
+
+`model-unserved.test.cjs` checks an agent on a model magpie can't serve any
+more: its line names the model and says to pick another, with no Reconnect,
+the tray's pill says the same in a dialog, and a refused pick is said in the
+window's language. An entry gone from the agent's file only keeps its
+Reconnect. Set `SHOTS` to a folder to keep screenshots. The window at 980 and
+420px and the tray panel, in every language, on Chromium and WebKit.
+
+```sh
+node --test internal/gui/tests/model-unserved.test.cjs
 ```
 
 `agent-layout.test.cjs` keeps the main window's agent names readable at 520,
@@ -3861,6 +3881,21 @@ Chromium and WebKit; `MAGPIE_ASSETS` selects older assets to see it fail,
 ```sh
 node --test internal/gui/tests/nav-motion.test.cjs
 ```
+
+## Boxes read in one step
+
+A page that is still loading, or watching a run, draws its rows and cards
+anew. `locator.boundingBox()` and `locator.evaluate()` find the element in
+one message and measure it in the next, so one replaced in between has no
+box and no style: the test fails on a page that is right, or an `if (box)`
+skips what it was to check (#7735, the Library's memory rows). Look up and
+measure in one `page.evaluate`, or in `locator.evaluateAll()`, which does
+both in one message: `one-step.cjs` has `boxes` (every box wanted, all at
+one moment), `cutOff` (parts that reach out of their box) and `overflows`
+(text wider than its element). A control is brought into sight
+by the reader's wheel before it is pressed (`reach` in `reader.cjs`): the
+page puts back a scroll of Playwright's own, sometimes only once the next
+control is being pressed (#9012, `library-memory-scope.test.cjs`).
 
 ## A page's first load has a minute
 

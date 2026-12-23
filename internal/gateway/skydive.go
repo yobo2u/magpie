@@ -10,9 +10,14 @@ package gateway
 //	→ 201 {"session": {"id": …}, "transport": {"type": "webrtc", "sdp": "<the answer>"}}
 //
 // The picture, the sound and the model's commands then go through the
-// gateway too (skydive_relay.go), sealed between the client and OpenAI:
-// magpie can end a session, but neither mask nor count what is in it;
-// what asks for one of those is refused here (skydiveBarred).
+// gateway too, which is each side's far end (skydive_open.go): it notes
+// what is typed and done, and masks what is typed. It can neither mask the
+// picture nor count what a session uses, so what asks for one of those is
+// refused here (skydiveBarred).
+//
+// All that is of ChatGPT's own models, sd-*. An offer that names another
+// one goes to no vendor: the gateway is the session's far end itself, and
+// that model works the screen (skydive_models.go).
 
 import (
 	"bytes"
@@ -68,8 +73,12 @@ func (s *Server) skydive(w http.ResponseWriter, r *http.Request) {
 		turnAway(http.StatusForbidden, "Skydive is off in magpie: turn it on in magpie's Skydive page")
 		return
 	}
-	if msg := skydiveBarred(access.Caller(r.Context())); msg != "" {
-		turnAway(http.StatusForbidden, msg)
+	if code, msg := skydiveSpent(w, access.Caller(r.Context())); code != 0 {
+		turnAway(code, msg)
+		return
+	}
+	if err := s.skydives.room(skydiveWhose(r)); err != nil {
+		turnAway(skydiveRefusal(err), err.Error())
 		return
 	}
 	body, admitted := s.requestBody(w, r, provider.Chat)
@@ -78,11 +87,15 @@ func (s *Server) skydive(w http.ResponseWriter, r *http.Request) {
 	}
 	named, ok := skydiveNamed(body)
 	if !ok {
-		turnAway(http.StatusBadRequest, `name the model in the offer's session.model: "sd-fast" or "sd-ultrafast"`)
+		turnAway(http.StatusBadRequest, `name the model in the offer's session.model: "sd-fast" or "sd-ultrafast" for ChatGPT's own, or the id of any other model magpie serves that sees images`)
 		return
 	}
 	if !provider.SkydiveModel(named) {
-		turnAway(http.StatusBadRequest, fmt.Sprintf("%q isn't a Skydive model: session.model is \"sd-fast\" or \"sd-ultrafast\"", named))
+		s.skydiveByModel(w, r, &call, named, body, turnAway)
+		return
+	}
+	if msg := skydiveBarred(access.Caller(r.Context())); msg != "" {
+		turnAway(http.StatusForbidden, msg)
 		return
 	}
 	asked := "codex/" + named
@@ -130,14 +143,25 @@ func (s *Server) skydive(w http.ResponseWriter, r *http.Request) {
 	tries = skydiveOrder(probeOne(tries), seats, skydiveTakesTurns(p.Routing))
 
 	side := s.beginSide(r, start, asked, tries[0].p.ID, nil)
+	call.Route = side.id()
 	var skipped []string
 	for i, c := range tries {
-		tried := side.try(c)
 		call.Provider = c.p.ID
 		// the other models the offer names, for a key held to some
 		// (key_model_fields.go)
-		ans, err := s.skydiveOffer(r.Context(), c.p, c.model, heldBody(r, c.p, provider.Chat, c.model, body))
+		sess, err := s.skydives.begin(r, side, c, heldBody(r, c.p, provider.Chat, c.model, body))
+		if err != nil { // magpie's own: this account isn't asked
+			st := skydiveRefusal(err)
+			side.end(c.p, c.model, st, err, Usage{})
+			call.Fallback, call.refused = strings.Join(skipped, "; "), i == 0
+			refuse(st, err.Error())
+			return
+		}
+		call.RequestBody, call.RequestTruncated = sess.asked()
+		tried := side.try(c)
+		ans, err := s.skydiveOffer(r.Context(), c.p, c.model, sess.offer)
 		if err != nil {
+			sess.drop()
 			if msg := c.p.MaskError(err.Error()); msg != err.Error() {
 				err = errors.New(msg)
 			}
@@ -150,8 +174,10 @@ func (s *Server) skydive(w http.ResponseWriter, r *http.Request) {
 		}
 		if err == nil {
 			servedSideKey(c)
-			if ans.body, err = s.skydives.carry(r, c, ans.body); err != nil {
+			if ans.body, err = sess.answer(ans.body); err != nil {
 				ans.status = http.StatusBadGateway
+			} else if sess.bridge != nil {
+				call.told = sess.notes
 			}
 		}
 		ans.status, err = agentLeft(r, ans.status, err)
@@ -184,19 +210,20 @@ func (s *Server) skydive(w http.ResponseWriter, r *http.Request) {
 }
 
 // skydiveBarred is why who may open no Skydive session, "" when it may. A
-// key's limit counts what its requests spend, and a key set to mask has
-// its secrets taken out of them; magpie can do neither for a session it
-// carries but can't read, so such a key gets none rather than one it
-// doesn't hold.
+// key's limit counts what its requests spend, which ChatGPT doesn't say of
+// a session, so a key with one has sessions only for the time it is given
+// (access.Key.SkydiveMinutes). A key set to mask has the pictures it sends masked too, which
+// can't be done for a session's moving one, so such a key gets none rather
+// than one it doesn't hold.
 func skydiveBarred(who access.Identity) string {
 	limited, masks := false, false
 	for id := &who; id != nil; id = id.Issuer {
-		limited = limited || len(id.Limits()) > 0
+		limited = limited || len(id.Limits()) > 0 && id.SkydiveMinutes == 0
 		masks = masks || id.Redact == access.RedactOn
 	}
 	switch {
 	case limited:
-		return fmt.Sprintf("the gateway key %q has a limit, and magpie can't count what a Skydive session uses: use a key without one", who.KeyName)
+		return fmt.Sprintf("the gateway key %q has a limit, and magpie can't count what a Skydive session uses: give the key Skydive minutes a day in magpie, or use one without a limit", who.KeyName)
 	case masks:
 		return "this caller's requests are set to be masked, and magpie can't mask what a Skydive session sees of the screen"
 	}

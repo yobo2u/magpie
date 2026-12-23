@@ -13,6 +13,8 @@
 
 // Go's side (native_darwin.go)
 extern void sdGoVideo(void *data, int len, int key, double at);
+extern int sdGoWatched(void);
+extern void sdGoFrame(void *px, int stride, int w, int h);
 extern void sdGoAudio(void *data, int len, double at);
 extern void sdGoUser(int kind, double x, double y, int code, uint64_t flags);
 extern void sdGoFailed(int what, char *why);
@@ -211,9 +213,14 @@ API_AVAILABLE(macos(12.3))
 }
 
 - (void)encode:(CVPixelBufferRef)px at:(CMTime)t {
-	if (stopped || !enc) return;
+	if (stopped) return;
 	if (CMTIME_IS_VALID(sent) && CMTimeCompare(t, sent) <= 0) return;
+	if (enc && !sdGoWatched()) return;
 	sent = t;
+	if (!enc) { // pictures are asked for one by one: that there is one is told
+		if (atomic_exchange(&wantKey, 0)) sdGoVideo(NULL, 0, 1, unixAt(t));
+		return;
+	}
 	NSDictionary *o = atomic_exchange(&wantKey, 0) ? @{(__bridge id)kVTEncodeFrameOptionKey_ForceKeyFrame : @YES} : nil;
 	VTCompressionSessionEncodeFrame(enc, px, t, kCMTimeInvalid, (__bridge CFDictionaryRef)o, NULL, NULL);
 }
@@ -228,7 +235,20 @@ API_AVAILABLE(macos(12.3))
 	CVPixelBufferRetain(px);
 	if (last) CVPixelBufferRelease(last);
 	last = px;
-	[self encode:px at:CMSampleBufferGetPresentationTimeStamp(buf)];
+	CMTime at = CMSampleBufferGetPresentationTimeStamp(buf);
+	if (!enc && !stopped && CVPixelBufferLockBaseAddress(px, kCVPixelBufferLock_ReadOnly) == kCVReturnSuccess) {
+		sdGoFrame(CVPixelBufferGetBaseAddress(px), (int)CVPixelBufferGetBytesPerRow(px), (int)CVPixelBufferGetWidth(px), (int)CVPixelBufferGetHeight(px));
+		CVPixelBufferUnlockBaseAddress(px, kCVPixelBufferLock_ReadOnly);
+	}
+	[self encode:px at:at];
+}
+
+- (NSData *)jpeg {
+	CGImageRef img = NULL;
+	if (!last || VTCreateCGImageFromCVPixelBuffer(last, NULL, &img) != noErr || !img) return nil;
+	NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithCGImage:img];
+	CGImageRelease(img);
+	return [rep representationUsingType:NSBitmapImageFileTypeJPEG properties:@{NSImageCompressionFactor : @0.85}];
 }
 
 - (void)stream:(SCStream *)s didStopWithError:(NSError *)e {
@@ -285,7 +305,7 @@ char *sdCaptureStart(uint32_t display, int w, int h, int fps, int bitrate, const
 		me->sent = kCMTimeInvalid;
 		atomic_store(&me->wantKey, 1);
 		me->q = dispatch_queue_create("skydive.screen", DISPATCH_QUEUE_SERIAL);
-		if ((why = [me openEncoder:bitrate])) return say(why);
+		if (bitrate > 0 && (why = [me openEncoder:bitrate])) return say(why);
 		[SCShareableContent getShareableContentExcludingDesktopWindows:NO onScreenWindowsOnly:NO completionHandler:^(SCShareableContent *c, NSError *e) {
 			if (atomic_load(&me->fate) == 2) return;
 			for (SCDisplay *d in c.displays)
@@ -300,6 +320,10 @@ char *sdCaptureStart(uint32_t display, int w, int h, int fps, int bitrate, const
 			cfg.height = h;
 			cfg.minimumFrameInterval = CMTimeMake(1, fps);
 			cfg.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange;
+			if (bitrate <= 0) { // small text keeps its colours
+				cfg.pixelFormat = kCVPixelFormatType_32BGRA;
+				cfg.colorSpaceName = kCGColorSpaceSRGB;
+			}
 			cfg.showsCursor = YES;
 			cfg.queueDepth = 5;
 			// the picture fills its size exactly, or every click is off by
@@ -368,15 +392,39 @@ void sdCaptureStop(void) {
 void sdCaptureKeyframe(void) {
 	if (@available(macOS 12.3, *)) {
 		SDScreen *s = current();
-		if (s) atomic_store(&s->wantKey, 1);
+		if (!s) return;
+		atomic_store(&s->wantKey, 1);
+		// at once after a time without any: what the user typed waits for it
+		dispatch_async(s->q, ^{
+			if (!s->enc || !s->last || !atomic_load(&s->wantKey)) return;
+			CMTime now = CMClockGetTime(CMClockGetHostTimeClock());
+			if (!CMTIME_IS_VALID(s->sent) || CMTimeGetSeconds(CMTimeSubtract(now, s->sent)) > .1) [s encode:s->last at:now];
+		});
 	}
 }
 
 void sdCaptureBitrate(int bitrate) {
 	if (@available(macOS 12.3, *)) {
 		SDScreen *s = current();
-		if (s) dispatch_async(s->q, ^{ if (!s->stopped) [s setBitrate:bitrate]; });
+		if (s) dispatch_async(s->q, ^{ if (!s->stopped && s->enc) [s setBitrate:bitrate]; });
 	}
+}
+
+void *sdCaptureStill(int *n, double *at) {
+	__block NSData *d = nil;
+	if (@available(macOS 12.3, *)) {
+		SDScreen *s = current();
+		if (s) dispatch_sync(s->q, ^{
+			*at = unixNow();
+			@autoreleasepool { d = [s jpeg]; }
+		});
+	}
+	if (!d.length) return NULL;
+	void *out = malloc(d.length);
+	if (!out) return NULL;
+	memcpy(out, d.bytes, d.length);
+	*n = (int)d.length;
+	return out;
 }
 
 void sdCaptureHide(const uint32_t *hide, int hidden) {
