@@ -182,6 +182,7 @@ magpie group rule add opus-anywhere use=copilot/claude-opus-5.5 intent="a quick 
 magpie group rule add opus-anywhere use=deepseek/deepseek-v4-flash compact  # /compact summaries to a cheap model
 magpie group rule add opus-anywhere use=kimi/kimi-k2.6 folders=~/oss,"~/My Project"  # turns in those projects to it first
 magpie group rule add opus-anywhere pause=copilot/claude-opus-5.5 time=14:00-18:00 days=mon-fri  # left out in those hours
+magpie group rule add opus-anywhere pause=claude/claude-opus-5-5 time=08:30-17:30 after=100m  # 100M tokens in working hours, then the others; no limit outside them
 magpie group rule add opus-anywhere pause=claude/claude-opus-5-5 except-folders=~/big-task  # the model kept for the task in ~/big-task: left out of every other folder
 magpie group rule add opus-anywhere use=deepseek/deepseek-v4-flash when="effort is off" when="not subagent"  # reasoning off, not a subagent
 magpie group rule add opus-anywhere use=deepseek/deepseek-v4-flash when="system matches ^你是对话标题命名"  # a harness's title call, told by its system prompt
@@ -433,6 +434,30 @@ With several keys or accounts, magpie can spread Claude Code’s requests over t
 The routing modes are in [Get started](https://usemagpie.ai/docs/start#routing).
 
 **By provider:** [DeepSeek](https://usemagpie.ai/docs/deepseek) · [Kimi and Kimi Code](https://usemagpie.ai/docs/kimi) · [GLM Coding Plan](https://usemagpie.ai/docs/glm) · [Volcengine Ark](https://usemagpie.ai/docs/volcengine) · [Tencent Cloud](https://usemagpie.ai/docs/tencent-cloud) · [Baidu Qianfan](https://usemagpie.ai/docs/baidu-qianfan) · [SiliconFlow](https://usemagpie.ai/docs/siliconflow) · [ModelScope](https://usemagpie.ai/docs/modelscope) · [Huawei Cloud MaaS](https://usemagpie.ai/docs/huaweicloud) · [Xiaomi MiMo](https://usemagpie.ai/docs/xiaomi-mimo) · [StepFun](https://usemagpie.ai/docs/stepfun) · [LongCat](https://usemagpie.ai/docs/longcat) · [Qwen](https://usemagpie.ai/docs/qwen) · [MiniMax](https://usemagpie.ai/docs/minimax) · [Anthropic](https://usemagpie.ai/docs/anthropic) · [OpenAI](https://usemagpie.ai/docs/openai) · [Gemini](https://usemagpie.ai/docs/gemini) · [Grok](https://usemagpie.ai/docs/grok) · [Mistral](https://usemagpie.ai/docs/mistral) · [OpenRouter](https://usemagpie.ai/docs/openrouter) · [GitHub Copilot](https://usemagpie.ai/docs/copilot) · [Ollama](https://usemagpie.ai/docs/ollama)
+
+## Auto mode on another vendor’s model
+
+In auto mode Claude Code has a model check each action before it runs. On a Claude model from a Claude subscription or an Anthropic API key, Anthropic’s servers do that. On any other model Claude Code does it itself through magpie, with the model at Auto mode on the Claude Code row.
+
+That second kind ends on February 16, 2027, at 18:00 UTC, in Claude Code 2.1.345 and later. From then on, in auto mode on another vendor’s model, Claude Code still reads files and makes most edits in your project; in a terminal it asks you about each other action it would have checked, and `claude -p` stops with an error. Set it up one of these ways instead:
+
+- **In a terminal: Manual mode with allow rules..** What a rule allows runs, and Claude Code asks you about the rest. Add rules with `/permissions`, or in `~/.claude/settings.json`.
+- **In scripts: `dontAsk` with allow rules..** What a rule allows runs, and the rest is refused, so the run goes on without waiting for anyone.
+
+```
+{
+  "permissions": {
+    "defaultMode": "manual",
+    "allow": ["Bash(npm test)", "Bash(git diff *)"]
+  }
+}
+```
+
+```
+claude -p "run the test suite" --permission-mode dontAsk --allowedTools "Bash(npm test)" "Read"
+```
+
+Allow only commands you’d run without looking. A deny or ask rule of yours still comes before an allow rule. [Claude Code’s permissions page](https://code.claude.com/docs/en/permissions) has the rules in full.
 
 ## FAQ
 
@@ -1545,7 +1570,7 @@ To use an Agent Plan alongside pay as you go, add both keys to the same provider
 
 ## The plans' models
 
-Both plans list the same models, except that the Agent Plan has minimax-m4 too. Their `/models` doesn't give them (the Coding Plan's lists Ark's general catalog, the Agent Plan's answers 404), so magpie uses the text models Ark's plan docs list, ark-code-latest first: ark-code-latest, doubao-seed-evolving, doubao-seed-2.1-pro, doubao-seed-2.1-lite, doubao-seed-2.0-mini, glm-5.4, glm-5.3, deepseek-v4-pro, deepseek-v4.1-flash-1214, kimi-k3.1-pro and kimi-k2.8-preview, among others. Which of them take images is the docs' word too: glm-5.3-flash and deepseek-v4.1-flash-1214 take an image as it is. A pay-as-you-go key reads Ark's own model list.
+Both plans list the same models, except that the Agent Plan has minimax-m4 too. Their `/models` doesn't give them (the Coding Plan's lists Ark's general catalog, the Agent Plan's answers 404), so magpie uses the text models Ark's plan docs list, ark-code-latest first: ark-code-latest, doubao-seed-2.2-turbo, coze-2.2-turbo, kimi-k3.2-flash, doubao-seed-evolving, doubao-seed-2.1-pro, doubao-seed-2.1-lite, doubao-seed-2.0-mini, glm-5.4, glm-5.3, deepseek-v4-pro, deepseek-v4.1-flash-1214, kimi-k3.1-pro and kimi-k2.8-preview, among others. Which of them take images is the docs' word too: glm-5.3-flash and deepseek-v4.1-flash-1214 take an image as it is. A pay-as-you-go key reads Ark's own model list.
 
 ## In each agent
 
@@ -3610,10 +3635,10 @@ A turn is often dozens of requests: the agent calls a tool, sends the result bac
 - **Held..** Every request within the turn goes to the model the turn began on, and the classifier isn’t asked again. Switching models mid-turn would throw away what the vendor cached of the conversation (prompt caching), and some vendors reject reasoning that another one wrote.
 - **Failover sticks..** If the rule’s model failed and another member answered, that member keeps the rest of the turn (with Stays on *Auto*, *Session* or *Within a turn*). The rule decides again at your next message.
 - **Outgrown..** The one exception: if the conversation grows within the turn to 95% of the current model’s context, magpie checks the rules again, keeping the classifier’s earlier answer. If a rule sends it to a model with *more* context, it moves. It never moves to a model with less.
-- **Waits..** If magpie didn’t see the turn begin (it was started or restarted in the middle of one), or the rule that decided it was removed or now sends to another model, no rule moves the turn. The rules decide again at your next message.
+- **Waits..** If the rule that decided the turn was removed or now sends to another model, no rule moves the turn, and the rules decide again at your next message. The same goes for a turn magpie didn’t see begin (the group’s rules were turned on in the middle of it) when one of the group’s models has been answering the conversation, as that model has it cached. If none has, the rules decide at the first request magpie sees.
 - **Subagents..** A subagent’s turns are decided on their own, from the subagent’s own messages. A rule can send a subagent elsewhere while its agent stays where it is.
 
-Decisions are kept in memory for 24 hours after a conversation’s last request. Restarting magpie clears them, and the next message decides afresh.
+Decisions are kept for 30 days after a conversation’s last request, and restarting magpie doesn’t clear them. An agent that drops or sums up older messages in the middle of a turn doesn’t either: the turn is still known by the message you began it with.
 
 ## Reading the trace
 
@@ -3638,7 +3663,7 @@ The classifier’s own calls appear in Usage under the agent *magpie*, with thei
 
 - **Latency..** Only the first request of a turn waits for the classifier, typically a few hundred milliseconds on a fast provider (323 ms in the screenshot) with a configured timeout of 15 seconds by default. Tool rounds within the turn, turns where no intent could decide, and cached answers add nothing.
 - **Cost..** One short call per turn: roughly the size of your message plus the intents in, and one or two tokens out. In the example above that was 212 tokens in and 1 out. With a subscription model as the classifier, these calls count against that subscription’s limits.
-- **Privacy..** The text of your message (up to about 4,000 characters) goes to the classifier’s provider. To keep it on your machine, use a local model from Ollama or LM Studio as the classifier. magpie keeps only a hash of the message and the answer, in memory, for 10 minutes. The message itself isn’t stored or logged.
+- **Privacy..** The text of your message (up to about 4,000 characters) goes to the classifier’s provider. To keep it on your machine, use a local model from Ollama or LM Studio as the classifier. magpie keeps a hash of the message: with the answer, in memory, for 10 minutes, and with the turn’s decision, on this computer, to know the turn by. The message itself isn’t kept for either.
 
 ## Writing good intents
 
@@ -3657,7 +3682,7 @@ The classifier’s own calls appear in Usage under the agent *magpie*, with thei
 | Classifier timeout | 15 s by default; configurable from 1 to 60 s, including its provider’s failover |
 | Rest after a failure | 30 s, per classifier model |
 | Answer cache | 10 min, per classifier + intents + message; in memory |
-| Turn decisions kept | 24 h after the conversation’s last request; in memory |
+| Turn decisions kept | 30 days after the conversation’s last request; a restart keeps them |
 | Message sent | Up to 4,000 characters; longer is first 3,000 + last 1,000 |
 | Classifier request | temperature 0, max_tokens 2048, the least reasoning the model has, not streamed |
 | Intent length | Up to 200 characters; spaces collapsed, compared without case |
@@ -3693,7 +3718,7 @@ Check the trace. The usual causes are:
 - another condition on the rule didn’t hold (tokens, images, reasoning or agent);
 - no account or key for the rule’s model could take this request;
 - it was a tool round in a turn that began elsewhere;
-- magpie didn’t see the turn begin (“the rules wait”).
+- magpie didn’t see the turn begin, and one of the group’s models was already answering the conversation (“the rules wait”).
 
 ### Two rules have the same intent. What happens?
 
@@ -3725,7 +3750,7 @@ Any agent that sends to a routing group through magpie: Claude Code, Codex, Open
 
 ### Is my message stored anywhere?
 
-magpie keeps a hash of it (for the cache) and the classifier’s answer, in memory only. The text goes to the classifier’s provider, like any request, under that provider’s terms. The classifier’s usage record holds its token counts, not the text.
+magpie keeps a hash of it with the classifier’s answer, in memory, and with the turn’s decision, on this computer. The text goes to the classifier’s provider, like any request, under that provider’s terms. The classifier’s usage record holds its token counts, not the text.
 
 ### How accurate is it?
 
@@ -3769,7 +3794,7 @@ There is no CLI command for it. Without the window (`magpie serve`, [Docker](htt
 
 | Switch | What it finds |
 | --- | --- |
-| Mask secrets | Private key blocks (`-----BEGIN … PRIVATE KEY-----`). API keys by their shape: `sk-…` (OpenAI, Anthropic, OpenRouter), `ghp_`/`github_pat_`, `glpat-`, `AIza…`, `xox…-`, `sk_live_`, `AKIA`/`ASIA`, `hf_`, `gsk_`, `xai-`, `npm_`, `pypi-`, `dop_v1_`, `SG.`, Cloudflare's (`cfut_`, `cfat_`, `cfk_`, `cfoat_`, Origin CA `v1.0-`, tunnel tokens), and relay keys like `oc_sk_…`. JWTs. The password in `user:password@host`. The value of a field named for a secret, as `.env` files and configs have them: `DB_PASSWORD=…`, `api_key: …`, `client_secret`, `token`, `credential`; in Markdown the name may be in bold or italics, as in `**Password:** …`. Your own Masking rules. Wallet private keys by the shape their wallets export: a Bitcoin WIF, a BIP32 `xprv`, an Ethereum or TRON `0x` key, a Solana key or `id.json` keypair, a Sui `suiprivkey1…`, an Aptos `ed25519-priv-0x…`, a Stellar seed, a NEAR `ed25519:…` key, a Nostr `nsec1…`, an age identity, a Zcash extended spending key, and a 12 to 25 word seed phrase after *seed* or *mnemonic* whose every word is in the BIP39 list. A key with no prefix of its own is masked only when it checks out: a WIF or `xprv` by its checksum, a Solana key by its public half, a Stellar seed by its CRC, so a Solana transaction signature goes as written. A `0x` key has the shape of a transaction hash, so it is masked only after a key&rsquo;s name (`PRIVATE_KEY=`, `--private-key`, `new Wallet(…)`, 私钥); a hash, a storage slot or a sha256 sum goes as written. An exchange&rsquo;s API key, secret and `passphrase` go by their fields&rsquo; names. |
+| Mask secrets | Private key blocks (`-----BEGIN … PRIVATE KEY-----`). API keys by their shape: `sk-…` (OpenAI, Anthropic, OpenRouter), `ghp_`/`github_pat_`, `glpat-`, `AIza…`, `xox…-`, `sk_live_`, `AKIA`/`ASIA`, `hf_`, `gsk_`, `xai-`, `npm_`, `pypi-`, `dop_v1_`, `SG.`, Cloudflare's (`cfut_`, `cfat_`, `cfk_`, `cfoat_`, Origin CA `v1.0-`, tunnel tokens), and relay keys like `oc_sk_…`. JWTs. The password in `user:password@host`. The value of a field named for a secret, as `.env` files and configs have them: `DB_PASSWORD=…`, `api_key: …`, `client_secret`, `token`, `credential`; in Markdown the name may be in bold or italics, as in `**Password:** …`, and the value in backticks, or in a table’s cell next to the name or under it. Your own Masking rules. Wallet private keys by the shape their wallets export: a Bitcoin WIF, a BIP32 `xprv`, an Ethereum or TRON `0x` key, a Solana key or `id.json` keypair, a Sui `suiprivkey1…`, an Aptos `ed25519-priv-0x…`, a Stellar seed, a NEAR `ed25519:…` key, a Nostr `nsec1…`, an age identity, a Zcash extended spending key, and a 12 to 25 word seed phrase after *seed* or *mnemonic* whose every word is in the BIP39 list. A key with no prefix of its own is masked only when it checks out: a WIF or `xprv` by its checksum, a Solana key by its public half, a Stellar seed by its CRC, so a Solana transaction signature goes as written. A `0x` key has the shape of a transaction hash, so it is masked only after a key&rsquo;s name (`PRIVATE_KEY=`, `--private-key`, `new Wallet(…)`, 私钥); a hash, a storage slot or a sha256 sum goes as written. An exchange&rsquo;s API key, secret and `passphrase` go by their fields&rsquo; names. |
 | Mask personal data | Emails, mainland China mobile numbers (not an 11-digit id: one under `order_id` or after 订单号, a log’s *trace* or *req*, a count or an amount such as `15012345678 bytes` or `$15012345678`, or a path’s piece such as `/users/15012345678` goes as written), Chinese ID numbers and bank card numbers whose checksum adds up. Also on by default: US Social Security numbers, passport numbers (after *passport*, 护照 or パスポート), IBANs, birthdays (next to *birthday*, *DOB* or 生日, and over a year ago, so today&rsquo;s date stays), MAC addresses and serial numbers (after *S/N*). Off until you turn them on, since agents send them in nearly every request: the user name in home folders (sent as a made-up name, the same every turn, so the model reads a real folder rather than a placeholder), user and computer names (`user@host`), public IP addresses (sent as a name such as `public-ip-kvxqmrtz`, so the model still knows the address is public and connects with it, and the real address goes back into its commands) and cloud storage buckets. A wallet or contract address (`0x` and 40 hex digits) is public and goes as written; a private key is still masked. |
 | Masked words | Each word you listed, exactly, as `{{TERM_…}}`. A date, such as *1990-05-12*, matches that day however it is written: *1990/5/12*, *1990.05.12*, *1990年5月12日*, *19900512*, *May 12, 1990*, and *13/05/1990* style only where the day can’t be read as a month. Never another date or a version like *1990.5.12.1*. |
 | Find with a local model | Under How it’s found. A model on this computer finds what no rule can: a name or an address in free text. It is on unless you turned it off, and AstrLink Guard downloads with the first masked request; until it is on disk, the rules mask alone. It needs Mask secrets or Mask personal data on, and finds under the same switches. The menu beside it picks the model: AstrLink Guard (Chinese and English, a 39 MB download, few false alarms in code, on a Mac it runs on the Neural Engine; the default) or OpenAI’s Privacy Filter (1.6 GB, uses the GPU, masks more ordinary values in code). A plugin can add models of its own to the menu ([a local masking model](plugins.html#privacy-models)), each under the name its options give; one whose plugin is off or whose files are gone says so, and until it is back the rules mask alone. Confidence threshold under it is how sure the model must be before a value is masked: Privacy Filter’s default is 0.5, AstrLink Guard’s 0.8, its publisher’s. Higher masks fewer ordinary values, and lets more real names and addresses through: the rules after the model drop most false alarms already, so the default is where we measured the fewest real values lost. The models are kept in magpie’s cache folder. To keep them elsewhere (on Windows, off the C: drive), open Advanced under the model and choose Models folder › Move…: what is downloaded is copied there, checked, and only then deleted from the old place; Move back returns it. |
@@ -3839,7 +3864,7 @@ A value the task needs as it is, such as a team address or a test key, goes in N
 - **A provider can skip it..** Send requests unmasked on a provider sends its requests as written: a model on this computer or your local network (Ollama, LM Studio), and, if you choose, any other provider, a subscription or a plugin’s provider too. Turned on for one that isn’t local, the editor says its vendor gets your requests unmasked. A request that can fall back to a provider still masked is masked. `magpie provider set ollama unmasked=yes` does the same.
 - **Or send what masking would change to one of them..** In Settings › Privacy & Security, Instead of masking, send to picks such a model. An agent’s request that masking would change then goes to it as written, so it can answer about the real names, and a request with nothing to mask goes where it was going. If that model fails, the request fails: it is never masked and sent to a vendor instead. Off by default.
 - **The model sees placeholders..** It can’t read or reason about a masked value; it can only pass it on. Put a value it must read under Never mask, and tell the agent what a placeholder is (above).
-- **Text that reads as a variable stays..** After a password’s name, `$HOME`, `${DB_PASS}`, `%s`, `{{ x }}` and `<password>` go as written, and so does a real password of `$` and then only letters, digits and `_`, as in `$Passw0rd123`: add such a password to Masked words. One with any other sign in it, as in `$k9#mPq2v1`, is masked.
+- **Text that reads as a variable stays..** After a password’s name, `$HOME`, `${DB_PASS}`, `%s`, `{{ x }}` and `<password>` go as written, and so does a real password of `$` and then only letters, digits and `_`, as in `$Passw0rd123`: add such a password to Masked words. One with any other sign in it, as in `$k9#mPq2v1`, is masked. In brackets, a password that is a word and a number, as in `{hunter2!}`, reads as code and goes as written too; `{k9#mPq2v1}` is masked.
 - **Rules find shapes..** A phone number in another country’s format or a name in free text needs Find with a local model, or your own Masked words and Masking rules. Try your own text in Try it first.
 
 See also [Privacy](https://usemagpie.ai/docs/privacy) for everything magpie sends by itself. The code is [internal/redact](https://github.com/yetone/magpie/tree/main/internal/redact) and [internal/masking](https://github.com/yetone/magpie/blob/main/internal/masking/masking.go).
@@ -7503,7 +7528,7 @@ enabledModels:
   - magpie/**
 ```
 
-In models.yml beside it, magpie's provider takes no key on this computer (`auth: none`), and its models carry their context window, cap on a reply, whether they read images, the thinking levels each takes and the price per million tokens. With the price, omp counts what each call cost; without it a magpie model matches none of omp's bundled ones and every call costs 0. Your own providers and what else you keep in models.yml, such as modelOverrides, are left alone.
+In models.yml beside it, magpie's provider takes no key on this computer (`auth: none`), and its models carry their context window, cap on a reply, whether they read images, the thinking levels each takes and the price per million tokens. With the price, omp counts what each call cost; without it a magpie model matches none of omp's bundled ones and every call costs 0. The Max level needs omp 16.4.0 or later: an older omp refuses the whole file over it, so while one on the same computer is still in use or comes first on your PATH, every omp there goes up to xhigh. Your own providers and what else you keep in models.yml, such as modelOverrides, are left alone.
 
 ```
 # ~/.omp/agent/models.yml
@@ -10651,11 +10676,11 @@ The RTK tab turns on [RTK](https://www.rtk-ai.app/) per agent: the agent’s she
 
 ## billion-context
 
-The billion-context tab turns on [billion-context](https://github.com/ranxianglei/billion-context)’s plugin per agent: it folds older turns of a long session into summaries the model can open again, so the session stays inside the model’s window. It is offered for Pi, omp, OpenCode, Claude Code, Hermes, DeepSeek Harness and Zed, whose requests still go through magpie with it on. magpie can install it for you (`npm install -g billion-context --prefix=~/.local`) and runs its own installer and remover; turning it off puts back what the install changed in the agent’s settings. An agent turned on here can’t also run billion-context-pi or opencode-acp.
+The billion-context tab turns on [billion-context](https://github.com/ranxianglei/billion-context)’s plugin per agent: it folds older turns of a long session into summaries the model can open again, so the session stays inside the model’s window. It is offered for Pi, omp, OpenCode, Claude Code, Hermes, DeepSeek Harness, Zed, PI-Desktop, Qoder, Grok Build and Alma, whose requests still go through magpie with it on. magpie can install it for you (`npm install -g billion-context --prefix=~/.local`) and runs its own installer and remover; turning it off puts back what the install changed in the agent’s settings. An agent turned on here can’t also run billion-context-pi or opencode-acp.
 
 For Claude Code, billion-context’s install turns Claude Code’s own auto-compaction off. magpie turns it back on, so a session billion-context doesn’t fold, such as one in the Claude desktop app’s Code tab, compacts instead of stopping at “Prompt is too long”. A `DISABLE_AUTO_COMPACT` you set yourself is left as it is.
 
-Zed has no billion-context plugin, and Hermes’ and DeepSeek Harness’ plugins only catch HTTPS traffic, which magpie’s local address isn’t. Turned on, magpie runs `bili start` and points the agent’s magpie provider at `http://127.0.0.1:8787/bili/` followed by magpie’s address, the route billion-context documents for any client; for Hermes and DeepSeek Harness, in every profile that has magpie’s provider. Pick one of magpie’s models for the agent on the Agents page first, and restart it after turning it on or off.
+Zed and Alma have no billion-context plugin, and Hermes’ and DeepSeek Harness’ plugins only catch HTTPS traffic, which magpie’s local address isn’t. Turned on, magpie runs `bili start` and points the agent’s magpie provider at `http://127.0.0.1:8787/bili/` followed by magpie’s address, the route billion-context documents for any client; for Hermes and DeepSeek Harness, in every profile that has magpie’s provider. Pick one of magpie’s models for the agent on the Agents page first, and restart it after turning it on or off. Alma takes the change at once: it has to be running, and needs no restart.
 
 The card shows how many tokens billion-context saved, in its own count: the net savings its dashboard shows, after the rebuilds a fold causes and the summaries’ cost, with how many folds and sessions, over every session it ran on this computer. magpie asks a running billion-context for it (`/__bili/overview`); when none runs, the card shows the last count it read and when. It shows nothing until billion-context has run for an agent.
 
@@ -10707,7 +10732,7 @@ Every tool an agent is given goes out, with its whole parameter schema, on every
 - **`find_tools`.** takes the words of what the task needs and gives the tools that match: the best 5 with their description and parameters, then up to 15 more by name. Its own description names each server and its tools, so the model knows what there is to find.
 - **`call_tool`.** runs a tool by name, with its arguments.
 
-An agent that searches its MCP tools itself is given every tool, and its own search keeps them out of each request: Claude Code, Claude Desktop, Codex, Pi, Droid and omp. So is an agent given 10 tools or fewer, and an app at the Other apps address, since magpie can’t tell which app that is. An app there that doesn’t search its tools itself can ask for them on demand: add `?tools=on-demand` to the address, as in `http://127.0.0.1:3425/mcp/magpie/hub?tools=on-demand`.
+An agent that searches its MCP tools itself is given every tool, and its own search keeps them out of each request: Claude Code, Claude Desktop, Codex, Pi, Droid, omp and OpenCode 2. So is an agent given 10 tools or fewer, and an app at the Other apps address, since magpie can’t tell which app that is. An app there that doesn’t search its tools itself can ask for them on demand: add `?tools=on-demand` to the address, as in `http://127.0.0.1:3425/mcp/magpie/hub?tools=on-demand`.
 
 To give every agent every tool instead, turn off Tools on demand under MCP router in Library → MCP, then restart your agents.
 

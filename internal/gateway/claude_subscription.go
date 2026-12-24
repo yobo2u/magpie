@@ -87,8 +87,11 @@ type subscriptionBridge struct {
 	resuming    map[*savedSession]bool      // taken off the shelf, not yet owned by a run
 	cancelTurns map[*cancelTurn]struct{}    // requests whose cancellation can leave a saved session
 	baseURL     string
-	sweep       sync.Once
-	swept       sync.Map // Claude Code's project folders sweepSessions went through
+	// leaving is the runs asked to end whose Claude Code hasn't yet: out of
+	// runs at once, they are still waited for as the gateway ends (abortAll)
+	leaving sync.Map // *subscriptionRun
+	sweep   sync.Once
+	swept   sync.Map // Claude Code's project folders sweepSessions went through
 	// lost is why each run that had a conversation ended, by that
 	// conversation (convKey), and lostCalls by the tool calls it waited
 	// on or was last handed results for, for the log of a request that
@@ -188,8 +191,12 @@ type subscriptionRun struct {
 	bridge *subscriptionBridge
 	token  string
 	model  string
-	cmd    *exec.Cmd
-	tree   *proc.Tree // cmd once started, with all it starts
+	// claude is the Claude Code it runs, and version that one's as it was
+	// started, "" when unknown (in WSL)
+	claude  claudeCLI
+	version string
+	cmd     *exec.Cmd
+	tree    *proc.Tree // cmd once started, with all it starts
 	// words writes the caller's messages so they are taken as text
 	words *callerWords
 	// the read ends of Claude Code's output, and their readers
@@ -406,8 +413,11 @@ type subscriptionRun struct {
 	// askerSession is that request's session, which its advisor calls
 	// are recorded in (adviseForKey)
 	askerSession adviseFor
-	adviceSaid   []string
-	advised      int
+	// adds is how what magpie's own tools answer the run with is masked,
+	// as the request it answers now was (lateMasked)
+	adds       *lateMask
+	adviceSaid []string
+	advised    int
 	// sideCtx is what the run's own calls for a turn (advisor, web search,
 	// web_fetch) end with besides their own limits: sideStop ends it as
 	// the turn is taken back (letGo) or the run ends, since Claude Code
@@ -1194,7 +1204,10 @@ func (b *subscriptionBridge) startRun(ctx context.Context, req *Request, model, 
 		// -p run did and keeps its session.
 		asUnpasted(req)
 	}
-	binary, err := claudeToRun()
+	binary, err := claudeCLI{path: req.newerClaude}, error(nil)
+	if req.newerClaude == "" {
+		binary, err = claudeToRun()
+	}
 	if err != nil {
 		return nil, nil, err
 	}
@@ -1441,7 +1454,7 @@ func (b *subscriptionBridge) startRun(ctx context.Context, req *Request, model, 
 	// runs them interactively. A run it can't take is refused, never made
 	// -p: a refused request never ran, and isn't the last run
 	tui, code := claudeTUI(req, binary)
-	if !tui && code != "off" && code != "no-shim" && code != thirdPartyCode && code != unpastedCode && code != cacheMarksCode {
+	if !tui && code != "off" && code != "no-shim" && code != thirdPartyCode && code != unpastedCode && code != guardPrintCode && code != cacheMarksCode {
 		cleanup()
 		return nil, nil, &tuiRefusal{claudeTUIErr(claudeNotTUIWhy(req, binary))}
 	}
@@ -1583,6 +1596,9 @@ func (b *subscriptionBridge) startRun(ctx context.Context, req *Request, model, 
 
 	run := &subscriptionRun{bridge: b, token: token, model: model, cmd: cmd, tmp: tmp, schema: len(req.Format.schema()) > 0, pending: map[string]chan mcpToolResult{}, stdin: stdin, effort: req.Effort, sessions: sessions, started: time.Now()}
 	run.owner.Store(&owner)
+	if run.claude = binary; binary.wsl == nil {
+		run.version = claudeCodeVersion(binary.path)
+	}
 	run.names = bridgeNames(req.Tools)
 	run.safeguardBeta = req.SafeguardBeta
 	run.clientMarks = req.clientCache != nil
@@ -1816,6 +1832,7 @@ func claudePrint(req *Request, binary claudeCLI) (code, why string) {
 		is        bool
 		code, why string
 	}{
+		{req.guardPrint, guardPrintCode, "the request asks for auto mode's check, which the Claude Code this model needs gives back only as claude -p; the plan counts that at about twice the interactive mode's"},
 		{urlImages(req.Messages) > 0, "image", "an image known by its URL"},
 		{req.tuiRefused, thirdPartyCode, "Anthropic refused this agent's system prompt in the interactive mode as a third-party app's"},
 		{req.unpasted, unpastedCode, "Claude Code's interactive mode here didn't take this message, or an image pasted into it; the plan counts a -p run at about twice the interactive mode's, and it starts without the interactive run's cache"},
@@ -1859,6 +1876,12 @@ type ClaudeMode struct {
 	WSL bool   `json:"wsl,omitempty"` // Claude Code in WSL
 	// how the last run since magpie started went (noteClaudeRun)
 	Last *ClaudeLastRun `json:"last,omitempty"`
+	// Newer are the models whose replies come whole, as they run on a
+	// newer Claude Code than the others (claude_newer.go)
+	Newer []ClaudeNewer `json:"newer,omitempty"`
+	// Guard: the last request that asked for auto mode's check was
+	// answered as claude -p for it (guardPrintCode)
+	Guard bool `json:"guard,omitempty"`
 }
 
 // ClaudeLastRun is how one run went: Why is claudePrint's code ("off")
@@ -1889,6 +1912,9 @@ func ClaudeModeNow() ClaudeMode {
 	if binary, err := claudeBinary(); err == nil {
 		code, _ := claudeMachineWhy(binary)
 		m = ClaudeMode{TUI: code == "", Why: code, WSL: binary.wsl != nil}
+		if m.TUI {
+			m.Newer, m.Guard = claudeNewerNow(), claudeGuarded.Load()
+		}
 	}
 	claudeLast.Lock()
 	if !claudeLast.run.At.IsZero() {
@@ -2151,7 +2177,7 @@ func claudeTUIOn() bool {
 // A -p run made for such a prompt goes on with its turns, as a -p run
 // from before the interactive mode was turned on doesn't.
 func wantTUI(req *Request) bool {
-	return claudeTUIOn() && !req.tuiRefused && !req.unpasted && !req.clientCache.keptAsPrint()
+	return claudeTUIOn() && !req.tuiRefused && !req.unpasted && !req.guardPrint && !req.clientCache.keptAsPrint()
 }
 
 // claudeNotTUIWhy is why a run isn't the interactive mode.
@@ -2329,6 +2355,12 @@ func (b *subscriptionBridge) resume(req *Request, owner string) (*subscriptionRu
 		// take goes on with its conversation's turns, its cache read
 		asUnpasted(req)
 		log.Printf("claude: the conversation's next turn goes on in its claude -p run, started for a message the interactive mode didn't take")
+	}
+	if run.tui && req.guardPrint {
+		// from before the client asked for auto mode's check, or was told
+		// of by a Claude Code that gives it back
+		run.abortFor("the conversation's next turn runs as claude -p, for auto mode's check")
+		return nil, nil
 	}
 	req.clientCache.selected(false)
 	if run.tui && back != "" && urlImages(since) == 0 {
@@ -5775,6 +5807,8 @@ func (r *subscriptionRun) readOutput(rd io.Reader) {
 			RequestID      string          `json:"request_id"`
 			APIErrorStatus int             `json:"api_error_status"`
 			ErrorKind      json.RawMessage `json:"error"`
+			// Anthropic's own code for a refusal it gave one
+			APIErrorCode string `json:"api_error_code"`
 			// what Claude Code's WebSearch found, on the message that
 			// answers its call
 			ToolUseResult json.RawMessage `json:"tool_use_result"`
@@ -6009,7 +6043,11 @@ func (r *subscriptionRun) readOutput(rd io.Reader) {
 						code = "refusal"
 					}
 				}
-				r.emit(Event{Kind: KError, Text: text, Status: status, Code: code, RequestID: reqID, Resets: refusedTill})
+				old := claudeTooOldIn(status, envelope.APIErrorCode, text)
+				if old != nil && status == 0 {
+					status = http.StatusBadRequest
+				}
+				r.emit(Event{Kind: KError, Text: text, Status: status, Code: code, RequestID: reqID, Resets: refusedTill, tooOld: old})
 				r.endSegment()
 			case cut:
 				failed("and Claude Code ended the turn without asking again")
@@ -8243,8 +8281,14 @@ func (b *subscriptionBridge) mcpCall(w http.ResponseWriter, r *http.Request) {
 	call.Name = resolveBridgeTool(run.names, run.tools, call.Name)
 	search, searchName, answerName := run.search, run.searchName, run.answerName
 	fetch, ownFetch, fetchFor := run.fetch, run.fetchNames[call.Name], run.fetchFor
-	advice, asker := run.advice, run.asker
+	advice, asker, adds := run.advice, run.asker, run.adds
 	run.mu.Unlock()
+	// what one of magpie's own tools gives back, masked as the request
+	// the run answers was: its Claude Code sends it on to Anthropic
+	answered := func(ctx context.Context, text string, failed bool) {
+		p := lateMaskedResult(context.WithValue(ctx, lateMaskKey{}, adds), Part{Text: text, IsError: failed})
+		writeJSON(w, 200, mcpToolResult{Content: []map[string]any{{"type": "text", "text": p.Text}}, IsError: p.IsError})
+	}
 	if answerName != "" && call.Name == answerName {
 		run.answer(w, call.Arguments)
 		return
@@ -8263,7 +8307,7 @@ func (b *subscriptionBridge) mcpCall(w http.ResponseWriter, r *http.Request) {
 		defer context.AfterFunc(run.sideCalls(), cancel)()
 		res, ev := advice(ctx, q, said, Part{Kind: ToolCall, ID: call.ToolCallID, Name: advisorTool}, n)
 		run.emit(ev)
-		writeJSON(w, 200, mcpToolResult{Content: []map[string]any{{"type": "text", "text": res.Text}}, IsError: res.IsError})
+		answered(ctx, res.Text, res.IsError)
 		return
 	}
 	if search != nil && call.Name == searchName {
@@ -8278,11 +8322,11 @@ func (b *subscriptionBridge) mcpCall(w http.ResponseWriter, r *http.Request) {
 		defer context.AfterFunc(run.sideCalls(), cancel)()
 		found, hits, err := search(ctx, a.Query)
 		if err != nil {
-			writeJSON(w, 200, mcpToolResult{Content: []map[string]any{{"type": "text", "text": "search failed: " + err.Error()}}, IsError: true})
+			answered(ctx, "search failed: "+err.Error(), true)
 			return
 		}
 		run.emit(Event{Kind: KSearch, Text: a.Query, Hits: hits})
-		writeJSON(w, 200, mcpToolResult{Content: []map[string]any{{"type": "text", "text": found}}})
+		answered(ctx, found, false)
 		return
 	}
 	if ownFetch {
@@ -8307,10 +8351,10 @@ func (b *subscriptionBridge) mcpCall(w http.ResponseWriter, r *http.Request) {
 				log.Printf("claude: web_fetch refused: %v", refused)
 				msg = "web_fetch isn't available for this turn."
 			}
-			writeJSON(w, 200, mcpToolResult{Content: []map[string]any{{"type": "text", "text": msg}}, IsError: true})
+			answered(ctx, msg, true)
 			return
 		}
-		writeJSON(w, 200, mcpToolResult{Content: []map[string]any{{"type": "text", "text": got}}})
+		answered(ctx, got, false)
 		return
 	}
 	run.mu.Lock()
@@ -8467,6 +8511,9 @@ func (r *subscriptionRun) launch() error {
 		close(exited)
 		room, left := r.room, r.roomLeft
 		r.room = nil
+		if r.bridge != nil {
+			r.bridge.leaving.Delete(r)
+		}
 		r.mu.Unlock()
 		if room != nil {
 			room(left)
@@ -8698,6 +8745,9 @@ func (r *subscriptionRun) abort() <-chan struct{} {
 				claudeRoom.leave()
 			}
 			r.killed = true
+			if r.bridge != nil { // a run made in a test may have none
+				r.bridge.leaving.Store(r, nil)
+			}
 		}
 	}
 	r.mu.Unlock()
@@ -8741,6 +8791,12 @@ func (b *subscriptionBridge) abortAll() {
 	for _, run := range runs {
 		stops = append(stops, run.abort())
 	}
+	// one let go just before, as a title's is once its reply is in its
+	// session, is no longer among the runs, but may not have ended yet
+	b.leaving.Range(func(run, _ any) bool {
+		stops = append(stops, run.(*subscriptionRun).abort())
+		return true
+	})
 	for _, s := range stops {
 		<-s
 	}
@@ -9070,6 +9126,7 @@ func (s *Server) serveClaudeSubscription(w http.ResponseWriter, r *http.Request,
 		// the user lists it by (SetModelID): no wire name reaches its run
 		return s.subscription.start(ctx, req, p.OwnModelID(model), dir, owner, from)
 	}
+	r = r.WithContext(context.WithValue(r.Context(), claudeOwnModel{}, p.OwnModelID(model)))
 	return s.serveSubscriptionAs(w, r, from, "Claude Code", model, owner, body, usage, start, "", magpieSearches(r.Context(), p))
 }
 
@@ -9203,7 +9260,8 @@ var afterSubscriptionStart func()
 // serveSubscriptionAs is serveSubscription, redo the code of a turn asked
 // again as claude -p after the interactive mode's run failed with nothing
 // of the reply said (redoAsPrint): thirdPartyCode, refused as a
-// third-party app's, or unpastedCode, its message not taken there.
+// third-party app's, or unpastedCode, its message not taken there; or
+// newerCode, asked again on a newer Claude Code (redoAsNewer).
 func (s *Server) serveSubscriptionAs(w http.ResponseWriter, r *http.Request, from provider.Protocol, name, model, owner string, body []byte, usage *Usage,
 	start func(ctx context.Context, req *Request) (*subscriptionRun, <-chan Event, error), redo string, magpieSearch bool) (int, string) {
 	req, err := bridgeRequest(r, from, name, body)
@@ -9221,7 +9279,7 @@ func (s *Server) serveSubscriptionAs(w http.ResponseWriter, r *http.Request, fro
 			req.Effort = e
 		}
 	}
-	req.Model = model
+	req.Model, req.redone = model, redo != ""
 	if req.clientCache != nil {
 		req.clientCache.report = func() { cacheReportReady(w, req) }
 	}
@@ -9274,7 +9332,10 @@ func (s *Server) serveSubscriptionAs(w http.ResponseWriter, r *http.Request, fro
 		(redo == unpastedCode || countImages(req.Messages) > 0 && s.subscription.imagesUnpasted()) {
 		asUnpasted(req)
 	}
-	if name == "Claude Code" && claudeTUIOn() && !req.tuiRefused && !req.unpasted && keptByPrint(req) {
+	if name == "Claude Code" {
+		onNewerClaude(req, owner, claudeModelOf(r, model))
+	}
+	if name == "Claude Code" && claudeTUIOn() && !req.tuiRefused && !req.unpasted && !req.guardPrint && keptByPrint(req) {
 		// the classifier's marks keep more than its fresh interactive
 		// run would write again each call: claude -p keeps them
 		req.clientCache.print, req.clientCache.kept = true, true
@@ -9285,7 +9346,7 @@ func (s *Server) serveSubscriptionAs(w http.ResponseWriter, r *http.Request, fro
 		// would write it all again, as claude -p with Claude Code's own
 		// marks would. With the interactive mode on, only a stretch longer
 		// than marksPrintAt is worth -p's price
-		tui := claudeTUIOn() && !req.tuiRefused && !req.unpasted
+		tui := claudeTUIOn() && !req.tuiRefused && !req.unpasted && !req.guardPrint
 		at := ownMarksAt
 		if tui {
 			at = marksPrintAt
@@ -9388,6 +9449,9 @@ func (s *Server) serveSubscriptionAs(w http.ResponseWriter, r *http.Request, fro
 	if run != nil && run.clientMarks != (req.clientCache != nil) {
 		run, how = nil, "cache mode changed"
 	}
+	if run != nil && run.tui && req.guardPrint {
+		run, how = nil, "auto mode's check runs as claude -p"
+	}
 	if run != nil && run.lean != req.leanPrompt {
 		run, how = nil, "system prompt mode changed"
 	}
@@ -9471,6 +9535,7 @@ func (s *Server) serveSubscriptionAs(w http.ResponseWriter, r *http.Request, fro
 			run.mu.Lock()
 			run.allowed = allowedTools(req)
 			run.readClaim, _ = r.Context().Value(readClaimKey{}).(readClaim)
+			run.adds = lateMaskOf(r.Context())
 			bindFetch(run)
 			run.mu.Unlock()
 			run.adviseOn(withAdviseFor(r.Context(), r.Header), req, s.adviceRound)
@@ -9532,6 +9597,7 @@ func (s *Server) serveSubscriptionAs(w http.ResponseWriter, r *http.Request, fro
 			run.mu.Lock()
 			run.tools = tools
 			run.readClaim, _ = r.Context().Value(readClaimKey{}).(readClaim)
+			run.adds = lateMaskOf(r.Context())
 			if search.Name != "" {
 				run.search, run.searchName = s.webSearch, search.Name
 			}
@@ -9619,6 +9685,11 @@ func (s *Server) serveSubscriptionAs(w http.ResponseWriter, r *http.Request, fro
 	run.mu.Lock()
 	req.interactive = run.tui
 	run.mu.Unlock()
+	if name == "Claude Code" {
+		req.tooOld = func(t *claudeTooOld, msg string, begun bool) (bool, int, string) {
+			return t.answer(r.Context(), owner, claudeModelOf(r, model), run.claude, run.version, msg, redo, begun)
+		}
+	}
 	if req.Stream {
 		quit := make(chan struct{})
 		defer close(quit)
@@ -9628,6 +9699,9 @@ func (s *Server) serveSubscriptionAs(w http.ResponseWriter, r *http.Request, fro
 		if !gone() {
 			return // the client went first: letGo has the run
 		}
+		if ok && name == "Claude Code" {
+			noteNewerClaude(req, run, owner, claudeModelOf(r, model))
+		}
 		run.ended(req, said, stop, ok)
 	})
 	if req.interactive && thirdPartyIn(msg) {
@@ -9635,6 +9709,10 @@ func (s *Server) serveSubscriptionAs(w http.ResponseWriter, r *http.Request, fro
 	}
 	if req.interactive {
 		s.noteUnpasted(msg)
+	}
+	if code == redoAsNewer {
+		gone()
+		return s.serveSubscriptionAs(w, r, from, name, model, owner, body, usage, start, newerCode, magpieSearch)
 	}
 	if code == redoAsPrint && unpastedSaid(name, msg) {
 		gone()
@@ -9758,8 +9836,12 @@ func thirdPartyRefused(name string, req *Request, code int, msg string) string {
 		return msg + " (magpie: Anthropic counted this turn, run as claude -p, as a third-party app's and answered nothing. " +
 			"Asking again may draw from the Claude account's extra usage, so magpie doesn't ask again on its own.)"
 	}
-	log.Printf("claude: Anthropic refused an interactive-mode turn on %s as a third-party app's, its reply begun (#4503)", req.Model)
-	return msg + " (magpie: Anthropic counted this turn as a third-party app's once its reply had begun. " +
+	when := "once its reply had begun"
+	if req.redone {
+		when = "as it was asked again"
+	}
+	log.Printf("claude: Anthropic refused an interactive-mode turn on %s as a third-party app's %s (#4503)", req.Model, when)
+	return msg + " (magpie: Anthropic counted this turn as a third-party app's " + when + ". " +
 		"It ran in Claude Code's interactive mode with your agent's own system prompt, which Anthropic can refuse there. " +
 		"magpie runs this agent's next turns as claude -p, which is served such prompts: ask again.)"
 }
@@ -9801,7 +9883,7 @@ const redoAsPrint = -4503
 // doesn't pass pasting through leaves it, or a block it doesn't paste.
 // claude -p is sent the message whole.
 func redoable(r *http.Request, name string, req *Request, code int, msg string) bool {
-	return req.interactive && !req.tuiRefused && !req.unpasted && (thirdPartySaid(name, code, msg) || unpastedSaid(name, msg)) &&
+	return req.interactive && !req.redone && !req.tuiRefused && !req.unpasted && (thirdPartySaid(name, code, msg) || unpastedSaid(name, msg)) &&
 		claudeTUIOn() && r.Context().Err() == nil
 }
 
@@ -10035,7 +10117,7 @@ func (t *relayText) text() string {
 // is answered with (bridgeFailed).
 func relayFailing(w http.ResponseWriter, r *http.Request, from provider.Protocol, name string, req *Request, events <-chan Event, usage *Usage,
 	abort func(code int, msg string), begin func(), ended func(said, stop string, ok bool)) (int, string) {
-	req.toMagpie = magpieAsks(r)
+	req.startAlone = readsStartAlone(r)
 	stream := req.Stream
 	if stream {
 		// an error before any of the answer — out of quota, rate limited —
@@ -10082,6 +10164,12 @@ func relayFailing(w http.ResponseWriter, r *http.Request, from provider.Protocol
 				if redoable(r, name, req, code, msg) {
 					return redoAsPrint, msg
 				}
+				if t := head[n-1].tooOld; t != nil && req.tooOld != nil {
+					var again bool
+					if again, code, msg = req.tooOld(t, msg, false); again {
+						return redoAsNewer, msg
+					}
+				}
 				usage.add(Usage{ErrType: head[n-1].Code, RequestID: head[n-1].RequestID})
 				msg = thirdPartyRefused(name, req, code, msg)
 			}
@@ -10103,6 +10191,11 @@ func relayFailing(w http.ResponseWriter, r *http.Request, from provider.Protocol
 				}
 				return
 			case KError:
+				if ev.tooOld != nil && req.tooOld != nil {
+					_, _, ev.Text = req.tooOld(ev.tooOld, ev.Text, true)
+					// the version's fault: no account rests for it
+					noteSaidStatus(w, http.StatusBadRequest)
+				}
 				failed = ev.Text
 				// A keepalive may already have sent the 200. Carry the
 				// retryable status in the error's text as streamError does.
@@ -10177,6 +10270,12 @@ func relayFailing(w http.ResponseWriter, r *http.Request, from provider.Protocol
 		usage.add(col.res.Usage)
 		if len(col.res.Parts) == 0 && redoable(r, name, req, code, msg) {
 			return redoAsPrint, msg
+		}
+		if t := col.errTooOld; t != nil && req.tooOld != nil {
+			var again bool
+			if again, code, msg = req.tooOld(t, msg, len(col.res.Parts) > 0); again {
+				return redoAsNewer, msg
+			}
 		}
 		usage.add(Usage{ErrType: col.errCode})
 		msg = thirdPartyRefused(name, req, code, msg)

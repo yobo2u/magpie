@@ -580,6 +580,10 @@ type Member struct {
 	// the group asks once, where it was met first: a rule naming a later
 	// group in the group still has it, in that group's own order (#2361).
 	Also []Member
+	// Amounts are the amounts of the pause rules that hold for it now
+	// (Rule.After), none gone when PausedOut last looked: they are looked
+	// at again as it is asked.
+	Amounts []PauseAmount
 }
 
 // In is the member as the group's member id has it: itself, where it was
@@ -637,7 +641,7 @@ func (m Member) Groups() []string {
 // Below is the member as the group at depth (0 the group itself, 1 the
 // group in it Path[0] names, …) has it.
 func (m Member) Below(depth int) Member {
-	out := Member{ID: m.Path[depth], Path: m.Path[depth:], Via: m.Via[depth:], Redact: m.Redact, Provider: m.Provider, Model: m.Model, Effort: m.Effort, Levels: m.Levels, EffortMap: m.EffortMap, Fast: m.Fast, Ultra: m.Ultra, Account: m.Account, At: m.At}
+	out := Member{ID: m.Path[depth], Path: m.Path[depth:], Via: m.Via[depth:], Redact: m.Redact, Provider: m.Provider, Model: m.Model, Effort: m.Effort, Levels: m.Levels, EffortMap: m.EffortMap, Fast: m.Fast, Ultra: m.Ultra, Account: m.Account, At: m.At, Amounts: m.Amounts}
 	// its other places in the same group at depth
 	for _, o := range m.Also {
 		if len(o.Path) > depth && slices.Equal(o.Path[:depth], m.Path[:depth]) {
@@ -721,6 +725,10 @@ func cloneGroups(gs []Group) []Group {
 					t := *r.Time
 					t.Days = slices.Clone(t.Days)
 					r.Time = &t
+				}
+				if r.After != nil {
+					a := *r.After
+					r.After = &a
 				}
 				rs[j] = r
 			}
@@ -947,6 +955,10 @@ func (g Group) own() Group {
 			w := *r.Time
 			w.Days = slices.Clone(w.Days)
 			g.Rules[i].Time = &w
+		}
+		if r.After != nil {
+			a := *r.After
+			g.Rules[i].After = &a
 		}
 	}
 	return g
@@ -1653,6 +1665,18 @@ func MembersOf(g Group) []Member {
 	return membersIn(entries, append(all, cloneGroup(g)), cloneGroup(g))
 }
 
+// ServingMembersOf are the members of such a group that serve an API that
+// is no chat (ServesOnly), which MembersOf leaves out: a group of those
+// alone is planned by them.
+func ServingMembersOf(g Group) []Member {
+	entries := providerEntries()
+	find := entriesBy(entries)
+	all := slices.DeleteFunc(slices.Clone(sharedGroupsIn(entries)), func(x Group) bool { return x.ID == g.ID })
+	serves := func(p Provider, model string) bool { return ServesOnly(p, model, find(p.ID, model) >= 0) != "" }
+	return slices.DeleteFunc(membersFound(entries, find, append(all, cloneGroup(g)), cloneGroup(g), disabledNow(), serves),
+		func(m Member) bool { return !serves(m.Provider, m.Model) })
+}
+
 // FallbackGroup is the routing group a provider's fallback entry names
 // ("group/<id>", 01huadalang on Discord), as the gateway routes it (Live),
 // with its members ready now. ok is false for an entry naming a model,
@@ -2092,8 +2116,10 @@ func membersFound(entries []Entry, find entryOf, all []Group, g Group, off func(
 			if !ok || (unpicked(find, p, m) || unlistedInLive(find, p, m)) && (also == nil || !also(p, m)) {
 				continue // none serves it, the user unchecked it (#3911), or its live list dropped it (#10239)
 			}
-			if also == nil && makesOnlyIn(entries, find, p, m) != "" {
-				continue // an image or video model: no chat goes to it (Sun QAQ on Discord)
+			if also == nil && noChatIn(entries, find, p, m) != "" {
+				// an image or video model (Sun QAQ on Discord), or one for
+				// embeddings, rerank or audio: no chat goes to it
+				continue
 			}
 			// on one account of its own (EastonXvii on X): the same model
 			// on another account is another member, asked in its own place

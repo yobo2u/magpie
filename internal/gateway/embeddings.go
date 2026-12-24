@@ -118,8 +118,16 @@ func (s *Server) serveRetrieval(w http.ResponseWriter, r *http.Request, path, op
 	who := callerOf(r)
 	call := Call{Time: start, From: provider.Chat, Agent: who.agent, Via: who.via, Model: asked, headers: headerLogOf(r.Context())}
 	usage.Saw(agentOf(r))
-	// a model the user disabled (#1867), or a group of them all
-	if msg, off := idOff(asked); off {
+	kind := retrievalKind(operation)
+	// a model the user disabled (#1867), or a group of them all: not one
+	// whose chat models are disabled and that has a model of this API left
+	msg, off := idOff(asked)
+	if off && !provider.DisabledUnknown() {
+		if _, ms, isGroup := mediaMembers(asked, kind); isGroup && len(ms) > 0 {
+			off = false
+		}
+	}
+	if off {
 		msg = toldOff(r, asked, msg)
 		call.Status, call.Error = 403, msg
 		writeError(w, provider.Chat, 403, msg)
@@ -127,7 +135,6 @@ func (s *Server) serveRetrieval(w http.ResponseWriter, r *http.Request, path, op
 		s.record(call)
 		return
 	}
-	kind := retrievalKind(operation)
 	p, model, ok := resolveRetrievalModel(asked, kind)
 	if _, _, isGroup := mediaMembers(asked, kind); ok && !isGroup {
 		if msg, off := modelOff(p, model, asked); off {
@@ -166,10 +173,11 @@ func (s *Server) serveRetrieval(w http.ResponseWriter, r *http.Request, path, op
 	if isGroup {
 		// a model a pause rule holds for now is left out, as for a chat
 		var paused []provider.Paused
-		if ms, paused = provider.PausedOut(g.Live(), ms, ruleAgentOf(r), "", ruleClock()); len(ms) == 0 && len(paused) > 0 {
-			msg := pausedError(asked, paused)
-			call.Status, call.Error = 503, msg
-			writeError(w, provider.Chat, 503, msg)
+		if ms, paused = provider.PausedOut(g.Live(), ms, ruleAgentOf(r), "", ruleClock(), amountUsed); len(ms) == 0 && len(paused) > 0 {
+			st, msg, back := pausedRefusal(asked, paused, withKey(r.Context()), ruleClock())
+			retryAfterOn(w, back)
+			call.Status, call.Error = st, msg
+			writeError(w, provider.Chat, st, msg)
 			call.refused = true
 			s.record(call)
 			return

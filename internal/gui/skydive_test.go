@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -10,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -270,7 +272,7 @@ func TestSkydiveOnlyInItsWindow(t *testing.T) {
 			t.Errorf("%s: did %s", name, got)
 		}
 	}
-	if st := settings.Load(); !st.Skydive || st.SkydivePrefs != (settings.SkydivePrefs{}) || s.eng.done() != "" {
+	if st := settings.Load(); !st.Skydive || st.SkydivePrefs != (settings.SkydivePrefs{KnowsAll: true}) || s.eng.done() != "" {
 		t.Errorf("changed: on %v, %+v, engine told %s", st.Skydive, st.SkydivePrefs, s.eng.done())
 	}
 	// and the window itself is answered, whichever way it says its origin
@@ -357,8 +359,6 @@ func TestSkydiveSpoken(t *testing.T) {
 	}
 }
 
-// The usual shortcut steps aside for the system's own; one another app has is
-// refused with the one before still bound, and never saved.
 // The window lets the pointer through as the engine asks.
 func TestSkydiveThrough(t *testing.T) {
 	told, was := make(chan bool, 2), skydiveThrough
@@ -381,6 +381,30 @@ func TestSkydiveThrough(t *testing.T) {
 	}
 }
 
+// The window is told how loud the user is heard.
+func TestSkydiveLoud(t *testing.T) {
+	told, was := make(chan float64, 2), skydiveLoud
+	t.Cleanup(func() { skydiveLoud = was })
+	skydiveLoud = func(level float64) { told <- level }
+	s := newSky(t)
+	if err := s.desk.session().Do(skydive.Order{Do: "start", Config: &skydive.Config{}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, level := range []float64{.45, 0} {
+		s.eng.note(skydive.Note{Note: "loud", Level: level})
+		select {
+		case got := <-told:
+			if got != level {
+				t.Errorf("told %v, not %v", got, level)
+			}
+		case <-time.After(20 * time.Second):
+			t.Fatal("the window wasn't told")
+		}
+	}
+}
+
+// The usual shortcut steps aside for the system's own; one another app has is
+// refused with the one before still bound, and never saved.
 func TestSkydiveShortcut(t *testing.T) {
 	s := newSky(t)
 	held := skydiveKeyHeld
@@ -467,7 +491,7 @@ func TestSkydiveAccountChosen(t *testing.T) {
 }
 
 // Another model than ChatGPT's can work the screen: any of the user's that
-// sees images, which is typed to alone.
+// sees images.
 func TestSkydiveByModel(t *testing.T) {
 	s := newSky(t)
 	home := t.TempDir()
@@ -517,13 +541,10 @@ func TestSkydiveByModel(t *testing.T) {
 		t.Errorf("chosen: %q %+v", st.ByName, st.Prefs)
 	}
 	skydivePicturesMasked(t, s)
-	if _, err := s.ask("/api/skydive/do", `{"do":"voice","on":true}`); err != errSkydiveTyped.Error() || s.eng.runs != 0 {
-		t.Errorf("spoken to, it said %q, %d engines", err, s.eng.runs)
-	}
-	s.ok("/api/skydive/do", `{"do":"text","text":"Open Notes"}`)
-	s.orders("start composer text:Open Notes")
-	if c := s.eng.config(); c.Model != "plan/m1" || c.Voice {
-		t.Errorf("started with %+v", c)
+	s.ok("/api/skydive/do", `{"do":"voice","on":true}`)
+	s.orders("start composer")
+	if c := s.eng.config(); c.Model != "plan/m1" || !c.Voice {
+		t.Errorf("spoken to, started with %+v", c)
 	}
 }
 
@@ -620,6 +641,126 @@ func TestSkydiveWaits(t *testing.T) {
 		}
 	case <-time.After(20 * time.Second):
 		t.Fatal("still waiting")
+	}
+}
+
+// The window looks as Settings say, also while it is up: its read ends when
+// they change, and only when what it draws does.
+func TestSkydiveLooksAsSettingsSay(t *testing.T) {
+	s := newSky(t)
+	was := theSkydive
+	theSkydive = s.desk
+	t.Cleanup(func() { theSkydive = was })
+	h := Handler(nil, nil)
+	set := func(change func(*settings.Settings)) {
+		t.Helper()
+		in := settings.Load()
+		change(&in)
+		b, _ := json.Marshal(in)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("POST", "/api/settings", bytes.NewReader(b)))
+		if w.Code != http.StatusOK {
+			t.Fatalf("settings: %d %s", w.Code, w.Body)
+		}
+	}
+	st := s.ok("/api/skydive", "")
+	if st.Look == nil || st.Look.Key != lookKey(settings.Load()) {
+		t.Fatalf("it is told %+v", st.Look)
+	}
+	waits := func() chan skydiveJSON {
+		seen, got := st.View.Seq, make(chan skydiveJSON, 1)
+		go func() {
+			w := httptest.NewRecorder()
+			s.srv.ServeHTTP(w, skyRequest("GET", fmt.Sprintf("/api/skydive?seen=%d", seen), ""))
+			var out skydiveJSON
+			_ = json.Unmarshal(w.Body.Bytes(), &out)
+			got <- out
+		}()
+		return got
+	}
+	for _, c := range []struct {
+		what   string
+		change func(*settings.Settings)
+		ok     func(skydiveLook) bool
+	}{
+		{"the theme", func(s *settings.Settings) { s.Theme = "dark" }, func(l skydiveLook) bool { return l.Theme == "dark" }},
+		{"the accent", func(s *settings.Settings) { s.Accent = "#0d9488" }, func(l skydiveLook) bool { return strings.Contains(l.Key, "#0d9488") }},
+		{"the contrast", func(s *settings.Settings) { s.Contrast = settings.ContrastMore }, func(l skydiveLook) bool { return strings.HasSuffix(l.Key, settings.ContrastMore) }},
+		{"the motion", func(s *settings.Settings) { s.ReduceMotion = true }, func(l skydiveLook) bool { return l.Still }},
+		{"the language", func(s *settings.Settings) { s.Lang = "ja" }, func(l skydiveLook) bool { return l.Lang == "ja" }},
+	} {
+		got := waits()
+		set(c.change)
+		select {
+		case now := <-got:
+			if now.Look == nil || !c.ok(*now.Look) {
+				t.Errorf("%s: it is told %+v", c.what, now.Look)
+			}
+			if now.View.Seq == st.View.Seq {
+				t.Errorf("%s: nothing new is told", c.what)
+			}
+			st = now
+		case <-time.After(20 * time.Second):
+			t.Fatalf("%s: still waiting", c.what)
+		}
+	}
+	set(func(s *settings.Settings) { s.TextSize = 110 }) // nothing of the window's
+	if now := s.ok("/api/skydive", ""); now.View.Seq != st.View.Seq {
+		t.Error("woken by what it doesn't draw")
+	}
+}
+
+// Its stylesheet is its own, app.css being too long to load for it: the
+// colours are the ones the quick panel is drawn in, under the names the
+// user's accent and contrast are laid over (lookCSS), and on the element.
+func TestSkydiveWindowHasThePanelsColours(t *testing.T) {
+	read := func(name string) string {
+		b, err := os.ReadFile("assets/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	app, own := read("app.css"), read("plugins/skydive/window.css")
+	vars := func(css, sel string) map[string]string {
+		out := map[string]string{}
+		_, rest, ok := strings.Cut(css, "\n"+sel+" {")
+		if !ok {
+			if _, rest, ok = strings.Cut(css, "\n  "+sel+" {"); !ok {
+				t.Fatalf("no %q", sel)
+			}
+		}
+		body, _, _ := strings.Cut(rest, "}")
+		for _, m := range regexp.MustCompile(`(--[\w-]+):\s*([^;]+);`).FindAllStringSubmatch(body, -1) {
+			out[m[1]] = m[2]
+		}
+		return out
+	}
+	for _, sel := range []string{":root", `:root[data-theme="dark"]`, `:root:not([data-theme="light"])`,
+		`:root[data-theme="light"] body.panel`, `:root[data-theme="dark"] body.panel`,
+		`:root:not([data-theme="light"]) body.panel`, `:root:not([data-theme="dark"]) body.panel`} {
+		theirs, ours := vars(app, sel), vars(own, sel)
+		if len(ours) < 5 {
+			t.Errorf("%s sets only %v", sel, ours)
+		}
+		for k, v := range ours {
+			if theirs[k] != v {
+				t.Errorf("%s: %s is %s, and app.css's %s", sel, k, v, theirs[k])
+			}
+		}
+	}
+	if !strings.Contains(read("plugins/skydive/window.html"), `<body class="panel">`) {
+		t.Error("lookCSS tints the panel's grounds on body.panel")
+	}
+	// a colour that is none of these stays as it is whatever the user picks
+	rules := regexp.MustCompile(`(?m)^\s*(@media[^{]*\{\s*)?:root[^{]*\{[^}]*\}`).ReplaceAllString(own, "")
+	if m := regexp.MustCompile(`#[0-9a-f]{3,8}\b|rgba?\(`).FindString(rules); m != "" {
+		t.Errorf("a rule draws in %s and not in one of the theme's", m)
+	}
+	for _, m := range regexp.MustCompile(`var\((--[\w-]+)\)`).FindAllStringSubmatch(own, -1) {
+		if !strings.Contains(own, m[1]+":") {
+			t.Errorf("%s is set nowhere", m[1])
+		}
 	}
 }
 
@@ -851,5 +992,38 @@ func TestSkydiveTypedBefore(t *testing.T) {
 	s.ok("/api/skydive/forget", "{}")
 	if got := typed(); got != `{"typed":[]}` {
 		t.Errorf("forgotten: %s", got)
+	}
+}
+
+// No display chosen was the main one alone once: who had Skydive on then is
+// told that it is all of them now, until they answer or choose a display.
+// The answer changes no session, nor ends the one connected ahead.
+func TestSkydiveToldOfAllDisplays(t *testing.T) {
+	for _, c := range []struct {
+		name, ask string
+		want      settings.SkydivePrefs
+		orders    string
+	}{
+		{"answered", `{"knowsAll":true}`, settings.SkydivePrefs{KnowsAll: true}, "status"},
+		{"the main one alone", `{"display":7}`, settings.SkydivePrefs{Display: 7, KnowsAll: true}, "status end"},
+		{"something else chosen", `{"speed":"fast"}`, settings.SkydivePrefs{Speed: "fast"}, "status end"},
+		{"what it is chosen again", `{"display":0}`, settings.SkydivePrefs{}, "status"},
+	} {
+		s := newSky(t)
+		if err := settings.Save(settings.Settings{Skydive: true}); err != nil {
+			t.Fatal(err)
+		}
+		s.ok("/api/skydive/do", `{"do":"status"}`)
+		s.orders("status")
+		s.eng.note(skydive.Note{Note: "status", Displays: []skydive.Display{{ID: 7, Main: true}, {ID: 8}}, Grants: []skydive.Grant{skydive.Granted, skydive.Granted, skydive.Granted}})
+		s.until("the displays", func() bool { return len(s.ok("/api/skydive", "").View.Displays) == 2 })
+		if p := s.ok("/api/skydive", "").Prefs; p.KnowsAll {
+			t.Fatalf("%s: it knows already", c.name)
+		}
+		if p := s.ok("/api/skydive/prefs", c.ask).Prefs; *p != c.want || settings.Load().SkydivePrefs != c.want {
+			t.Errorf("%s: %+v, saved %+v", c.name, *p, settings.Load().SkydivePrefs)
+		}
+		s.orders(c.orders)
+		s.desk.close()
 	}
 }

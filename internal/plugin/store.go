@@ -185,13 +185,17 @@ var listFileMu = filelock.Mutex{Path: func() string { return listPath() + ".lock
 // gone from package.json, and the plugin can't be loaded.
 var installMu sync.Mutex
 
-// runBun runs a bun command that changes plugins/, one at a time.
+// runBun runs a bun command that changes plugins/, one at a time: from
+// Bun's cache when ctx is one of fetchFirst's.
 func runBun(ctx context.Context, bun string, args ...string) ([]byte, error) {
 	installMu.Lock()
 	defer installMu.Unlock()
 	mendPackageJSON()
 	defer mendPackageJSON()
 	mendDist(ctx, bun)
+	if ok, err := fromCache(ctx, bun, args...); ok || err != nil {
+		return nil, err
+	}
 	out, err := bunCommand(ctx, bun, Dir(), args...).CombinedOutput()
 	// a dependency no plugin is installed as that Bun couldn't install
 	// fails every command: taken out, and the command run again
@@ -1323,11 +1327,13 @@ func Called(pkg, name string) bool {
 // at the version before for another hour, its row saying the new one
 // "isn't installed" (plugins#2263, AlanOpsLab: "ConnectionClosed
 // downloading package manifest", five times in ten days). Between tries
-// installMu is free, and a ctx that ends gives the failure back.
+// installMu is free, and a ctx that ends gives the failure back. A server
+// that said nothing for silentFor, at each of Bun's own tries, isn't asked
+// again.
 func install(ctx context.Context, spec string) error {
 	err := installOnce(ctx, spec)
 	for _, wait := range installAgainAfter {
-		if err == nil || !downloadCut(err) {
+		if err == nil || !downloadCut(err) || wentSilent(err) {
 			return err
 		}
 		log.Printf("plugins: %s: a download was cut, trying again in %s: %v", spec, wait, err)
@@ -1355,17 +1361,7 @@ var installAgainAfter = []time.Duration{5 * time.Second, 20 * time.Second}
 // again. Every bun run the error carries is read: the dist branch's add,
 // after npm's, wraps them both.
 func downloadCut(err error) bool {
-	if err == nil {
-		return false
-	}
-	if bunDownloadCut.MatchString(ansi.ReplaceAllString(err.Error(), "")) {
-		return true
-	}
-	cut := false
-	walkBunRuns(err, func(re *bunRunError) {
-		cut = cut || bunDownloadCut.MatchString(ansi.ReplaceAllString(re.out, ""))
-	})
-	return cut
+	return bunSays(err, bunDownloadCut)
 }
 
 var bunDownloadCut = lazyre.New(`(?m)^\s*error: [A-Za-z][A-Za-z0-9_]* downloading (?:package manifest|tarball) `)
@@ -1373,12 +1369,15 @@ var bunDownloadCut = lazyre.New(`(?m)^\s*error: [A-Za-z][A-Za-z0-9_]* downloadin
 // installOnce is one try of install. An npm version flagged as malware,
 // or one the advisories can't be asked of now, is never installed:
 // refused before Bun runs when the version is known, and taken out again
-// when Bun picked it (afterInstall). Every install of an npm plugin comes
+// when Bun picked it (afterInstall). The one exception is a version that
+// can't be checked and comes from the community repo's dist branch, not
+// from npm (refuseMalware says why). Every install of an npm plugin comes
 // here: the Plugins page's, an update (by hand or by itself), a moved
 // subscription's, a preset's, a plugin installed again for being missing,
 // pi for a pi plugin.
 func installOnce(ctx context.Context, spec string) error {
-	if err := refuseMalware(ctx, spec); err != nil {
+	spec, vouched, err := refuseMalware(ctx, spec)
+	if err != nil {
 		return err
 	}
 	bun, err := Bun(ctx)
@@ -1386,6 +1385,23 @@ func installOnce(ctx context.Context, spec string) error {
 		return err
 	}
 	if err := os.MkdirAll(Dir(), 0o755); err != nil {
+		return err
+	}
+	// what is fetched stays in Bun's cache until it is in plugins/
+	cacheUse.RLock()
+	placed := sync.OnceFunc(cacheUse.RUnlock)
+	defer placed()
+	// the clone bun resolves a git spec through may be stale, its refs
+	// still at the first install's: fetched here so a fresh resolve (an
+	// add after a remove, a plugin installed again for being missing)
+	// names the commit the remote is at now. Best-effort: a remote that
+	// can't be reached leaves the install to what the cache has, as
+	// before (#2954)
+	_ = refreshGitCache(ctx, spec)
+	// a git plugin plugins/ has is what its spec is there, as Bun leaves
+	// it at an add; its update asks for more (reinstall)
+	f, err := fetchFirst(ctx, bun, spec, vouched, goneFrom(spec) || IsGit(spec) && Name(spec) != spec)
+	if err != nil {
 		return err
 	}
 	// the package.json made for a first plugin is made under the lock
@@ -1404,16 +1420,14 @@ func installOnce(ctx context.Context, spec string) error {
 	defer installMu.Unlock()
 	mendPackageJSON()
 	defer mendPackageJSON()
-	// the clone bun resolves a git spec through may be stale, its refs
-	// still at the first install's: fetched here so a fresh resolve (an
-	// add after a remove, a plugin installed again for being missing)
-	// names the commit the remote is at now. Best-effort: a remote that
-	// can't be reached leaves the install to what the cache has, as
-	// before (#2954)
-	_ = refreshGitCache(ctx, spec)
 	mendDist(ctx, bun)
 	before := depsNow()
-	err = bunAdd(ctx, bun, spec)
+	if vouched != nil {
+		return addVouched(f.ctx, bun, spec, *vouched, before, placed)
+	}
+	if err = f.npm; err == nil {
+		err = bunAdd(f.ctx, bun, spec)
+	}
 	// npm's newest is asked of npm's own registry beside npmmirror
 	// (fetchLatest), which may not have copied it yet: bun, installing
 	// from the mirror with 「国内镜像」, then finds no such version, and the
@@ -1434,7 +1448,7 @@ func installOnce(ctx context.Context, spec string) error {
 		want = ""
 	}
 	if name, version, ok := distWanted(spec); ok && err != nil && !minAge.MatchString(err.Error()) && !errors.As(err, &ue) {
-		v, derr := installDist(ctx, bun, name, version)
+		v, derr := f.addDist(ctx, bun, name, version)
 		if v != "" {
 			want = v
 		}
@@ -1463,6 +1477,28 @@ func installOnce(ctx context.Context, spec string) error {
 		return err
 	}
 	pruneDist()
+	placed()
+	pruneInstallCache()
+	return nil
+}
+
+// addVouched installs the community repo's own tarball for spec, whose
+// npm copy the advisories couldn't be asked about, or npm doesn't give
+// (refuseMalware): npm's is never added, and there is nothing to check
+// after (the tarball's bytes are the ones the dist branch names, and Bun's
+// copy is checked against them).
+// installMu held.
+func addVouched(ctx context.Context, bun, spec string, t distTarball, before depsState, placed func()) error {
+	if err := t.add(ctx, bun); err != nil {
+		err = fmt.Errorf("from the community repo's dist branch: %w", err)
+		if errors.Is(err, errDistPartial) || !othersFailed(err, spec, t.version) {
+			before.undo()
+			return err
+		}
+		log.Printf("plugins: %s installed; Bun couldn't install %s: %v", spec, strings.Join(failedOf(err), ", "), err)
+	}
+	pruneDist()
+	placed()
 	pruneInstallCache()
 	return nil
 }
@@ -1496,8 +1532,18 @@ func mirrorBehind(err error) bool {
 		Registry().From == FromChina
 }
 
+// bunAddOnce is one bun add in plugins/, from Bun's cache when ctx is one
+// of fetchFirst's.
 func bunAddOnce(ctx context.Context, bun, spec string) error {
-	out, err := bunCommand(ctx, bun, Dir(), "add", "--ignore-scripts", spec).CombinedOutput()
+	if ok, err := fromCache(ctx, bun, "add", "--ignore-scripts", spec); ok || err != nil {
+		return err
+	}
+	return bunAddIn(ctx, bun, Dir(), spec)
+}
+
+// bunAddIn is a bun add of spec in the folder dir, its scripts left unrun.
+func bunAddIn(ctx context.Context, bun, dir, spec string) error {
+	out, err := bunCommand(ctx, bun, dir, "add", "--ignore-scripts", spec).CombinedOutput()
 	if err != nil {
 		if hint := missingLibs(string(out)); hint != "" {
 			return fmt.Errorf("bun add %s: %s: %w", spec, hint, err)
@@ -1681,8 +1727,16 @@ func reinstall(ctx context.Context, spec string) error {
 		return err
 	}
 	was := GitCommit(spec)
-	out, err := runBun(ctx, bun, "update", "--ignore-scripts", name)
+	f, err := fetchFirst(ctx, bun, spec, nil, goneFrom(spec))
 	if err != nil {
+		return err
+	}
+	out, err := runBun(f.ctx, bun, "update", "--ignore-scripts", name)
+	if err != nil {
+		var re *bunRunError
+		if errors.As(err, &re) {
+			return err // the fetch's (wanted.only)
+		}
 		if hint := missingLibs(string(out)); hint != "" {
 			return fmt.Errorf("bun update %s: %s: %w", name, hint, err)
 		}

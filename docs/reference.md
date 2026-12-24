@@ -2811,7 +2811,8 @@ each of these groups ordered by the share used.
   cost the same keep their order, and one with no known price goes after
   every priced one. For a schedule of your own instead, a rule with a
   time window sends a member first at its hours, and a Pause rule leaves
-  one out at its hours. The Routing page says why the first went first:
+  one out at its hours, or only once it has used so many tokens in them
+  (`after=100m`). The Routing page says why the first went first:
   "costs least on Ollama now — $0.150 in, $0.600 out a million tokens".
 - **Free quota by expiry** (routing groups only): the accounts on a free
   plan, or whose model costs nothing there, go first, the one whose free
@@ -5197,7 +5198,7 @@ magpie use work                 # switch back
 magpie profiles
 magpie rm work
 
-magpie sync                     # refresh the models.dev catalog and every live model list; one that isn't read is named with why, and stays as it was
+magpie sync                     # refresh the models.dev catalog and every live model list; one that isn't read is named with why, and stays as it was; a provider's keys that weren't read are counted
 
 magpie settings                 # every setting the window's Settings saves, its value and default (--json too)
 magpie settings get usageAlert

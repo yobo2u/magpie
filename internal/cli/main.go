@@ -431,6 +431,8 @@ var startUp = func() {
 	if _, err := pluginrt.Settle(); err != nil {
 		fmt.Fprintf(os.Stderr, "magpie: plugins.yml: %v\n", err)
 	}
+	// the folder is there now: no other account may open it
+	appdir.KeepPrivate()
 	if _, err := pluginrt.Refresh(); err != nil {
 		fmt.Fprintf(os.Stderr, "magpie: plugins.yml: %v\n", err)
 	}
@@ -719,6 +721,9 @@ func run(args []string) error {
 	// a Claude Code or Claude Desktop whose user turned its tool search
 	// off is given the router's tools on demand (#7349)
 	gateway.HubSearchOff = agent.HubSearchOff
+	// and an OpenCode 2, whose code mode searches its MCP tools, every
+	// tool whole (#6200)
+	gateway.HubFindsFrom = agent.HubFindsFrom
 	// what magpie writes into an agent's TOML, YAML or dotenv config says
 	// so in a comment, for whoever reads it once magpie is gone
 	agent.MarkWritten()

@@ -419,6 +419,13 @@ type profileLibraryJSON struct {
 	Instructions bool `json:"instructions"` // some agent gets them
 }
 
+// partlyRead is a provider whose list was read with some of its keys only.
+type partlyRead struct {
+	Name   string `json:"name"`
+	Unread int    `json:"unread"` // of Keys
+	Keys   int    `json:"keys"`
+}
+
 type stateJSON struct {
 	Agents   []agentJSON   `json:"agents"`
 	Clients  []clientJSON  `json:"clients"` // who a request may come from, by id
@@ -1279,13 +1286,14 @@ func settingsState() settingsJSON {
 	shownRefs(s.Settings, s.MaskRouteModels)
 	searchState(&s)
 	s.ImageGenAuto, s.ImageGenModels, s.ImageGenMissing = gateway.AutoDrawer(), []modelRef{}, gateway.DrawerMissing()
-	drawersByProvider := map[string]map[string]bool{}
+	drawersByProvider, disabled := map[string]map[string]bool{}, provider.DisabledPattern()
 	for _, p := range provider.All() {
 		if !p.On() || p.DecideOnly() {
 			continue
 		}
 		// those unticked in its editor left out, but the one picked here
-		// (321sssrt on X): a hidden pick still draws, and shows as picked
+		// (321sssrt on X): a hidden pick still draws, and shows as picked.
+		// One the user disabled isn't offered either
 		ds := gateway.Drawers(p)
 		if len(ds) > 0 {
 			set := make(map[string]bool, len(ds))
@@ -1295,7 +1303,7 @@ func settingsState() settingsJSON {
 			drawersByProvider[p.ID] = set
 		}
 		for _, m := range catalog.NewestFirst(ds) {
-			if p.DrawerHidden(m.ID) && gateway.ListedDrawer(s.ImageGen) != p.ID+"/"+m.ID {
+			if (p.DrawerHidden(m.ID) || disabled(p.ID, m.ID) != "") && gateway.ListedDrawer(s.ImageGen) != p.ID+"/"+m.ID {
 				continue
 			}
 			name := m.Name
@@ -1338,9 +1346,10 @@ func settingsState() settingsJSON {
 		if !p.On() || p.DecideOnly() {
 			continue
 		}
-		// one unticked in its editor is left out, but the one picked here
+		// one unticked in its editor or disabled is left out, but the one
+		// picked here
 		for _, m := range catalog.NewestFirst(gateway.Videomakers(p)) {
-			if p.VideomakerHidden(m.ID) && s.VideoGen != p.ID+"/"+m.ID {
+			if (p.VideomakerHidden(m.ID) || disabled(p.ID, m.ID) != "") && s.VideoGen != p.ID+"/"+m.ID {
 				continue
 			}
 			s.VideoGenModels = append(s.VideoGenModels, modelRef{ID: p.ID + "/" + m.ID, Name: cmp.Or(m.Name, m.ID), Provider: p.ID, PName: p.Name, Icon: p.Icon})
@@ -2257,8 +2266,12 @@ func Handler(w Windows, gw *gateway.Server) http.Handler {
 	mux.HandleFunc("POST /api/sync", func(rw http.ResponseWriter, r *http.Request) {
 		lists, err := provider.RefreshAll(r.Context())
 		var unread []string
+		var partly []partlyRead
 		for _, l := range lists {
-			if l.Err != nil {
+			if l.Unread > 0 {
+				log.Printf("refresh: %s: %d of %d keys not read: %v", l.ID, l.Unread, l.Keys, l.Err)
+				partly = append(partly, partlyRead{l.Name, l.Unread, l.Keys})
+			} else if l.Err != nil {
 				log.Printf("refresh: %s: %v", l.ID, l.Err)
 				unread = append(unread, l.Name)
 			}
@@ -2276,7 +2289,9 @@ func Handler(w Windows, gw *gateway.Server) http.Handler {
 			// Unread names what wasn't read: a provider keeps the list it
 			// had, and models.dev's catalog stays the last one
 			Unread []string `json:"unread,omitempty"`
-		}{state(), unread})
+			// Partly names the providers of which some keys weren't
+			Partly []partlyRead `json:"partly,omitempty"`
+		}{state(), unread, partly})
 	})
 	providerRoutes(mux, w)
 	providerGroupRoutes(mux)
@@ -2330,6 +2345,7 @@ func Handler(w Windows, gw *gateway.Server) http.Handler {
 		if onFonts != nil && (!sameFont(in.UIFont, cur.UIFont) || !sameFont(in.CodeFont, cur.CodeFont) || in.FallbackFont != cur.FallbackFont) {
 			onFonts()
 		}
+		theSkydive.looked(in, cur)
 		if (in.Dock != cur.Dock || in.DockWindow != cur.DockWindow || in.DockNever != cur.DockNever) && onDock != nil {
 			onDock(in)
 		}
@@ -5185,6 +5201,23 @@ func fail(rw http.ResponseWriter, err error) {
 	var unchecked *plugin.AdvisoryUnknownError
 	if errors.As(err, &unchecked) {
 		out["code"], out["said"], out["name"], out["v"] = "advisory_unknown", advisoryUnknownSaid, unchecked.Package, unchecked.Version
+		// which source didn't answer and the way it was asked: "npm or
+		// GitHub can be reached" alone left a reader whose network works
+		// with nothing to go by (gstory on Discord)
+		out["detail"] = redactProxyErr(unchecked.Err.Error())
+		// the same in parts, for the page to say in the reader's language
+		if rs := unchecked.Reasons(); len(rs) > 0 {
+			b, _ := json.Marshal(rs)
+			out["reasons"] = string(b)
+		}
+	}
+	// npm didn't say what the plugin's newest version is, nor the community
+	// repo in its place
+	var newest *plugin.NewestUnknownError
+	if errors.As(err, &newest) {
+		out["code"], out["said"], out["name"] = "npm_unreached", npmUnreachedSaid, newest.Package
+		out["detail"] = redactProxyErr(newest.Err.Error())
+		out["error"] = redactProxyErr(out["error"])
 	}
 	var unavailable *agent.RuntimeUnavailableError
 	if errors.As(err, &unavailable) {
@@ -5511,11 +5544,16 @@ const (
 
 // malwareSaid and advisoryUnknownSaid are what the page says for a plugin
 // version refused as malware and for one the advisories couldn't be read
-// for: i18n.js keys, with {name} and {v} from the reply
+// for: i18n.js keys, with {name}, {v} and {detail} from the reply
 const (
 	malwareSaid         = "{name} v{v} is flagged as malware, so magpie won't install it or switch it on. Treat a computer that installed or ran it as compromised: change its keys and passwords from another computer"
-	advisoryUnknownSaid = "Couldn't check {name} v{v} against the malware advisories, so it wasn't installed. Try again when npm or GitHub can be reached"
+	advisoryUnknownSaid = "Couldn't check {name} v{v} against the malware advisories, so it wasn't installed. Try again when npm or GitHub can be reached ({detail})"
 )
+
+// npmUnreachedSaid is what the page says for a plugin not installed
+// because npm didn't answer: an i18n.js key, a failed move's too
+// (provider.installFailed)
+const npmUnreachedSaid = "magpie couldn't reach npm to install the plugin. Check the network or proxy, then try again."
 
 // sizeName is n bytes as a limit is said: 64 KiB, 1 MiB.
 func sizeName(n int64) string {

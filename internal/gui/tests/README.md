@@ -762,6 +762,16 @@ node --test internal/gui/tests/model-unserved.test.cjs
 rows. At 601, the default 660 and 960 pixels, controls remain aligned beside
 the names. English and Chinese, Chromium and WebKit.
 
+`agent-omp-old.test.cjs` checks omp's row when an older omp on the same
+computer keeps Max or native compaction off magpie's models (TomXPRIME on
+#11351 and #11363): the row names what is off and that omp's version, as
+"another omp" when it isn't the one whose version the row shows, its tip
+which omp it is and how it comes back, and it says nothing when nothing is
+off. In every language at 980px, and whole from 700px down to 360px, clear of
+the row's other controls, as a phone has no tip. Chromium and WebKit;
+`BROWSER` narrows a run, and `ARTIFACT_DIR` keeps screenshots in English,
+Chinese and German, light and dark.
+
 `signin-callback.test.cjs` checks a sign-in's pasted callback (the field a
 sign-in with pasteCallback shows) in a narrow Chinese
 dark window: invalid input remains editable, retry reaches the callback route,
@@ -2119,8 +2129,11 @@ listings asks whether to translate them with the model the route names, the
 descriptions stay as written and nothing is saved until an answer; Translate
 saves `translateOK` and the descriptions are translated, Keep as written saves
 Off and nothing is. In English nothing is asked. Nothing runs over; in Chromium
-and WebKit at 1100 and 420 wide, in every language. `MAGPIE_ASSETS` points it
-at another assets folder, to see it red on the old code.
+and WebKit at 1100 and 420 wide, in every language. Off picked in Settings
+shows what was translated as written at once, an answer on its way included,
+and Automatic translates it, also when the page was opened under Off (zh).
+`MAGPIE_ASSETS` points it at another assets folder, to see it red on the old
+code.
 
 `skill-abouts.test.cjs` (GoldenLoaf12h on X) opens the Library's skills with
 the market's translation already answered yes: a question of their own is over
@@ -2625,6 +2638,13 @@ app does: the network blocked this IP, or ZCode checks something new; use a
 GLM Coding Plan or another provider in the group) is on its own line in English and Chinese;
 another 405 gets none, and picking the request leaves the page where it is.
 Chromium and WebKit, API faked.
+
+`routing-xai-refused.test.cjs` opens a request two Grok accounts refused
+(IAn2018cs on X). The account xAI refused three times in a row says how long
+it rests, the one xAI suspended says it is disabled, with magpie's hint on
+its own line in the page's language, and the account left out for refusing
+the conversation says so. Chromium and WebKit, six languages, at 1100 and
+420 px, API faked.
 
 `routing-shape.test.cjs` opens a group request whose first member answered
 422 because its API couldn't read the request (#350: SuperGrok and Codex's
@@ -3915,13 +3935,30 @@ comes onto it, and comes to rest after (no `.nav-play`, no part moved, a
 part shown only in play hidden, a drawn line whole); moving about inside a
 row plays it once, coming back plays it again; Agents is a bot, not a
 prompt. With the system's reduced motion, and with Settings' Reduce motion
-turned on before the motion loads and after, nothing plays. Every language,
+turned on before the motion loads and after, nothing plays. At rest the
+Library is a book closed along its spine, its pages turning from there, the
+< > of Artifacts are open and keep off the window's frame as they part, and
+a Sessions bubble's left edge runs into its tail in one line, wherever each
+is drawn (the sidebar, Usage's Sessions row, the Library's part bars;
+kolapapa2021 on X). Every language,
 Chromium and WebKit; `MAGPIE_ASSETS` selects older assets to see it fail,
 `BROWSER` and `LANGS` narrow a run.
 
 ```sh
 node --test internal/gui/tests/nav-motion.test.cjs
 ```
+
+## A link out opens something
+
+A box with an arrow leaving its upper right corner says "opens somewhere
+else". m0eaki on X took the button that keeps a skill out of the skill
+router for a link to the skill's page, as it was drawn that way.
+`linkglyph.cjs` tells that drawing by its shape, however its path is
+written. `skill-router.test.cjs` holds the button to another drawing, a
+different one on than off, `group-share.test.cjs` a routing group's Share…,
+and `usage-count-client.test.cjs` Usage's Count … on its own. A new control
+that opens nothing asks `linkglyph.cjs` too. `MAGPIE_ASSETS` selects older
+assets to see each fail.
 
 ## Boxes read in one step
 
@@ -3950,6 +3987,43 @@ hasn't.
 
 ```sh
 node --test internal/gui/tests/nav-timeout.test.cjs
+```
+
+## A read asked as the page goes isn't a page error
+
+From when a page's next document is asked for (a reload, a `goto`, a link)
+until it comes, WebKit refuses each read the page still asks for and calls it
+a page error, "… due to access control checks.", even when the page catches
+it. A test with a plain `page.on("pageerror", …)` went red the first time a
+busy machine left a read to ask then, some 40 files one at a time (#9680).
+
+So `require("playwright")` in this folder loads `playwright.cjs`: this
+folder's `package.json` has that name, and Node looks there before
+`NODE_PATH`. It is the Playwright installed, except that a WebKit page
+doesn't report those reads (`page-going.cjs`). A test file needs nothing for
+it, run alone or with the rest. A read that fails on a page that stays is
+still a page error, whatever its words. For another file of the installed
+Playwright's, ask `require("./playwright.cjs").installed("playwright/…")`.
+
+`page-going.test.cjs` checks which errors are left out, with no browser, and
+`page-going-browser.test.cjs` asks Chromium and WebKit.
+
+```sh
+node --test internal/gui/tests/page-going.test.cjs internal/gui/tests/page-going-browser.test.cjs
+```
+
+## A page error no one listens for
+
+A test that forgot its `page.on("pageerror", …)` stayed green while its page
+threw. In Chromium and WebKit, `playwright.cjs` now throws an error no one
+listens for from the test's own process (`page-unheard.cjs`), and Node's
+runner fails the running test with it. A test that listens, on the page or for
+its context's `weberror`, judges its errors itself. The blank page a context's
+init scripts run on before the test gets its page is left out: localStorage
+refuses them there.
+
+```sh
+node --test internal/gui/tests/page-unheard.test.cjs
 ```
 
 ## Logos that show on both grounds

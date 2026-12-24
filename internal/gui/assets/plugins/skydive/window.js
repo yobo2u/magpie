@@ -1,18 +1,21 @@
-// Skydive's own window: what the user types or says goes to ChatGPT, or what
-// they type to another model of theirs, which works on this Mac's screen, and
-// a line under it says how that goes. The
-// session is magpie's (internal/skydive), told here by /api/skydive; the
-// window is internal/gui/skydive_darwin.go's.
+// Skydive's own window: what the user types or says goes to ChatGPT, or to
+// another model of theirs, which works on this Mac's screen, and a line
+// under it says how that goes. The session is magpie's (internal/skydive),
+// told here by /api/skydive; the window is internal/gui/skydive_darwin.go's.
 (() => {
   const $ = (id) => document.getElementById(id);
   const text = $("text");
 
   // the language as i18n.js picks it
-  const sys = (navigator.language || "").toLowerCase();
-  const asked = new URLSearchParams(location.search).get("locale") || window.bootPrefs?.lang || "system";
-  const lang = asked !== "system" ? asked : /^zh-(tw|hk|mo|hant)\b/.test(sys) ? "zh-TW" : /^(zh|ja|de|ko)/.test(sys) ? sys.slice(0, 2) : "en";
-  document.documentElement.lang = { zh: "zh-CN", ja: "ja-JP", de: "de-DE", ko: "ko-KR" }[lang] || lang;
-  const words = window.magpie.words[lang] || {};
+  const query = new URLSearchParams(location.search);
+  let words = {};
+  function speak(set) {
+    const sys = (navigator.language || "").toLowerCase(), asked = query.get("locale") || set || "system";
+    const lang = asked !== "system" ? asked : /^zh-(tw|hk|mo|hant)\b/.test(sys) ? "zh-TW" : /^(zh|ja|de|ko)/.test(sys) ? sys.slice(0, 2) : "en";
+    document.documentElement.lang = { zh: "zh-CN", ja: "ja-JP", de: "de-DE", ko: "ko-KR" }[lang] || lang;
+    words = window.magpie.words[lang] || {};
+  }
+  speak(window.bootPrefs?.lang);
   const t = (s, vars = {}) => (words[s] ?? s).replace(/\{(\w+)\}/g, (all, k) => vars[k] ?? all);
   if (window.bootPrefs?.reduceMotion) window.holdStill?.(true);
   import("/wails/runtime.js").catch(() => null); // it drags the window
@@ -35,10 +38,13 @@
 
   // ask has the app do something and draws what came of it. Words half
   // written keep the keyboard here; else it goes back to the app in front.
-  async function ask(what, more) {
+  function ask(what, more) {
     if (what !== "status") fault = null; // that one is asked by itself, every few seconds
+    return post("/api/skydive/do", { do: what, stay: !!text.value.trim(), ...more });
+  }
+  async function post(path, body) {
     try {
-      take(await call("/api/skydive/do", { do: what, stay: !!text.value.trim(), ...more }));
+      take(await call(path, body));
       return true;
     } catch (e) {
       fault = String(e.message);
@@ -53,6 +59,7 @@
     if (v.state === "reviewing") until = performance.now() + (v.reviewMs || 0);
     if (v.checked !== was.checked || v.checking !== was.checking) blocked = !v.checking && v.checked === "blocked";
     now = s;
+    if (s.look) dress(s.look);
     if (v.state === "ready" || v.state === "working") sent = [];
     if (v.state === "ended" && began && sent.length) { // it never began: they are the user's again
       if (v.error || v.reason) text.value = [...sent, text.value].filter(Boolean).join("\n");
@@ -60,6 +67,34 @@
       grow();
     }
     draw();
+  }
+
+  // dress has the window look as Settings say now: it is kept while magpie
+  // runs, so what boot.js gave it may be old. The accent and the contrast
+  // are magpie's own stylesheet, as the other windows' (appearance.js).
+  let worn = { theme: window.bootPrefs?.theme, key: window.bootPrefs?.look, still: !!window.bootPrefs?.reduceMotion, lang: window.bootPrefs?.lang };
+  function dress(look) {
+    const was = worn, root = document.documentElement;
+    worn = look;
+    if (look.theme !== was.theme && !query.get("theme")) {
+      if (look.theme && look.theme !== "system") root.dataset.theme = look.theme;
+      else delete root.dataset.theme;
+    }
+    if (look.still !== was.still) window.holdStill?.(look.still);
+    if (look.lang !== was.lang) { speak(look.lang); drawn = ""; }
+    window.desktopFonts?.apply(look);
+    if (look.key !== was.key) paint();
+  }
+  let paints = 0;
+  async function paint() {
+    const n = ++paints;
+    try {
+      const { css } = await call("/api/appearance/css");
+      if (n !== paints) return;
+      let e = $("lookCSS");
+      if (!e) document.head.append(e = Object.assign(document.createElement("style"), { id: "lookCSS" }));
+      e.textContent = css || "";
+    } catch { worn = { ...worn, key: null }; } // asked again with the next state
   }
 
   async function follow() {
@@ -74,11 +109,14 @@
     }
   }
 
-  // other is the model chosen in ChatGPT's place, "" for ChatGPT: it is typed
-  // to alone, and what it says when it is done is the line's.
+  // other is the model chosen in ChatGPT's place, "" for ChatGPT: what it says
+  // when it is done is the line's.
   const other = () => (now?.prefs?.by ? now.byName || now.prefs.by : "");
   const live = () => !["idle", "ended", "", undefined].includes(now?.view?.state);
   const lacks = () => [0, 1].filter((i) => now?.view?.grants && now.view.grants[i] !== 1);
+  // untold: Skydive was on when no display chosen was the main one alone,
+  // and the user hasn't been told that it is all of them now.
+  const untold = () => !!now?.on && !!now.prefs && !now.prefs.display && !now.prefs.knowsAll;
 
   // ended is why there is no session any more, for one the user didn't end.
   function ended(v) {
@@ -116,6 +154,8 @@
     if (blocked && live()) return ["bad", v.checkedSaid ? t("ChatGPT's safety check stopped this: {why}", { why: v.checkedSaid }) : t("ChatGPT's safety check stopped this")];
     if (v.trouble && live()) {
       if (v.trouble === "microphone" || v.troubleSaid === "microphone") return ["bad", t("The microphone can't be used")];
+      // another model is given the user's words, which a third writes down
+      if (v.trouble === "unheard") return ["bad", v.troubleSaid ? t("What you said wasn't understood: {why}", { why: v.troubleSaid.replace(/^HTTP \d+: /, "") }) : t("None of your models turns speech into text, so type it here")];
       return ["bad", v.troubleSaid || v.trouble];
     }
     switch (v.state) {
@@ -126,9 +166,11 @@
         if (v.reason === "usage") return ["wait", t("Half of your allowance is used. Keep going?")];
         if (v.reason === "stopped") return ["wait", t("Stopped. What should it do instead?")];
         return ["wait", t("Skydive is paused")];
-      case "ready":
-        if (v.voice) return v.muted ? ["", t("Your voice is muted")] : ["hear", t("Listening to you…")];
-        return ["good", (other() && v.label) || t("Ready for the next task")];
+      case "ready": {
+        const said = other() && v.label;
+        if (v.voice) return v.muted ? ["", said || t("Your voice is muted")] : ["hear", said || t("Listening to you…")];
+        return ["good", said || t("Ready for the next task")];
+      }
       case "ended": return ended(v) ? ["bad", ended(v)] : null;
     }
     return null;
@@ -149,13 +191,12 @@
   function draw() {
     const v = now?.view || {}, on = live(), busy = BUSY.includes(v.state), typed = !!text.value.trim();
     const mic = $("mic"), go = $("go"), model = other();
-    mic.hidden = !!model;
     mic.className = "ic" + (on && v.voice ? (v.muted ? " off" : " on") : "");
     name(mic, !on || !v.voice ? t("Talk to Skydive") + " (⌘D)" : v.muted ? t("Let Skydive hear you") : t("Mute your voice"));
     go.className = "ic go" + (busy && !typed ? " stop" : "");
     go.disabled = !busy && !typed;
     name(go, busy && !typed ? t("Stop this task") + " (esc esc)" : t("Give it to Skydive") + " (⏎)");
-    text.placeholder = on && v.voice && !v.muted ? t("Say it, or type here") : busy ? t("Add to the task") : model ? t("What should {model} do on this Mac?", { model }) : t("What should ChatGPT do on this Mac?");
+    text.placeholder = on && v.voice && !v.muted ? t("Say it, or type here") : busy ? t("Add to the task") : model ? t("What should {model} do?", { model }) : t("What should ChatGPT do on this Mac?");
     text.setAttribute("aria-label", text.placeholder);
 
     const l = line(v), review = v.state === "reviewing", paused = v.state === "paused";
@@ -175,8 +216,28 @@
     $("used").title = t("{n}% of this account's allowance is used", { n: used });
     $("used").classList.toggle("much", used >= 40);
     $("end").hidden = !on || busy;
+    put($("no"), t("Don't do it"));
+    put($("wipe"), t("Wipe its drawings"));
+    put($("end"), t("End the session"));
+    name($("set"), t("Skydive's settings"));
+    name($("away"), t("Put this window away"));
     needs();
+    tell();
     tick();
+  }
+
+  // tell says so where there is more than one, until it is answered.
+  const main = () => (now?.view?.displays || []).find((d) => d.main);
+  function tell() {
+    $("tell").hidden = !untold() || !main() || now.view.displays.length < 2 || !!lacks().length;
+    put($("tell").firstElementChild, t("Skydive now sees all your displays, not just the main one"));
+    put($("one"), t("Main display only"));
+    put($("all"), t("All displays"));
+  }
+  function told(patch) {
+    fault = null;
+    text.focus();
+    return post("/api/skydive/prefs", patch);
   }
 
   // tick counts down to a reviewed action.
@@ -217,7 +278,7 @@
       }
       // macOS asks once; after a no, it is given in System Settings
       const b = document.createElement("button"), again = tried.has(r.i) || r.i === 2;
-      b.className = "act main";
+      b.className = "act";
       b.textContent = again ? t("Open System Settings to allow") : t("Let macOS ask");
       b.onclick = () => { tried.add(r.i); ask(again ? "pane" : "ask", { which: r.i, stay: true }); };
       row.append(b);
@@ -268,7 +329,6 @@
   }
 
   const talk = () => {
-    if (other()) return;
     const v = now?.view || {}, on = !live() || !v.voice || v.muted || v.state === "paused";
     return ask("voice", on ? { on } : { on, stay: true }); // back to typing, the keyboard stays
   };
@@ -339,16 +399,15 @@
   $("end").onclick = () => ask("end");
   $("set").onclick = () => ask("page");
   $("away").onclick = () => ask("hide");
-  put($("no"), t("Don't do it"));
-  put($("wipe"), t("Wipe its drawings"));
-  put($("end"), t("End the session"));
-  name($("set"), t("Skydive's settings"));
-  name($("away"), t("Put this window away"));
-
+  $("one").onclick = () => told({ display: main().id });
+  $("all").onclick = () => told({ knowsAll: true });
+  // how loud the user is heard, 0 to 1, told while the window shows
+  window.skydiveLoud = (level) => $("mic").style.setProperty("--loud", level);
   // the window says when it is shown
   window.skydiveShown = () => {
+    window.skydiveLoud(0); // as it was when the window was put away
     text.focus();
-    if (!live() && (!now?.view?.grants || lacks().length)) ask("status", { stay: true });
+    if (!live() && (!now?.view?.grants || lacks().length || untold())) ask("status", { stay: true });
   };
 
   let tall = 0;
