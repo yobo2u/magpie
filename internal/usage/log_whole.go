@@ -2,6 +2,7 @@ package usage
 
 import (
 	"errors"
+	"fmt"
 	"log"
 	"os"
 	"slices"
@@ -16,15 +17,6 @@ import (
 // pages show what could be read; a cap asks for the log whole, or is told
 // that it can't be read and which file of it (LogFault). An archived part
 // that has no call of the cap's period doesn't matter to it (log_since.go).
-
-const (
-	// logFaultRest is how long a log that couldn't be read isn't tried
-	// again, at least: every request for a key with a cap asks.
-	logFaultRest = 5 * time.Second
-	// and at most, for a long log whose reading takes a while before it
-	// breaks off, and one that is broken for good
-	logFaultRestMost = 5 * time.Minute
-)
 
 // logRetryWait is how long after the log couldn't be read it is read once
 // more: another program (a backup, a virus scanner) holds a file for less.
@@ -50,15 +42,6 @@ func (f *LogFault) stands(was os.FileInfo, until time.Time) bool {
 	// put right meanwhile: whoever did it needn't wait
 	now, _ := statLogFile(f.File)
 	return now == nil && was == nil || sameLogInfo(now, was)
-}
-
-// rest is how long f stands, after a read of took: what is wrong in the
-// file itself lasts until the file changes.
-func (f *LogFault) rest(took time.Duration) time.Duration {
-	if f.lasting() {
-		return logFaultRestMost
-	}
-	return min(max(logFaultRest, 20*took), logFaultRestMost)
 }
 
 // logFaultNow is the fault that stands, nil when the log is to be read.
@@ -162,6 +145,24 @@ func VisitWhole(since time.Time, fn func(Record)) *LogFault {
 		visitBlocks(s.blocks, since, fn)
 	}
 	return f
+}
+
+// Missing is LogUnread as a command says it, nil when the log could be read.
+func Missing() error {
+	if f := LogUnread(); f != nil {
+		return fmt.Errorf("%w; calls may be missing", f)
+	}
+	return nil
+}
+
+// NotCounted is why a sum of calls isn't a figure to show, nil when it is:
+// there are none in it and the log couldn't be read (Missing), which isn't
+// no use. A sum with calls is what could be read, and is shown.
+func NotCounted(calls int) error {
+	if calls > 0 {
+		return nil
+	}
+	return Missing()
 }
 
 // visitWhole is VisitFrom of a log whose calls from since on can all be

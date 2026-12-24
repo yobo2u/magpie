@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log"
 	"maps"
 	"net/http"
 	"net/url"
@@ -40,6 +41,7 @@ import (
 	"github.com/yetone/magpie/internal/claudecode"
 	"github.com/yetone/magpie/internal/codexcat"
 	"github.com/yetone/magpie/internal/desktopiso"
+	"github.com/yetone/magpie/internal/edit"
 	"github.com/yetone/magpie/internal/filememo"
 	"github.com/yetone/magpie/internal/fonts"
 	"github.com/yetone/magpie/internal/fx"
@@ -718,6 +720,9 @@ type settingsJSON struct {
 	// can go to
 	TranslateAuto    string `json:"translateAuto,omitempty"`
 	TranslateMissing string `json:"translateMissing,omitempty"`
+	// where the installed skills' descriptions would go to be translated,
+	// and the user's answer about that provider
+	TranslateSkillsTo skillsState `json:"translateSkillsTo"`
 	// the GroupDraft picked that magpie can't find any more: a group is
 	// drafted with Automatic's model in its place (draftModel), and the
 	// row says so
@@ -1268,6 +1273,7 @@ func settingsState() settingsJSON {
 	shownRefs(s.Settings, s.TitleModels)
 	s.TranslateAuto, _ = translateAutoWith(s.VisionAuto)
 	s.TranslateMissing = translateMissing(s.Translate)
+	s.TranslateSkillsTo = skillsStateOf(s.Settings, s.TranslateAuto)
 	s.GroupDraftMissing = translateMissing(s.GroupDraft)
 	s.GroupDraftEfforts, s.GroupDraftEffortNow = draftEfforts(s.Settings, s.TranslateAuto)
 	shownRefs(s.Settings, s.MaskRouteModels)
@@ -2249,14 +2255,28 @@ func Handler(w Windows, gw *gateway.Server) http.Handler {
 		}{s, applied.Changed, applied.Library})
 	})
 	mux.HandleFunc("POST /api/sync", func(rw http.ResponseWriter, r *http.Request) {
-		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
-		defer cancel()
-		if err := catalog.Sync(ctx); err != nil {
-			fail(rw, err)
-			return
+		lists, err := provider.RefreshAll(r.Context())
+		var unread []string
+		for _, l := range lists {
+			if l.Err != nil {
+				log.Printf("refresh: %s: %v", l.ID, l.Err)
+				unread = append(unread, l.Name)
+			}
 		}
-		provider.RefreshLists(ctx)
-		writeJSON(rw, state())
+		if err != nil {
+			if len(unread) == len(lists) { // nothing was read: no network, say
+				fail(rw, err)
+				return
+			}
+			log.Println("refresh:", err)
+			unread = append([]string{"models.dev"}, unread...)
+		}
+		writeJSON(rw, struct {
+			stateJSON
+			// Unread names what wasn't read: a provider keeps the list it
+			// had, and models.dev's catalog stays the last one
+			Unread []string `json:"unread,omitempty"`
+		}{state(), unread})
 	})
 	providerRoutes(mux, w)
 	providerGroupRoutes(mux)
@@ -5112,6 +5132,10 @@ func joinPIDs(pids []int) string {
 // listed, in an i18n.js key.
 const agyUnlistedSaid = "magpie couldn't tell whether agy or the Antigravity app is running, so nothing was changed. Try again"
 
+// leftSaid is a change to an agent's files that didn't finish
+// (edit.LeftError), in an i18n.js key.
+const leftSaid = "The change didn't finish ({detail}): another app saved {file} meanwhile, so magpie left it as it is. Try again"
+
 // agyTurnSaid is a refused agy switch while a turn is under way, in an
 // i18n.js key.
 const agyTurnSaid = "agy or the Antigravity app is in the middle of a turn; switch once it has finished"
@@ -5228,6 +5252,14 @@ func fail(rw http.ResponseWriter, err error) {
 		if len(follows.Agents) > 0 {
 			out["agent"] = follows.Agents[0]
 		}
+	}
+	// a change to an agent's files that stopped part way, over one the
+	// agent saved meanwhile (#11288), said in the reader's language
+	var half *edit.LeftError
+	if errors.As(err, &half) && half.Err == nil && out["code"] == "" {
+		out["code"], out["said"], out["file"] = "left", leftSaid, tilde(half.Path)
+		home, _ := os.UserHomeDir()
+		out["detail"] = strings.ReplaceAll(half.Cause.Error(), home+string(filepath.Separator), "~"+string(filepath.Separator))
 	}
 	var noModels *agent.NoModelsError
 	if errors.As(err, &noModels) {

@@ -1032,6 +1032,77 @@ func connectWas(v string, opts []Option) string {
 	return strings.TrimSpace(v)
 }
 
+// takeOff takes magpie out of the agent's config, the part of Disconnect
+// that writes it: Unwire, the fields magpie set back to their defaults,
+// what those left empty to what it was before Connect, and Restore. rec is
+// what magpie remembers setting. It answers what the fields were on.
+func (a *Agent) takeOff(rec applied) (map[string]string, error) {
+	before := a.Values()
+	if a.Unwire != nil {
+		if err := a.Unwire(); err != nil {
+			return before, err
+		}
+	}
+	// what each field was on before Connect
+	var was map[string]string
+	json.Unmarshal([]byte(unstashPeek(a.ID+".connect.was")), &was)
+	// connected while on a provider named magpie it had by hand: what it
+	// was on then is magpie's route, its thinking level read off it too
+	// (dsh's), not the agent's own to put back
+	for _, f := range a.Fields {
+		if w := was[f.Key]; w == magpieID || magpieValue(a, f, w, was) {
+			was = nil
+			break
+		}
+	}
+	back := map[string]bool{} // put back below, in one write (Field.Back)
+	for _, f := range a.Fields {
+		vals := a.Values()
+		v := vals[f.Key]
+		if f.owns(v) {
+			continue
+		}
+		// set by magpie: as it set it, or its group by the model's name
+		set := v != "" && (rec.Fields[f.Key] == v || sameGroup(rec.Fields[f.Key], v)) && before[f.Key] == v
+		if v == "" || !set && v != magpieID && !magpieValue(a, f, v, vals) {
+			continue
+		}
+		if f.Back != nil && was[f.Key] != "" {
+			back[f.Key] = true
+			continue
+		}
+		if err := f.Set(""); err != nil {
+			return before, fmt.Errorf("%s: %w", f.Label, err)
+		}
+	}
+	// a field its own Set left empty goes back to what it was on before
+	// Connect (Goose's own provider and model)
+	after := a.Values()
+	for _, f := range a.Fields {
+		// the user's own setting is as they left it, not as it was at connect
+		if f.Own {
+			continue
+		}
+		put := f.Set
+		if back[f.Key] {
+			put = f.Back
+		} else if after[f.Key] != "" {
+			continue
+		}
+		if w := was[f.Key]; w != "" && w != magpieID && !magpieValue(a, f, w, was) {
+			if err := put(w); err != nil {
+				return before, fmt.Errorf("%s: %w", f.Label, err)
+			}
+		}
+	}
+	if a.Restore != nil {
+		if err := a.Restore(); err != nil {
+			return before, err
+		}
+	}
+	return before, nil
+}
+
 // Disconnect takes magpie out of the agent's config and puts back what the
 // user had, the Agents page's "Disconnect from magpie" (Fate on Discord:
 // picking the agent's default did it, but nothing said so). Unwire first,
@@ -1073,80 +1144,60 @@ func (a *Agent) Disconnect() (err error) {
 	// the user's say, kept till they connect it again: nothing magpie does
 	// by itself (a start's Sync, Codex's account failover) puts magpie back
 	// in, this Disconnect's own writes included (paynezhuang on Discord)
+	said := a.Disconnected()
 	stash(map[string]string{a.ID + disconnectedKey: "1"})
 	// the user's own say over a harness Kiro Crew's connect put on
 	kiroCrewUserLeft(a.ID)
 	// and over one Orca runs on
 	orcaUserLeft(a.ID)
-	before, rec := a.Values(), appliedOf(a.ID)
-	if a.Unwire != nil {
-		if err := a.Unwire(); err != nil {
-			return err
-		}
+	rec := appliedOf(a.ID)
+	var before map[string]string // what it is on through magpie
+	off := func(a *Agent) (err error) {
+		before, err = a.takeOff(rec)
+		return err
 	}
-	for _, f := range a.Fields {
-		vals := a.Values()
-		v := vals[f.Key]
-		if f.owns(v) {
-			continue
-		}
-		// set by magpie: as it set it, or its group by the model's name
-		set := v != "" && (rec.Fields[f.Key] == v || sameGroup(rec.Fields[f.Key], v)) && before[f.Key] == v
-		if v == "" || !set && v != magpieID && !magpieValue(a, f, v, vals) {
-			continue
-		}
-		if err := f.Set(""); err != nil {
-			return fmt.Errorf("%s: %w", f.Label, err)
-		}
+	if a.whole != nil {
+		err = a.whole(off)
+	} else {
+		err = off(a)
 	}
-	// a field its own Set left empty goes back to what it was on before
-	// Connect (Goose's own provider and model)
-	var was map[string]string
-	json.Unmarshal([]byte(unstash(a.ID+".connect.was")), &was)
-	after := a.Values()
-	// connected while on a provider named magpie it had by hand: what it
-	// was on then is magpie's route, its thinking level read off it too
-	// (dsh's), not the agent's own to put back
-	for _, f := range a.Fields {
-		if w := was[f.Key]; w == magpieID || magpieValue(a, f, w, was) {
-			was = nil
-			break
-		}
-	}
-	for _, f := range a.Fields {
-		// the user's own setting is as they left it, not as it was at connect
-		if f.Own {
-			continue
-		}
-		if w := was[f.Key]; w != "" && after[f.Key] == "" && w != magpieID && !magpieValue(a, f, w, was) {
-			if err := f.Set(w); err != nil {
-				return fmt.Errorf("%s: %w", f.Label, err)
+	if err != nil {
+		// not done, and one made whole left the agent on magpie as it was:
+		// it is still connected, for the user to try again. Pi's row said
+		// it wasn't, and its next Disconnect took nothing out (setUp). A
+		// config that can't be read either doesn't say it is off, and one
+		// with a file left as an app wrote it meanwhile has the rest of
+		// magpie still in it.
+		if a.whole != nil && !said {
+			a.offSeen = true
+			on := a.Wired()
+			a.offSeen = false
+			var left *edit.LeftError
+			if on || errors.As(err, &left) || unreadable(a.Name, a.Path) != "" {
+				a.forgetDisconnected()
 			}
 		}
+		return err
 	}
-	if a.Restore != nil {
-		if err := a.Restore(); err != nil {
-			return err
-		}
-	}
+	forget(a.ID + ".connect.was")
 	// what it was on through magpie, for switching it on again
-	back := reconnection{Magpie: map[string]string{}, Left: a.Values()}
+	left := reconnection{Magpie: map[string]string{}, Left: a.Values()}
 	for _, f := range a.Fields {
-		if v := before[f.Key]; v != back.Left[f.Key] {
-			back.Magpie[f.Key] = v
+		if v := before[f.Key]; v != left.Left[f.Key] {
+			left.Magpie[f.Key] = v
 			if v == magpieID || magpieValue(a, f, v, before) {
-				back.Routed = append(back.Routed, f.Key)
+				left.Routed = append(left.Routed, f.Key)
 			}
 		}
 	}
-	b, _ := json.Marshal(back)
+	b, _ := json.Marshal(left)
 	stash(map[string]string{a.ID + ".reconnect": string(b)})
 	a.forgetSetUp()
 	// the file it rewrote and the model it left, for whoever traces a
 	// config that changed under them (#8392)
 	if len(a.Fields) > 0 {
 		f := a.Fields[0]
-		log.Printf("%s: disconnected from magpie, %s written: %s %s, was %s", a.Name, a.Path, f.Label, orDefault(back.Left[f.Key]), orDefault(before[f.Key]))
+		log.Printf("%s: disconnected from magpie, %s written: %s %s, was %s", a.Name, a.Path, f.Label, orDefault(left.Left[f.Key]), orDefault(before[f.Key]))
 	}
 	return nil
 }

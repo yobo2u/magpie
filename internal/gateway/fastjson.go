@@ -149,9 +149,9 @@ var heldBodies struct {
 	// unq: a held body's long escaped strings as factStringView decoded
 	// them, by the body's first byte, then by where each string starts
 	unq map[*byte]map[*byte]heldString
-	// at: where a held body first holds a needle, or -1, by the body's
-	// first byte (heldIndex)
-	at map[*byte]map[string]int
+	// seen: what the searches of a held body found, by its first byte;
+	// every held body has one
+	seen map[*byte]*bodySeen
 }
 
 // heldString is a string value of a held body, decoded: n is its length
@@ -167,6 +167,7 @@ type heldLong struct {
 	n       int
 	valid   bool
 	members []memberSpan
+	seen    *bodySeen // for holdBodyScoped's pre: what is known of it already
 }
 
 // heldBodiesMost bounds heldBodies: a body past it is decoded with copies, as
@@ -214,12 +215,20 @@ func holdBodyScoped(body []byte, pre *heldLong) func() {
 	}
 	next := append(slices.Clip(cur), body)
 	heldBodies.list.Store(&next)
+	seen := &bodySeen{}
 	if pre != nil && pre.n == len(body) {
 		if heldBodies.long == nil {
 			heldBodies.long = map[*byte]heldLong{}
 		}
-		heldBodies.long[key] = *pre
+		heldBodies.long[key] = heldLong{n: pre.n, valid: pre.valid, members: pre.members}
+		if pre.seen != nil {
+			seen = pre.seen
+		}
 	}
+	if heldBodies.seen == nil {
+		heldBodies.seen = map[*byte]*bodySeen{}
+	}
+	heldBodies.seen[key] = seen
 	heldBodies.Unlock()
 	var unchanged func()
 	if checkHeldBody != nil {
@@ -239,7 +248,7 @@ func holdBodyScoped(body []byte, pre *heldLong) func() {
 		delete(heldBodies.facts, key)
 		delete(heldBodies.long, key)
 		delete(heldBodies.unq, key)
-		delete(heldBodies.at, key)
+		delete(heldBodies.seen, key)
 		next := slices.Delete(slices.Clone(cur), i, i+1)
 		heldBodies.list.Store(&next)
 	}
@@ -793,9 +802,12 @@ func eachMemberAt(obj []byte, f func(k0, k1, v0, v1 int) bool) {
 	}
 }
 
-// eachElement calls f with each element of arr, a valid JSON array, until
-// f returns false.
+// eachElement calls f with each element of arr, valid JSON, until f
+// returns false; with nothing for a value that isn't an array.
 func eachElement(arr []byte, f func(el []byte) bool) {
+	if len(arr) == 0 || arr[0] != '[' {
+		return
+	}
 	i := skipJSONSpace(arr, 1)
 	if arr[i] == ']' {
 		return

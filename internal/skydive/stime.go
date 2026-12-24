@@ -3,6 +3,7 @@ package skydive
 import (
 	"bytes"
 	"encoding/binary"
+	"math"
 	"slices"
 	"time"
 )
@@ -24,11 +25,16 @@ const (
 	seiUser  = 5 // user_data_unregistered
 )
 
+// asStill for when a picture was encoded says that it is none of the video's
+// but one taken by itself, for the model to look at closer.
+const asStill time.Duration = math.MinInt64
+
 // timed is pic, one picture as the encoder made it (Annex B), saying that it
 // was taken at at, up after the computer started, and encoded at now after
 // that. What the encoder says about itself in messages of the same kind is
-// left out. Anything that isn't a picture is as it was.
-func timed(pic []byte, at time.Time, up, now time.Duration) []byte {
+// left out. also is what more it is to say (strip.go). Anything that isn't a
+// picture is as it was.
+func timed(pic []byte, at time.Time, up, now time.Duration, also []byte) []byte {
 	var head []byte
 	for rest := pic; ; {
 		n := startCode(rest)
@@ -38,7 +44,7 @@ func timed(pic []byte, at time.Time, up, now time.Duration) []byte {
 		kind := rest[n] & 0x1f
 		if kind >= nalSlice && kind <= nalIDR {
 			// before the picture itself, behind what a decoder needs for it
-			return slices.Concat(head, stime(at, up, now), rest)
+			return slices.Concat(head, stime(at, up, now), also, rest)
 		}
 		end := bytes.Index(rest[n:], []byte{0, 0, 1})
 		if end < 0 {
@@ -70,7 +76,11 @@ func stime(at time.Time, up, now time.Duration) []byte {
 	p := append(make([]byte, 0, 40), stimeID[:]...)
 	p = binary.BigEndian.AppendUint64(p, ntpTime(at))
 	p = binary.BigEndian.AppendUint64(p, uint64(max(up, 0).Microseconds()))
-	p = binary.BigEndian.AppendUint64(p, uint64(max(now, 0).Microseconds()))
+	shown := uint64(max(now, 0).Microseconds())
+	if now == asStill {
+		shown = 1 << 63
+	}
+	p = binary.BigEndian.AppendUint64(p, shown)
 	return sei(p)
 }
 

@@ -197,6 +197,10 @@ type Field struct {
 	// removed took every model of magpie's from its list (Howard on
 	// Discord). dsh's start goes back to its own and the route stays.
 	Unpick func() error
+	// Back, when set, is Set("") and then Set(v) in one write: how
+	// Disconnect puts back the value the field had before Connect. nil,
+	// it sets the one and then the other.
+	Back func(v string) error
 }
 
 // owns says v is the user's own in f: f is Own, or v is a value OwnValue
@@ -287,6 +291,9 @@ type Agent struct {
 	// kept: the endpoint, provider and model the user had. Disconnect runs
 	// it before the fields' defaults.
 	Unwire func() error
+	// whole, for an agent whose every change is one write (oneWrite), runs
+	// do, a change of several fields, as one: on the agent do is given.
+	whole func(do func(in *Agent) error) error
 	// Restore, for an agent whose files magpie copied aside before its
 	// first write (beforeMagpie), puts them back as they were where what
 	// Disconnect left says the same. Disconnect runs it last.
@@ -1332,6 +1339,11 @@ func atomic(a *Agent, paths ...string) *Agent {
 		if set := a.Fields[i].Set; set != nil {
 			a.Fields[i].Set = func(v string) error {
 				return edit.Atomically(func() error { return set(v) }, paths...)
+			}
+		}
+		if back := a.Fields[i].Back; back != nil {
+			a.Fields[i].Back = func(v string) error {
+				return edit.Atomically(func() error { return back(v) }, paths...)
 			}
 		}
 	}

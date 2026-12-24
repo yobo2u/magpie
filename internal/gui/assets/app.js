@@ -1696,19 +1696,14 @@ function expandLink(a) {
     const want = open ? null : a.id;
     const wired = !!(want && a.wired && !a.cliMissing);
     const own = wired && agentPrefsOf(a);
-    // its sheet's rows (agentcompact.js: Context window, a plugin agent's
-    // settings, Advanced) drawn with it, so it measures once
-    const compact = own && !window.agentCompactFill;
-    // and Kimi Code's Subagents line (kimisub.js) and Hermes's other
-    // profiles and side tasks (hermesrows.js) are there to measure
-    const kim = wired && subLine(a) && !window.kimiSubLine, spd = wired && speedOf(a) && !window.speedField, hrm = wired && a.fields.some(hermesBot) && !window.hermesRows;
-    const abt = !!(want && hasAgentAbout(a) && !window.agentAboutRows), msk = !!(want && a.wired && !window.agentMaskRow);
+    // every row it may hold is there to measure (agentrows.js, #6373)
+    const rows = want && !window.agentRows;
     // sheet measures once: its settings are read first (#5360, chiperman)
-    if ((own && (!prefs || compact)) || kim || spd || hrm || abt || msk) {
+    if ((own && !prefs) || rows) {
       const label = [...b.childNodes];
       b.disabled = true;
       saving(b, t("Loading…"));
-      try { await Promise.all([own && !prefs && loadSettings(), compact && import("./agentcompact.js"), kim && import("./kimisub.js"), spd && import("./agentspeed.js"), hrm && import("./hermesrows.js"), abt && import("./agentabout.js"), msk && import("./agentmask.js")]); }
+      try { await agentRowsIn(own && !prefs); }
       catch (e) { if (request === agentExpandRequest && b.isConnected) statusErr(e); return; }
       finally { b.disabled = false; doneSaving(b); b.replaceChildren(...label); }
       if (request !== agentExpandRequest || !b.isConnected || view !== "agents") return;
@@ -9235,67 +9230,16 @@ function holdModal(later) {
       return;
     }
   };
-  if (later) requestAnimationFrame(() => { cap(); keepPin(); });
-  else { cap(); keepPin(); }
+  if (later) requestAnimationFrame(() => { cap(); modalPin?.keep(); });
+  else { cap(); modalPin?.keep(); }
   // measured once the cap is set, which can move it
   if (y != null) modalHold.y = modalDepth(modalHold.at, d) ?? y;
   modalHold.h = d.offsetHeight;
 }
-// modalPin: the field being typed in stays where the reader left it on the
-// screen. Only the reader's wheel, touch, press or scroll key moves it; a
-// redraw drawn short before its rows come in, or a scroll no one asked for,
-// is put back (CattenLinger on X, KDE: the provider editor jumped up as he
-// typed in its proxy field, an engine with no scroll anchoring to put it
-// back). A field not seen whole where it is held is let be revealed.
-const modalPin = { el: null, y: 0, until: 0, down: false };
-const typedField = (a) => !!a?.matches?.("textarea, input:not([type=checkbox], [type=radio], [type=button], [type=submit], [type=range], [type=color], [type=file])");
-function pinScroller(a) {
-  for (let x = a?.parentElement; x && x.id !== "modal"; x = x.parentElement) if (/auto|scroll/.test(getComputedStyle(x).overflowY)) return x;
-  return null;
-}
-const pinDepth = (a, s) => a.getBoundingClientRect().top - s.getBoundingClientRect().top - s.clientTop;
-function pinField(a) {
-  const s = typedField(a) && $("#modal").contains(a) && pinScroller(a);
-  modalPin.el = s ? a : null;
-  if (s) modalPin.y = pinDepth(a, s);
-}
-const readerMoves = () => modalPin.down || performance.now() < modalPin.until;
-function keepPin() {
-  const a = modalPin.el;
-  if (!a) return;
-  if (a !== document.activeElement || !a.isConnected) { modalPin.el = null; return; }
-  const s = pinScroller(a);
-  if (!s) return;
-  if (readerMoves()) { modalPin.y = pinDepth(a, s); return; }
-  const by = pinDepth(a, s) - modalPin.y;
-  if (Math.abs(by) < 0.5) return;
-  if (modalPin.y < 0 || modalPin.y + a.offsetHeight > s.clientHeight) { modalPin.y = pinDepth(a, s); return; }
-  s.scrollTop += by;
-}
-{
-  const m = $("#modal");
-  const free = (ms) => { modalPin.until = Math.max(modalPin.until, performance.now() + ms); };
-  m.addEventListener("wheel", () => free(600), { capture: true, passive: true });
-  m.addEventListener("touchstart", () => { modalPin.down = true; }, { capture: true, passive: true });
-  // a press in a field places its caret; one elsewhere (a scrollbar, a
-  // button) is the reader's, and what it does too
-  m.addEventListener("pointerdown", (e) => {
-    if (typedField(e.target)) return;
-    modalPin.down = true;
-    modalPin.el = null;
-  }, true);
-  const up = () => { if (modalPin.down) { modalPin.down = false; free(400); } };
-  for (const ev of ["pointerup", "pointercancel", "touchend", "touchcancel"]) addEventListener(ev, up, true);
-  m.addEventListener("keydown", (e) => {
-    // typing in the field holds it; a key that moves the focus or scrolls
-    // is the reader's (Tab, Page Up, Enter on a button)
-    if (!typedField(e.target) || /^(Tab|Enter|Escape|PageUp|PageDown|ArrowUp|ArrowDown)$/.test(e.key)) return free(600);
-    if (modalPin.el !== e.target) pinField(e.target);
-  }, true);
-  // a field the reader moved to, its reveal included, once it is shown
-  m.addEventListener("focusin", (e) => { if (!modalRefocus) requestAnimationFrame(() => document.activeElement === e.target && pinField(e.target)); }, true);
-  m.addEventListener("scroll", keepPin, true);
-}
+// modalPin (modalpin.js): the field being typed in stays where the reader left
+// it on the screen. Brought in with the first dialog, its focus.
+let modalPin = null;
+$("#modal").addEventListener("focusin", () => import("./modalpin.js").catch(() => {}), { capture: true, once: true });
 {
   const m = $("#modal"), d = m.firstElementChild, later = () => holdModal(true);
   new ResizeObserver(later).observe(d);
@@ -9383,7 +9327,7 @@ function openModal(content, quiet) {
   try { (focus || content.querySelector("input:not([disabled]), textarea, select, button:not([disabled])") || d).focus(NO_SCROLL); }
   finally { modalRefocus = false; }
   // the field typed in, drawn again, is held where it was (modalPin)
-  if (modalPin.el && modalPin.el === active) modalPin.el = focus && said(focus) === me && focus === document.activeElement && typedField(focus) ? focus : null;
+  if (modalPin?.el && modalPin.el === active) modalPin.el = focus && said(focus) === me && focus === document.activeElement && modalPin.typed(focus) ? focus : null;
   modalHold.copy = copy;
   const body = content.querySelector(":scope > .ebody");
   if (body) { body.scrollTop = top; if (wasHolds && body.scrollHeight > body.clientHeight + 1) body.classList.add("holds"); } // a re-render keeps the place
@@ -9603,7 +9547,7 @@ function slides(list) {
   for (const d of due) if (d.set) thumbs.set(...d.set);
   thumbsPut(moves.map(({ th, to }) => [th, to]));
   for (const { th, from, to } of moves) {
-    if (!from || thumbSame(from, to)) continue;
+    if (!from || thumbSame(from, to) || calm()) continue;
     // the height is the strip's unless it wraps: only a wrapped one's glides
     const f = thumbAt(from), t = thumbAt(to);
     if (from.h && to.h) { f.height = from.h + "px"; t.height = to.h + "px"; }
@@ -11588,9 +11532,11 @@ function renderModels(p) {
   const apis = modelAPIs(p);
   const apiNow = (id) => draft.modelPrefs?.[id]?.api ?? p.models.find((m) => m.id === id)?.api ?? "";
   // a model on none of the provider's APIs isn't offered and is dimmed (#2094)
-  // dashed: what the vendor's list serves (Best in family: m.best; Free
-  // only: every free one, uncut)
-  const dashed = () => p.models.filter((m) => !noAPI(m) && (draft.free ? listsFree(m) : !draft.best || m.best)).slice(0, draft.free ? 1e9 : 24).map((m) => m.id);
+  // dashed: what the vendor's list serves, as provider.Exposed does (Best
+  // in family: m.best, 48 of them; Free only: every free one, uncut, as
+  // another magpie's are; else the first 24, but for those magpie found
+  // for Bedrock)
+  const dashed = () => p.models.filter((m) => !noAPI(m) && (draft.free ? listsFree(m) : draft.best ? m.best : !m.found)).slice(0, draft.free || p.preset === "remote-magpie" ? 1e9 : draft.best ? 48 : 24).map((m) => m.id);
   const noAPI = (m) => {
     const set = draft.modelPrefs?.[m.id]?.api;
     if (set === "decide") return false;
@@ -11639,7 +11585,7 @@ function renderModels(p) {
         // each account's answer at once (accttests.js; CNYellowMaster on X)
         if (p.testPicks) acts.push({ name: "Test on every account", icon: PLAY_ICON, tip: t("One small request to each account, three at a time, to find the ones that don't answer"), run: () => modDraw("testEveryAccount", () => import("./accttests.js"), () => testEveryAccount(p, id, c, draw), statusErr) });
         // which model answered each, right or not, how fast (servedcheck.js; 蛋仔 on Discord)
-        if (p.servedCheck) acts.push({ name: "Check each account's model", icon: PLAY_ICON, run: () => modDraw("checkServed", () => import("./servedcheck.js"), () => checkServed(p, id, c), statusErr) });
+        if (p.servedCheck) acts.push({ name: p.servedCheck === 1 ? "Check which model answers" : "Check each account's model", icon: PLAY_ICON, run: () => modDraw("checkServed", () => import("./servedcheck.js"), () => checkServed(p, id, c), statusErr) });
       }
       // its id as agents and the gateway name it, to paste where a model is
       // typed (ARNO, Discord: 右击菜单除了测试模型外，还能添加拷贝模型id的功能)
@@ -16009,8 +15955,10 @@ const dayOfKey = (k) => new Date(k + "T12:00:00");
 // this one way
 let chineseUnits = false, inUncached = false;
 // what the allowance cards leave off a window's reset line: "pace",
-// "whole" and "cost", and "resets" their row of resets, wherever an
-// allowance is shown (settings.CardHide, Yi_timeL on X)
+// "whole" and "cost", and "resets" all a card says of resets, the
+// Auto-use resets lines too, wherever an allowance is shown
+// (settings.CardHide, Yi_timeL on X); the editor of ChatGPT's provider keeps
+// each account's Auto-use, and hiding never turns it on or off
 let cardHide = [];
 const resetsShown = () => !cardHide.includes("resets");
 function fmtN(n) {
@@ -17370,13 +17318,16 @@ function renderPanelUse() {
   const tools = el("span", "pu-tools");
   tools.append(...(copts.length ? [comp] : []), pick, el("span", "grow"), open);
   bar.append(per, tools);
-  const out = [bar, el("p", "usage-note", t("Calls through magpie or not; local rejections excluded from totals."))];
+  const none = l && !l.total && !l.day;
+  // why calls may be missing, in plugins/usage/page.js's words once it has run
+  const unread = l?.unread && (self.logUnread?.(l.unread) || "—");
+  const out = [bar, el("p", "usage-note", (unread && !none ? unread + " " : "") + t("Calls through magpie or not; local rejections excluded from totals."))];
   if (!l) {
     out.push(el("span", "skeleton pu-sk"), el("span", "skeleton pu-sk"));
-  } else if (!l.total && !l.day) {
-    const none = el("div", "pu-none");
-    none.append(el("b", "", t(panelUseProvider || panelUsePeriod !== "today" ? "No requests here" : "No requests today")), t("Every request an agent sends to magpie, and every call the agents' own session files record, is counted here."));
-    out.push(none);
+  } else if (none) {
+    const why = el("div", "pu-none", unread || "");
+    if (!unread) why.append(el("b", "", t(panelUseProvider || panelUsePeriod !== "today" ? "No requests here" : "No requests today")), t("Every request an agent sends to magpie, and every call the agents' own session files record, is counted here."));
+    out.push(why);
   } else {
     const hitRate = cacheHitOf(l);
     const tot = el("div", "pu-tot");
@@ -17979,7 +17930,7 @@ function autoResetStatus(user, w) {
 
 // autoResetRow: that say on an account's card, each time on a line with its switch (#719, #2078).
 function autoResetRow(q, cls) {
-  if (!autoResetKept(q)) return null;
+  if (!resetsShown() || !autoResetKept(q)) return null;
   const on = autoResetOn(q);
   const row = el("div", cls + " ar-split" + (on ? " on" : ""));
   const say = el("span", "ar-say");
@@ -18040,10 +17991,10 @@ const resetInDays = (ms, s = state?.settings) => ms >= (s?.codexResetDaysLeast |
 
 // autoResetBrief: the say and its switch beside an account's name in brief (#801).
 function autoResetBrief(q) {
-  if (!autoResetKept(q)) return null;
+  if (!resetsShown() || !autoResetKept(q)) return null;
   const on = autoResetOn(q);
   const s = el("span", "acct-auto" + (on ? " on" : ""));
-  const n = resetsShown() && q.resets?.count;
+  const n = q.resets?.count;
   if (n) s.append(el("span", "acct-auto-n", "↺ " + n + " ·"));
   s.append(el("span", "acct-auto-say", t("Auto-use")), autoResetButton(q));
   const w = autoResetWhen(q);
@@ -19807,10 +19758,12 @@ let mirrorEditing = false, mirrorDraft = "", mirrorErr = "";
 // window[name] may be index.html's element of that id (#trayWindowsRow).
 // modDrawing: the draws of modules still being loaded, which a jump to a
 // row they draw (openSettingsAt) waits for
+// modWait: each one's own, by its name.
 let modDrawing = Promise.resolve();
+const modWait = {};
 function modDraw(name, load, f, e = () => {}) {
   if (typeof window[name] == "function") return f();
-  const p = load().then(f, e);
+  const p = modWait[name] = load().then(f, e);
   modDrawing = Promise.all([modDrawing, p]);
   return p;
 }
@@ -20760,10 +20713,10 @@ function telemetryRow(a) {
 const OMP_ADVISOR = ["advisor_review", "advisor_wait", "advisor_wake"], ompAdvisorKey = (f) => OMP_ADVISOR.includes(f.key), ompAdvisorHas = (a) => a.fields.some((f) => f.key === OMP_ADVISOR[0]);
 function ompAdvisorIn(list, a) {
   if (!ompAdvisorHas(a)) return;
-  const at = el("span");
+  const at = el("span"), put = () => at.replaceWith(...ompAdvisorRows(a));
   at.hidden = true;
   list.append(at);
-  import("./ompadvisor.js").then(() => at.replaceWith(...ompAdvisorRows(a)), () => {});
+  window.ompAdvisorRows ? put() : import("./ompadvisor.js").then(put, () => {});
 }
 const PREFS_GLYPH = "M2.75 4.75h10.5M2.75 11.25h10.5M5.75 3.25v3M10.25 9.75v3";
 let agentPrefRowEls = null;
@@ -20776,22 +20729,26 @@ function homeAgentPrefRows() {
   for (const r of agentPrefRowEls) if (!r.isConnected) box.append(r);
 }
 
+// agentRowsIn: every row an agent's settings hold is there and drawn:
+// Codex's background compaction is Settings' own, drawn once its script is in
+const agentRowsIn = (read) => Promise.all([read && loadSettings(), import("./agentrows.js")]).then(() => modWait.drawCodexAsync);
 // openAgentPrefs: the agent's own settings in a sheet, as the Manage
 // agents one opens; the settings read first, so it opens on what is set
 async function openAgentPrefs(a) {
   const ids = agentPrefsOf(a);
   if (!ids) return;
-  // its masking among them too (agentmask.js)
-  try { await Promise.all([loadSettings(), a.wired && !window.agentMaskPref && import("./agentmask.js")]); } catch (e) { return statusErr(e); }
+  // every row of it too (agentrows.js), so it opens whole
+  try { await agentRowsIn(true); } catch (e) { return statusErr(e); }
   homeAgentPrefRows();
   const ed = el("div", "editor agent-prefs");
   const head = el("div", "ehead");
   head.append(el("b", "", t("{agent} settings", { agent: a.name })));
   const list = el("div", "list prefs");
   for (const id of ids) list.append($("#" + id));
-  agentCompactIn(list, ids, a);
   if (a.telemetry) list.append(telemetryRow(a));
   ompAdvisorIn(list, a);
+  // last, as in Details
+  agentCompactIn(list, ids, a);
   const bar = el("div", "bar");
   const done = el("button", "primary", t("Done"));
   done.type = "button";
@@ -21683,7 +21640,7 @@ const FRAMES = 3, FRAMES_MS = 2000, SHUT = { n: 0, cap: 0 };
 let frameNo = 0, counting = false, purposeFrames = SHUT, flingFrames = SHUT;
 const frameWin = () => ({ n: frameNo + FRAMES, cap: performance.now() + FRAMES_MS });
 const frameOpen = (w) => frameNo < w.n && performance.now() < w.cap;
-const frameTicks = () => { frameNo++; counting = frameOpen(purposeFrames) || frameOpen(flingFrames); if (counting) requestAnimationFrame(frameTicks); };
+const frameTicks = () => { frameNo++; counting = [purposeFrames, flingFrames, modalPin?.frames ?? SHUT].some(frameOpen); if (counting) requestAnimationFrame(frameTicks); };
 const countFrames = () => { if (!counting) { counting = true; requestAnimationFrame(frameTicks); } };
 // the reader's window is open: their scroll is theirs
 const readerTurn = () => performance.now() < purposeUntil || frameOpen(purposeFrames);
@@ -22456,7 +22413,10 @@ async function refreshPage(kind) {
   }
   state = await api("sync", {});
   renderAgents();
+  const missed = state.unread;
   if (providers) await loadProviders();
+  // a list not read stays the one it was (#7026)
+  if (missed) return [t("Model lists refreshed, {n} not read: {names}", { n: missed.length, names: missed.join(t(", ")) }), "warn", 9000];
   return t("Model lists refreshed");
 }
 syncTitle();
@@ -22467,7 +22427,8 @@ $("#sync").onclick = async () => {
   b.classList.add("spin");
   const kind = refreshKind();
   try {
-    status(await refreshPage(kind), "ok");
+    const done = await refreshPage(kind);
+    Array.isArray(done) ? status(...done) : status(done, "ok");
   } catch (e) {
     status(kind === "models" ? t("Sync failed: {e}", { e: e.message }) : e.message, "err");
   } finally {

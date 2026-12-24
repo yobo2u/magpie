@@ -58,6 +58,7 @@ type modelJSON struct {
 	Own        bool    `json:"ownImages,omitempty"` // its vendor's answer, which a staged Restore default shows
 	On         bool    `json:"on"`                  // exposed to agents
 	Best       bool    `json:"best,omitempty"`      // the newest of its family in the list: what Best in family serves (provider.NewestInFamily)
+	Found      bool    `json:"found,omitempty"`     // listed for Bedrock after its preset's, so not served with none picked (provider.FoundOnBedrock)
 	Context    int     `json:"context,omitempty"`   // the window agents are told: the user's, else Listed
 	Whole      int     `json:"whole,omitempty"`     // the window prompt and reply share, when models.dev gives one larger than Context, its input limit (catalog.WholeOf; plugins#2380): what the context badge says
 	Output     int     `json:"output,omitempty"`    // the reply limit agents are told: provider.ReplyLimit within Context (provider.OutputWithin)
@@ -509,11 +510,12 @@ type providerJSON struct {
 	// offers a test on one of them, an account off tested before it is
 	// turned on
 	TestPicks []provider.TestPick `json:"testPicks,omitempty"`
-	// ServedCheck is set when its accounts can be set beside each other
-	// for the model that answered them, two or more signed-in accounts
-	// that are on (servedCheckable; gateway.ServedStats, gateway.CheckServed): the account rows
-	// say which the backend moved, and a chip's right-click checks each
-	ServedCheck bool `json:"servedCheck,omitempty"`
+	// ServedCheck is how many of its signed-in accounts are on and can be
+	// asked which model answers them, one only for ChatGPT's
+	// (servedCheckable; gateway.ServedStats, gateway.CheckServed): the
+	// account rows say which the backend moved, and a chip's right-click
+	// checks each
+	ServedCheck int `json:"servedCheck,omitempty"`
 	// DecideTest is set when its decision models can each be sent a
 	// System One question (provider.AsksDecideModels): a mixed
 	// provider's Jev too, beside its conversation models
@@ -1562,7 +1564,7 @@ func providerInfoIn(p provider.Provider, ls provider.Listing, agents []agentUse,
 		out.Match = p.Match
 		out.Matched = p.MatchedOf(avail, out.Chosen)
 	}
-	out.ServedCheck = servedCheckable(p.Account != nil, out.TestPicks)
+	out.ServedCheck = servedCheckable(p, out.TestPicks)
 	if p.Account != nil && p.Account.Agent == p.ID {
 		out.SignInMoves = provider.SignInMovesOf(p.ID)
 	}
@@ -1832,6 +1834,7 @@ func providerInfoIn(p provider.Provider, ls provider.Listing, agents []agentUse,
 	// Discord, Windows)
 	set := held
 	noAPI := p.NoAPIListed()
+	found := p.FoundOnBedrock()
 	fast := provider.FastCheckOf(p)
 	// the provider's, not a model's: asked once, not for each model
 	offers := provider.FastOfferable(p)
@@ -1952,6 +1955,7 @@ func providerInfoIn(p provider.Provider, ls provider.Listing, agents []agentUse,
 			}
 		}
 		j.NoAPI = noAPI(m.ID, apis)
+		j.Found = found[ownID]
 		j.Same = sames[ref]
 		if ownID != m.ID {
 			j.Vendor = ownID

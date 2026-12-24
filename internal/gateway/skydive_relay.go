@@ -29,6 +29,7 @@ import (
 	"github.com/yetone/magpie/internal/access"
 	"github.com/yetone/magpie/internal/netproxy"
 	"github.com/yetone/magpie/internal/provider"
+	skybridge "github.com/yetone/magpie/internal/skydive/bridge"
 	"github.com/yetone/magpie/internal/skydive/memory"
 	skyrelay "github.com/yetone/magpie/internal/skydive/relay"
 )
@@ -181,7 +182,7 @@ func (s *skydiveRelays) carry(r *http.Request, c candidate, body []byte) ([]byte
 	var proxied bool
 	o.NoUDP, proxied, o.Dial = skydiveGoesOut(r, c)
 	o.Look = skydiveLook
-	o.Live = skydiveLive(r)
+	o.Live = skydiveLive(r, c)
 	o.Ended = func(st skyrelay.Stats) { s.carried(r, c, proxied, st) }
 	carried, err := skydiveAnswered(body, func(sdp string) (string, error) { return s.open(sdp, skydiveWhose(r), o) })
 	if errors.Is(err, skyrelay.ErrNoAddress) {
@@ -200,6 +201,7 @@ func (s *skydiveRelays) carried(r *http.Request, c candidate, proxied bool, st s
 		s.heard(skydiveClient(r), true) // so its next is one the gateway reads
 	}
 	log.Printf("skydive: %s", skydiveCarried(c.label(), proxied, st))
+	skydiveRecorded("ChatGPT, carried unread", proxied, skybridge.Stats{Why: st.Why, For: st.For, Client: st.Out > 0, Out: st.Out, In: st.In, Via: st.Via, FarError: st.FarError}, "")
 }
 
 // skydiveDoors is where r's client reaches the relay, and from where; not
@@ -247,11 +249,11 @@ func skydiveDoors(r *http.Request) (skyrelay.Options, bool) {
 
 // skydiveLive says whether r's session, carried sealed, may go on: what may
 // (skydiveMay), but for one of a key that has been given a time since,
-// which isn't counted here.
-func skydiveLive(r *http.Request) func() bool {
+// which isn't counted here, and one that would be masked by now.
+func skydiveLive(r *http.Request, c candidate) func() bool {
 	who := access.Caller(r.Context())
 	return func() bool {
-		if _, why := skydiveMay(who, false); why != "" {
+		if _, why := skydiveMay(r, false); why != "" || skydiveMasks(r, c) != "" {
 			return false
 		}
 		now, ok := access.Lately(who)

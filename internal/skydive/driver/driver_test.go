@@ -64,7 +64,8 @@ func (d *desk) Key(k skydive.Key, down bool, m skydive.Mod) error {
 	return d.add("key %d mods %d", k.Code, m)
 }
 func (d *desk) Type(s string) error                       { return d.add("type %s", s) }
-func (d *desk) Layout(rune) (uint16, bool)                { return 0, false }
+func (d *desk) Layout(rune) (uint16, bool, bool)          { return 0, false, false }
+func (d *desk) CmdQ(uint16) bool                          { return false }
 func (d *desk) Draw(skydive.Command, skydive.Frame) error { return nil }
 func (d *desk) ClearDrawings()                            {}
 
@@ -105,7 +106,7 @@ func done(say string) driver.Reply {
 func newMac(t *testing.T, o driver.Options, replies ...driver.Reply) *mac {
 	m := &mac{T: t, desk: &desk{}, said: make(chan string, 10), asks: make(chan driver.Ask, 500), at: time.UnixMilli(1_800_000_000_123)}
 	frame := skydive.FrameFor(skydive.Rect{W: 2560, H: 1440}) // sent as 1280 by 720
-	m.exec = &skydive.Executor{Desk: m.desk, Frame: func() skydive.Frame { return frame }, Speed: func() skydive.Speed { return skydive.Fast },
+	m.exec = &skydive.Executor{Desk: m.desk, Frame: func(time.Time) skydive.Frame { return frame }, Speed: func() skydive.Speed { return skydive.Fast },
 		Allowed: func(u skydive.Update) error {
 			m.mu.Lock()
 			defer m.mu.Unlock()

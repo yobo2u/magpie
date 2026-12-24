@@ -29,6 +29,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"unicode"
 	"unicode/utf8"
 	"unsafe"
@@ -91,6 +92,12 @@ type Options struct {
 	// whose files or launcher changed (pii.Model's Generation) finds
 	// afresh what the old one found in a text sent before (sentSpans)
 	ModelGeneration string
+	// Unread is set by Model and ExtraModels, before they answer, where
+	// they answer without having read every text they were asked about:
+	// what they say of those is nothing yet, not that nothing is in them.
+	// Without it no message is remembered as having nothing in it while
+	// there is a model (cleanmemo.go).
+	Unread *atomic.Bool
 	// Route names where a request masked for a vendor may go (the gateway
 	// sets it: the providers a model, its fallbacks or a routing group's
 	// members are served by). A text sent on it before goes on it again
@@ -148,6 +155,9 @@ type Options struct {
 	at func(start, end int, h Hit)
 	// keys makes the keys of this request's texts (keystate.go)
 	keys *textKeys
+	// touched, where set, is set where something is found in a text,
+	// whatever becomes of it (cleanmemo.go)
+	touched *bool
 }
 
 // covers says o masks what a rule of category cat finds: "" are the
@@ -279,7 +289,7 @@ var rules = append([]rule{
 	// at the last @ before the host, as net/url and redis-cli read it:
 	// redis://:root@agent2026@123@11.22.33.44:6379 went with only root
 	// masked and agent2026@123 as written.
-	{kind: "PASSWORD", re: lazyre.New(`[A-Za-z][A-Za-z0-9+.-]*://[^\s:@/?#"'<>]*:([^\s/?#"'<>]{3,})@`), markers: []string{"://"}, ok: notAVariable, at: hiddenInURL},
+	{kind: "PASSWORD", re: lazyre.New(`[A-Za-z][A-Za-z0-9+.-]*://[^\s:@/?#"'<>]*:([^\s/?#"'<>]{3,})@`), markers: []string{"://"}, ok: notVariableLike, at: hiddenInURL},
 	// password = …, API_KEY: "…", as .env files and configs have them
 	{kind: "SECRET", re: lazyre.New(`(?i)[A-Za-z0-9_.-]*(?:` + secretNames.pattern() + `)[A-Za-z0-9_.-]*` + quote + `[ \t]*[:=][ \t]*` + quote + `(` + secretCh + `{8,})`),
 		markers: secretNames.markers(), may: hasAssign, ok: secretValue, at: fieldAt, field: true},
@@ -307,9 +317,9 @@ var rules = append([]rule{
 	// and a dict or JSON text of the reply's headers holds it. Its name
 	// and its attributes (Path, Expires, HttpOnly) go as written.
 	{kind: "SECRET", re: lazyre.New(`(?im)^[ \t]*(?:[<>][ \t]*)?set-cookie2?[ \t]*:[ \t]*[^=;\s]+[ \t]*=[ \t]*"?([^;\s"]{8,})`),
-		markers: setCookieMarkers, ok: notAVariable},
+		markers: setCookieMarkers, ok: notVariableLike},
 	{kind: "SECRET", re: lazyre.New(`(?i)\\?["']set-cookie2?\\?["'][ \t]*:[ \t]*(?:\[[ \t]*)?\\?["'][^=;\s"'\\]+=([^;\s"'\\]{8,})`),
-		markers: setCookieMarkers, ok: notAVariable},
+		markers: setCookieMarkers, ok: notVariableLike},
 	// a field called key and nothing more, as providers.json has one: "key":
 	// "oc_sk_…" (#195). Only a long value of letters and digits both, since
 	// code calls anything a key: a map's "key": "value", sort_key, keyboard.
@@ -566,8 +576,11 @@ func notCode(s string, a, b int) bool {
 	if a > 0 && (s[a-1] == '"' || s[a-1] == '\'') || !strings.HasSuffix(strings.TrimRight(s[:a], " \t"), ":") {
 		return true
 	}
-	return rest == "" || !strings.ContainsRune(";,)}]|?&<>", rune(rest[0]))
+	return rest == "" || strings.IndexByte(codeAfter, rest[0]) < 0
 }
+
+// codeAfter is what code goes on with after a type or a read (notCode).
+const codeAfter = ";,)}]|?&<>"
 
 // notUserinfo turns away what looks like an email at s[a:b] but is a
 // URL's user:password@host or user@host: its @ ends the userinfo, so
@@ -695,7 +708,10 @@ func notASlug(v string) bool {
 // stands for a variable (${TOKEN}, <token>, ****) is left alone.
 func headerValue(v string) bool {
 	v = strings.TrimSpace(v)
-	if v == "" || !notAVariable(v) {
+	if v == "" {
+		return false
+	}
+	if headerVariable(v) {
 		return false
 	}
 	notLetter := func(r rune) bool { return !(r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z') }
@@ -703,7 +719,7 @@ func headerValue(v string) bool {
 	if len(f) == 1 || len(f) == 2 && strings.IndexFunc(f[0], notLetter) < 0 {
 		// a word alone is prose's: a credential has a digit or a sign in it
 		cred := f[len(f)-1]
-		return len(cred) >= 8 && notAVariable(cred) && strings.IndexFunc(cred, notLetter) >= 0
+		return len(cred) >= 8 && !headerVariable(cred) && strings.IndexFunc(cred, notLetter) >= 0
 	}
 	for _, kv := range strings.Split(v, ";") {
 		if kv = strings.TrimSpace(kv); kv == "" {
@@ -1517,6 +1533,9 @@ func mask(raw string, o Options, put func(kind, v string) string, escaped bool) 
 	if o.sent {
 		// the model was asked about raw
 		now := append(modelSpans(raw, o), pluginSpans(raw, o)...)
+		if len(now) > 0 {
+			o.touch()
+		}
 		kept := sentSpans(sentModel, raw, o, func() []span { return now })
 		learnLate(raw, now, kept, o, escaped)
 		found = append(found, kept...)
@@ -1525,6 +1544,9 @@ func mask(raw string, o Options, put func(kind, v string) string, escaped bool) 
 		found = append(found, modelSpans(raw, o)...) // the model was asked about raw
 		found = append(found, pluginSpans(raw, o)...)
 		found = append(found, knownSpans(s, o)...)
+	}
+	if len(found) > 0 {
+		o.touch()
 	}
 	if escaped {
 		found = inStrings(raw, outsideEscapes(raw, found))
@@ -1612,7 +1634,9 @@ func ruleSpans(s string, o Options) []span {
 			}
 		}
 		if o.Secrets {
-			found = append(found, harSpans(s)...) // har.go
+			found = append(found, harSpans(s)...)           // har.go
+			found = append(found, markedSpans(s, lower)...) // marked.go
+			found = append(found, boldSpans(s)...)          // boldlabel.go
 		}
 		for _, sp := range split {
 			found = slices.DeleteFunc(found, func(f span) bool {

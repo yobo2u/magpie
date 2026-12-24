@@ -1714,6 +1714,14 @@ Chromium's CPU):
 node --test internal/gui/tests/segs-glide.test.cjs
 ```
 
+`thumb-reduced-motion.test.cjs` clicks the header's tabs, a switch in
+Settings, the tray panel's tabs and the icon rail of the model picker, with
+motion allowed, reduced by the system and reduced in Settings. Reduced, no
+movement starts on the pill and it is under the pick at every frame;
+allowed, it glides once, for as long and on the curve it had. Chromium and
+WebKit, six languages, 900 or 440px and the panel's 420px. `MAGPIE_ASSETS`
+selects older assets to see it fail.
+
 `update-check.test.cjs` checks the version row: the button stays, dimmed,
 through a check, a second click asks nothing, and the answer puts it back.
 A read still out cannot draw "checking" over that answer. A row drawn again
@@ -2113,6 +2121,20 @@ saves `translateOK` and the descriptions are translated, Keep as written saves
 Off and nothing is. In English nothing is asked. Nothing runs over; in Chromium
 and WebKit at 1100 and 420 wide, in every language. `MAGPIE_ASSETS` points it
 at another assets folder, to see it red on the old code.
+
+`skill-abouts.test.cjs` (GoldenLoaf12h on X) opens the Library's skills with
+the market's translation already answered yes: a question of their own is over
+the list, the descriptions stay as written and one request went; the yes saves
+`translateSkills` alone and the rows are translated, the original in each
+row's tooltip, the filter finding a skill by either, the skill's page with
+Show original. What was sent is the descriptions and nothing else. A no is
+kept, an answer that can't be saved and settings that can't be read leave the
+originals, 200 skills are 11 requests behind the drawn list and a failure is
+one, a project's card is translated too, and Settings' Translation row says
+which it is and changes it. When they would go to another provider the
+question comes back naming it and what was translated stays; an answer is
+saved for its provider alone. In Chromium and WebKit at 980 and 420 wide, in
+every language. `MAGPIE_ASSETS` points it at another assets folder.
 
 `usage-ledger-chart.test.cjs` opens the Requests tab on what its requests add
 up to: a strip of four totals (tokens, requests, cost, the cache hit rate),
@@ -2638,6 +2660,25 @@ works as follows, in English and Chinese:
   The row then reads "S3 sync" with the bucket and server.
 - Edit opens the form with S3 picked, marked "S3 · on", and the fields as
   saved. The secret field is empty, with "saved" as its placeholder.
+
+`sync-user-agent.test.cjs` checks the User-Agent of S3 and WebDAV sync, for
+a server that takes a key only from the app it was made for (zxg1350480 on
+X, #11241). It is under Advanced, folded while there is none, and an empty
+one posts no field. A server's refusal and a value with a control character
+are said in the page's language, the sentences read from
+`internal/davsync/useragent.go`. One typed is posted, shown with Advanced
+open when the form is opened again, and posted empty when taken away. Each
+kind has its own, the other kinds none, and a pasted setup fills it in. All
+six languages at 390, 420 and 980px, Chromium and WebKit, nothing wider than
+the window or cut off. The API is faked.
+
+`sync-rows-narrow.test.cjs` checks the rows of Settings › Sync in a phone-wide
+window: a row's words keep 180px, its title is read whole, and its buttons and
+choices are inside the row, under the words where both don't fit (German's "Jetzt
+synchronisieren" and "Bearbeiten" cut the title at 390px); at 980px they are
+beside them. Sync refused, with a restore to undo, following the server, and
+off, in all six languages at 360, 390, 420 and 980px, Chromium and WebKit. The
+API is faked.
 
 `github-sync.test.cjs` checks that Settings offers GitHub beside WebDAV and
 S3 in English, Chinese, Traditional Chinese, Japanese and German at 900px and 440px. It verifies

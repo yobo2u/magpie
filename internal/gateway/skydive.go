@@ -67,6 +67,7 @@ func (s *Server) skydive(w http.ResponseWriter, r *http.Request) {
 	// turnAway is refuse before ChatGPT is asked: magpie's own
 	turnAway := func(code int, msg string) {
 		call.refused = true
+		SkydiveRecord.Add("gateway: an offer is turned away, HTTP %d", code) // msg may name an account or a key
 		refuse(code, msg)
 	}
 	if !settings.Shared().Skydive {
@@ -153,6 +154,7 @@ func (s *Server) skydive(w http.ResponseWriter, r *http.Request) {
 		if err != nil { // magpie's own: this account isn't asked
 			st := skydiveRefusal(err)
 			side.end(c.p, c.model, st, err, Usage{})
+			SkydiveRecord.Add("gateway: no session is opened, HTTP %d", st)
 			call.Fallback, call.refused = strings.Join(skipped, "; "), i == 0
 			refuse(st, err.Error())
 			return
@@ -167,6 +169,7 @@ func (s *Server) skydive(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		tried(ans.status, err)
+		skydiveTried(i+1, len(tries), ans.status, time.Since(start), err)
 		if err != nil && i < len(tries)-1 && r.Context().Err() == nil && skydiveNext(ans.status) {
 			skipped = append(skipped, c.label()+": "+err.Error())
 			skydiveMoved(tries[i+1], tries[:i+1])
@@ -387,6 +390,11 @@ type skydiveReply struct {
 	body   []byte
 }
 
+// skydiveVersion is the version of ChatGPT's own Skydive whose protocol
+// internal/skydive speaks. OpenAI goes by it, not by the offer alone, for what
+// the model may ask of the client.
+const skydiveVersion = "26.1217.1002610"
+
 // skydiveOffer sends the client's offer, as it wrote it, on p's account.
 func (s *Server) skydiveOffer(ctx context.Context, p provider.Provider, model string, body []byte) (skydiveReply, error) {
 	to := p.SkydiveURL()
@@ -404,7 +412,9 @@ func (s *Server) skydiveOffer(ctx context.Context, p provider.Provider, model st
 		return skydiveReply{status: http.StatusBadGateway}, err
 	}
 	// the account's sign-in alone, of all a Codex request is signed with:
-	// this isn't one, and it passes for no client of OpenAI's
+	// this isn't one. What asks is said to be no app of OpenAI's; the version
+	// says which of the protocol's features it knows, and without one the
+	// model isn't given those the offer names since (computer.inspect)
 	h := http.Header{}
 	for _, k := range []string{"Authorization", "Chatgpt-Account-Id"} {
 		if v := req.Header.Get(k); v != "" {
@@ -414,6 +424,7 @@ func (s *Server) skydiveOffer(ctx context.Context, p provider.Provider, model st
 	h.Set("Content-Type", "application/json")
 	h.Set("User-Agent", "skydive-client/1.0")
 	h.Set("X-Skydive-Preview", "1")
+	h.Set("OAI-Client-Version", skydiveVersion)
 	req.Header = h
 
 	var res *http.Response

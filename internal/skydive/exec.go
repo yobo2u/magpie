@@ -1,6 +1,7 @@
 package skydive
 
 import (
+	"cmp"
 	"context"
 	"math"
 	"slices"
@@ -20,8 +21,12 @@ type Desktop interface {
 	Key(k Key, down bool, mods Mod) error
 	// Type types text as it is, whatever the keyboard's layout
 	Type(text string) error
-	// Layout is a character's key on the keyboard in use
-	Layout(r rune) (uint16, bool)
+	// Layout is a character's key on the keyboard in use, and whether it
+	// takes Shift
+	Layout(r rune) (code uint16, shift, ok bool)
+	// CmdQ says a key is Q while Cmd is held: a layout can have its
+	// letters elsewhere then, as "Dvorak – QWERTY ⌘" does
+	CmdQ(code uint16) bool
 	// Draw does a drawing command
 	Draw(c Command, f Frame) error
 	// ClearDrawings takes every drawing off the screen
@@ -65,8 +70,9 @@ func moveTime(s Speed, d float64) time.Duration {
 // what came of each.
 type Executor struct {
 	Desk Desktop
-	// Frame is the picture sent now
-	Frame func() Frame
+	// Frame is the picture a command was decided on by, which was taken at
+	// seen
+	Frame func(seen time.Time) Frame
 	Speed func() Speed
 	// Allowed says why a command mustn't be done: the user has
 	// taken over, the session is paused, a review is up
@@ -74,13 +80,31 @@ type Executor struct {
 	// Review shows the user what is about to be done and waits; an error
 	// is the user's no
 	Review func(ctx context.Context, c Command) error
+	// Thumb is the display whose small picture is at a point of the picture
+	// taken at seen, 0 for none there; in is false for one of the screen
+	Thumb func(seen time.Time, x, y float64) (id uint32, in bool)
+	// Turn shows the model that display
+	Turn func(id uint32) error
+	// Reach sees to it that what is done with the pointer at a point gets to
+	// the app there, and says why it can't
+	Reach func(ctx context.Context, x, y float64) error
+	// Inspect shows the model the screen closer; nil when it can't be
+	Inspect func(ctx context.Context, seen time.Time) error
 	// Hangup ends the session, as the model asked
 	Hangup func()
 
 	now   func() time.Time
 	sleep func(context.Context, time.Duration) error
 
+	seen   time.Time // of the command being done
+	beside bool      // that one was done in the strip, not on the desktop
+	// when a command that was to take the pointer to a point last failed, and
+	// with what code: "" once the pointer was taken to one after it
+	missed   time.Time
+	missedBy string
+
 	mu     sync.Mutex
+	aim    uint32 // the display whose small picture the model's pointer is on
 	mods   Mod
 	keys   []Key
 	button string
@@ -134,8 +158,26 @@ func (e *Executor) Holding() bool {
 	return e.mods != 0 || len(e.keys) > 0 || e.button != ""
 }
 
-// Run does one command and returns when it is done.
+// Run does one command and returns when it is done. One for where the pointer
+// is fails with the one that was to take it there: the model says both at
+// once, and a click would land wherever the pointer happens to be.
 func (e *Executor) Run(ctx context.Context, u Update) error {
+	c := u.Command
+	to := mouse(c) && (u.Err != nil || c.X != nil && c.Y != nil && !c.X.Relative && !c.Y.Relative)
+	if mouse(c) && !to && e.missedBy != "" && u.Seen.Before(e.missed) {
+		return fails(e.missedBy, "the pointer didn't get to where the command before it was to take it")
+	}
+	err := e.run(ctx, u)
+	if to {
+		e.missed, e.missedBy = e.clock(), ""
+		if err != nil {
+			e.missedBy = ResultOf("", 0, err).Code
+		}
+	}
+	return err
+}
+
+func (e *Executor) run(ctx context.Context, u Update) error {
 	if u.Err != nil {
 		return u.Err
 	}
@@ -147,11 +189,68 @@ func (e *Executor) Run(ctx context.Context, u Update) error {
 			return err
 		}
 	}
-	err := e.do(ctx, u.Command)
+	e.seen, e.beside = u.Seen, false
+	done, err := e.inStrip(u.Command)
+	if !done {
+		err = e.do(ctx, u.Command)
+	}
 	if err != nil && ctx.Err() != nil {
 		return errInterrupted
 	}
 	return err
+}
+
+// inStrip does a command that is about the small pictures of the displays, by
+// which the model chooses the one it sees. The Mac's own pointer stays where
+// it is. It says whether c was one, done or not.
+func (e *Executor) inStrip(c Command) (bool, error) {
+	if !mouse(c) {
+		return false, nil
+	}
+	kind := c.Kind()
+	id := e.aimed()
+	in := id != 0
+	if c.X != nil || c.Y != nil {
+		if c.X == nil || c.Y == nil || c.X.Relative || c.Y.Relative {
+			if !in {
+				return false, nil
+			}
+			return true, fails("execution_failed", "the pointer is on a display's small picture: give a point")
+		}
+		if in = false; e.Thumb != nil {
+			id, in = e.Thumb(e.seen, c.X.Value, c.Y.Value)
+		}
+	}
+	if !in {
+		e.aimAt(0)
+		return false, nil
+	}
+	e.beside = true
+	switch {
+	case id == 0:
+		return true, fails("execution_failed", "no display is there")
+	case kind != "move" && kind != "click":
+		return true, fails("execution_failed", "a display's small picture can only be clicked")
+	case e.heldButton() != "":
+		return true, fails("execution_failed", "a mouse button is held")
+	case kind == "move":
+		e.aimAt(id)
+		return true, nil
+	}
+	e.aimAt(0)
+	return true, e.Turn(id)
+}
+
+func (e *Executor) aimed() uint32 {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.aim
+}
+
+func (e *Executor) aimAt(id uint32) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.aim = id
 }
 
 func fails(code, msg string) error { return &CommandError{Code: code, Message: msg} }
@@ -212,6 +311,10 @@ func (e *Executor) do(ctx context.Context, c Command) error {
 		return e.wait(ctx, sleepFor(c))
 	case "wait":
 		return nil
+	case "inspect":
+		if e.Inspect != nil {
+			return e.Inspect(ctx, e.seen)
+		}
 	case "confirm":
 		if strings.EqualFold(c.Action, "cancel") {
 			return nil
@@ -231,12 +334,12 @@ func (e *Executor) do(ctx context.Context, c Command) error {
 			e.Hangup()
 		}
 		return nil
-	case "clear":
+	case "clear", "annotations.clear":
 		e.Desk.ClearDrawings()
 		return nil
 	}
 	if e.Desk != nil && IsDrawing(c) {
-		return e.Desk.Draw(c, e.Frame())
+		return e.Desk.Draw(c, e.Frame(e.seen))
 	}
 	return fails("unsupported_command", c.Type)
 }
@@ -259,7 +362,7 @@ func sleepFor(c Command) time.Duration {
 // point is where a command points on the desktop, the pointer's own place
 // where it gives none.
 func (e *Executor) point(c Command) (float64, float64, error) {
-	f := e.Frame()
+	f := e.Frame(e.seen)
 	cx, cy := e.Desk.Cursor()
 	if c.X == nil && c.Y == nil {
 		return cx, cy, nil
@@ -341,7 +444,20 @@ func (e *Executor) glideFor(ctx context.Context, x, y float64, speed *float64, l
 			return err
 		}
 	}
-	return e.move(ctx, x, y)
+	err := e.reach(ctx, x, y)
+	if err == errInterrupted {
+		return err
+	}
+	// there even when it isn't to do anything there: what comes next is
+	// refused too, where from another place it would press what is at that
+	return cmp.Or(e.move(ctx, x, y), err)
+}
+
+func (e *Executor) reach(ctx context.Context, x, y float64) error {
+	if e.Reach == nil {
+		return nil
+	}
+	return e.Reach(ctx, x, y)
 }
 
 // move puts the pointer there, with what is held. Like every key and button
@@ -361,6 +477,9 @@ func (e *Executor) move(ctx context.Context, x, y float64) error {
 // at the same place counts up, for a double click.
 func (e *Executor) press(ctx context.Context, button string) error {
 	x, y := e.Desk.Cursor()
+	if err := e.reach(ctx, x, y); err != nil {
+		return err
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if err := ctx.Err(); err != nil {
@@ -442,7 +561,7 @@ func (e *Executor) hold(ctx context.Context, c Command) error {
 		if !ok {
 			return fails("unsupported_key", c.Key)
 		}
-		return e.keyDown(ctx, k)
+		return e.keyDown(ctx, k.bare())
 	}
 	button, ok := buttonNamed(c.Button)
 	if !ok {
@@ -467,7 +586,7 @@ func (e *Executor) release(c Command) error {
 		if !ok {
 			return fails("unsupported_key", c.Key)
 		}
-		return e.keyUp(k)
+		return e.keyUp(k.bare())
 	case c.Button != "":
 		button, ok := buttonNamed(c.Button)
 		if !ok {
@@ -486,8 +605,10 @@ func (e *Executor) denied(mods Mod, k Key) bool {
 	if k.Mod != 0 || !slices.Contains(deniedQ, mods&^ModFn) {
 		return false
 	}
-	q, ok := KeyNamed("q", e.Desk.Layout)
-	return ok && q == k
+	if q, ok := KeyNamed("q", e.Desk.Layout); ok && q.Code == k.Code {
+		return true
+	}
+	return e.Desk.CmdQ(k.Code)
 }
 
 func (e *Executor) keyDown(ctx context.Context, k Key) error {
@@ -577,6 +698,9 @@ func (e *Executor) chord(ctx context.Context, c chord) error {
 	if !ok {
 		return fails("unsupported_key", c.key)
 	}
+	if k.Shift {
+		k, c.mods = k.bare(), c.mods|ModShift
+	}
 	held := e.heldMods()
 	if e.denied(held|c.mods, k) { // before a modifier goes down
 		return errDenied
@@ -636,7 +760,11 @@ func (e *Executor) scroll(ctx context.Context, c Command) error {
 			return err
 		}
 	}
-	sx, sy := e.Frame().Scale()
+	x, y := e.Desk.Cursor()
+	if err := e.reach(ctx, x, y); err != nil {
+		return err
+	}
+	sx, sy := e.Frame(e.seen).Scale()
 	var dx, dy float64
 	if c.DX != nil {
 		dx = c.DX.Value * sx
