@@ -265,6 +265,8 @@ var turnRules = struct {
 	// compacted is each conversation (ruleConv) magpie saw compact, until
 	// its next request: the key its turn was decided under then
 	compacted map[string]compaction
+	// when m and compacted are trimmed (trimMap)
+	bound, compactedBound mapBound
 }{m: map[string]turnRule{}, compacted: map[string]compaction{}}
 
 // compaction is a conversation's compaction as ruleFor saw it: the rule
@@ -376,7 +378,7 @@ func carryCompacted(key string, req *Request, tr turnRule, had bool, turn int, w
 	conv := ruleConv(key)
 	if compacting(req) {
 		if had {
-			turnRules.compacted[conv] = compaction{from: key, at: now}
+			keepCompaction(conv, compaction{from: key, at: now}, now)
 		}
 		return turnRule{}, false
 	}
@@ -421,7 +423,7 @@ func carryCompacted(key string, req *Request, tr turnRule, had bool, turn int, w
 		return turnRule{}, false
 	}
 	was.turn = turn
-	turnRules.m[key] = was
+	keepRule(key, was, now)
 	return was, true
 }
 
@@ -457,7 +459,7 @@ func carryRewritten(key string, req *Request, had bool, turn int, said string, n
 		return turnRule{}, false
 	}
 	was.turn = turn
-	turnRules.m[key] = was
+	keepRule(key, was, now)
 	return was, true
 }
 
@@ -678,7 +680,7 @@ func ruleIn(key string, g provider.Group, ms []provider.Member, req *Request, ag
 		}
 		if grown, ok := outgrown(g, ctx, hit, q); ok {
 			hit = grown
-			turnRules.m[key] = turnRule{turn: turn, said: tr.said, nth: tr.nth, use: hit.Use, n: hit.N, at: now, input: tr.input, intent: q.Intent, by: tr.by, effort: tr.effort, wanted: tr.wanted, answered: tr.answered, size: size, hour: tr.hour, cold: tr.cold, down: tr.down, reqs: tr.reqs + 1, upAt: tr.upAt, downAt: tr.downAt}
+			keepRule(key, turnRule{turn: turn, said: tr.said, nth: tr.nth, use: hit.Use, n: hit.N, at: now, input: tr.input, intent: q.Intent, by: tr.by, effort: tr.effort, wanted: tr.wanted, answered: tr.answered, size: size, hour: tr.hour, cold: tr.cold, down: tr.down, reqs: tr.reqs + 1, upAt: tr.upAt, downAt: tr.downAt}, now)
 			return hit
 		}
 		if up, ok := stepUp(g, ctx, tr, hit, q, steps); ok {
@@ -687,7 +689,7 @@ func ruleIn(key string, g provider.Group, ms []provider.Member, req *Request, ag
 			// before keeps that it was, and moves down no more
 			hit = up
 			hit.Down = tr.down
-			turnRules.m[key] = turnRule{turn: turn, said: tr.said, nth: tr.nth, use: hit.Use, n: hit.N, at: now, input: tr.input, intent: q.Intent, ruleIntent: provider.IntentHard, by: tr.by, effort: tr.effort, wanted: tr.wanted, answered: tr.answered, size: size, hour: tr.hour, cold: tr.cold, step: hit.Step, down: tr.down, reqs: tr.reqs + 1, upAt: cmp.Or(tr.upAt, tr.reqs+1), downAt: tr.downAt}
+			keepRule(key, turnRule{turn: turn, said: tr.said, nth: tr.nth, use: hit.Use, n: hit.N, at: now, input: tr.input, intent: q.Intent, ruleIntent: provider.IntentHard, by: tr.by, effort: tr.effort, wanted: tr.wanted, answered: tr.answered, size: size, hour: tr.hour, cold: tr.cold, step: hit.Step, down: tr.down, reqs: tr.reqs + 1, upAt: cmp.Or(tr.upAt, tr.reqs+1), downAt: tr.downAt}, now)
 			return hit
 		} else if dn, ok := stepDown(g, ctx, tr, hit, q, steps, down, downCost); ok {
 			// held on the easy rule from here, which a stuck round can
@@ -697,7 +699,7 @@ func ruleIn(key string, g provider.Group, ms []provider.Member, req *Request, ag
 			// requests, instead of spending the strong model's price on
 			// the rest of it; the trace names the latest move, this one
 			hit = dn
-			turnRules.m[key] = turnRule{turn: turn, said: tr.said, nth: tr.nth, use: hit.Use, n: hit.N, at: now, input: tr.input, intent: q.Intent, ruleIntent: provider.IntentEasy, by: tr.by, effort: tr.effort, wanted: tr.wanted, answered: tr.answered, size: size, hour: tr.hour, cold: tr.cold, step: tr.step, down: hit.Down, reqs: tr.reqs + 1, upAt: tr.upAt, downAt: tr.reqs + 1}
+			keepRule(key, turnRule{turn: turn, said: tr.said, nth: tr.nth, use: hit.Use, n: hit.N, at: now, input: tr.input, intent: q.Intent, ruleIntent: provider.IntentEasy, by: tr.by, effort: tr.effort, wanted: tr.wanted, answered: tr.answered, size: size, hour: tr.hour, cold: tr.cold, step: tr.step, down: hit.Down, reqs: tr.reqs + 1, upAt: tr.upAt, downAt: tr.reqs + 1}, now)
 			return hit
 		} else if hit.Held && tr.step != nil && (tr.down == nil || tr.ruleIntent == provider.IntentHard) {
 			hit.Step, hit.Down = tr.step, tr.down // moved up earlier in the turn, and held there
@@ -710,7 +712,7 @@ func ruleIn(key string, g provider.Group, ms []provider.Member, req *Request, ag
 				if cur.reqs > 0 {
 					cur.reqs++
 				}
-				turnRules.m[key] = cur
+				keepRule(key, cur, now)
 			}
 		}
 		return hit
@@ -869,19 +871,7 @@ func ruleIn(key string, g provider.Group, ms []provider.Member, req *Request, ag
 		// answered while the classifier was asked
 		input, answered, hour, cold, by = cur.input, cur.answered, cur.hour, cur.cold, cur.by
 	}
-	turnRules.m[key] = turnRule{turn: turn, said: said, nth: nth, use: hit.Use, n: hit.N, at: now, input: input, intent: q.Intent, ruleIntent: ruleIntent, by: by, effort: hit.Pick, wanted: hit.Wanted, answered: answered, size: size, hour: hour, cold: cold, reqs: 1}
-	if len(turnRules.m) > 4096 {
-		for k, tr := range turnRules.m {
-			if now.Sub(tr.at) > stickKeep {
-				delete(turnRules.m, k)
-			}
-		}
-		for k, c := range turnRules.compacted {
-			if now.Sub(c.at) > stickKeep {
-				delete(turnRules.compacted, k)
-			}
-		}
-	}
+	keepRule(key, turnRule{turn: turn, said: said, nth: nth, use: hit.Use, n: hit.N, at: now, input: input, intent: q.Intent, ruleIntent: ruleIntent, by: by, effort: hit.Pick, wanted: hit.Wanted, answered: answered, size: size, hour: hour, cold: cold, reqs: 1}, now)
 	return hit
 }
 
@@ -1253,7 +1243,7 @@ func ruleAnswered(key string, u Usage, cold time.Duration, c candidate) {
 			by.before = &priorAnswer{by: was, at: tr.answered, input: tr.input, cold: tr.cold, hour: tr.hour}
 		}
 		tr.input, tr.answered, tr.hour, tr.cold, tr.by = n, now, tr.hour.after(u, now), cold, by
-		turnRules.m[key] = tr
+		keepRule(key, tr, now)
 	}
 }
 

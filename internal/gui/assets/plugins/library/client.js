@@ -1100,7 +1100,21 @@ magpie.plugin("library", (ctx) => {
   // alone, and kept the page's old mcpNoTrack, so it never moved (ggbr on
   // Discord).
   const MCP_PART = ["agents", "servers", "foundServers", "projects", "plugins", "mcpHub", "mcpNoTrack",
-    "hubPath", "hubNote", "hubName", "hubAllTools", "hubCode", "hubFindsItself", "hubOnDemandOver", "hubOnDemandQuery"];
+    "hubPath", "hubNote", "hubName", "hubAllTools", "hubCode", "hubFindsItself", "hubOnDemandOver", "hubOnDemandQuery", "iconsDue"];
+  // The servers' websites are being asked for their icons (iconsDue): the
+  // page is read again for them a few times, then left to the next read.
+  const ICON_READS = [3000, 8000, 20000];
+  let iconReads = 0, iconTimer = 0;
+  function awaitIcons(due) {
+    if (!due) iconReads = 0;
+    else if (!iconTimer && iconReads < ICON_READS.length) {
+      iconTimer = setTimeout(async () => {
+        iconTimer = 0;
+        if (!document.querySelector(".proto-menu")) await quietLoad(); // not from under a menu
+        awaitIcons(lib.iconsDue); // one that didn't read, a dialog being open, took its turn too
+      }, ICON_READS[iconReads++]);
+    }
+  }
   function take(v) {
     // a rule renamed or removed, here or elsewhere, moves its share: the
     // tags ask again when next drawn. A change to the MCP servers alone
@@ -1128,6 +1142,7 @@ magpie.plugin("library", (ctx) => {
     savedView = v;
     chipView();
     taken++;
+    awaitIcons(v.iconsDue);
     if (agentless() !== wasAgentless) {
       wasAgentless = agentless();
       try { localStorage.setItem("magpie.libAgentless", wasAgentless ? "1" : "0"); } catch {}
@@ -1236,7 +1251,7 @@ magpie.plugin("library", (ctx) => {
     }
   }
   // the library as the page shows it: what a change did is said once, not shown
-  const seen = (v) => JSON.stringify({ ...v, result: undefined });
+  const seen = (v) => JSON.stringify({ ...v, result: undefined, iconsDue: undefined });
 
   // Every change answers with the page as it is after it, and what it did;
   // one to the instructions with them alone, the rest kept as it is (#1624).
@@ -13712,7 +13727,6 @@ magpie.plugin("library", (ctx) => {
   // grill-with-docs tells the agent to call grilling and domain-modeling,
   // and alone it does nothing): named under the list, picked only when
   // the user asks. rows carry calls as the keys of the rows they call.
-  const andNames = (xs) => new Intl.ListFormat(intlLang()).format(xs);
   function callsPick(line, rows, pick, onPick) {
     const byKey = new Map(rows.map((x) => [x.key ?? x.path, x]));
     const callers = [], want = [];
@@ -13724,7 +13738,7 @@ magpie.plugin("library", (ctx) => {
     }
     if (!want.length) { line.replaceChildren(); line.hidden = true; return; }
     const nm = (x) => x.displayName || x.name;
-    const names = andNames(want.map((k) => nm(byKey.get(k))));
+    const names = listNames(want.map((k) => nm(byKey.get(k))));
     const go = button(want.length === 1 ? t("Pick it too") : t("Pick them too"), "link", () => { for (const k of want) pick.add(k); onPick(); });
     line.replaceChildren(el("span", "", callers.length === 1 ? t("{skill} calls {names}.", { skill: nm(callers[0]), names }) : t("The skills you picked call {names}.", { names })), " ", go);
     line.hidden = false;
@@ -13841,15 +13855,15 @@ magpie.plugin("library", (ctx) => {
       line.append(el("span", "note", text), act);
     };
     if (add.length) {
-      part(t("Calls {names}, not in the library yet.", { names: andNames(add.map((c) => c.name)) }), button(add.length === 1 ? t("Add it too") : t("Add them too"), "link", async (e, b) => {
+      part(t("Calls {names}, not in the library yet.", { names: listNames(add.map((c) => c.name)) }), button(add.length === 1 ? t("Add it too") : t("Add them too"), "link", async (e, b) => {
         b.disabled = true;
-        if (!await change("skills/add-calls", { name: s.name }, (res) => t("{name} is in the library now", { name: andNames(res?.installed?.length ? res.installed : add.map((c) => c.name)) }))) b.disabled = false;
+        if (!await change("skills/add-calls", { name: s.name }, (res) => t("{name} is in the library now", { name: listNames(res?.installed?.length ? res.installed : add.map((c) => c.name)) }))) b.disabled = false;
         else after?.();
       }));
     }
     if (give.length) {
       const agents = [...new Set(give.flatMap((c) => c.lacks || []))];
-      const names = andNames(give.map((c) => c.have)), who = andNames(agents.map(nameOf));
+      const names = listNames(give.map((c) => c.have)), who = listNames(agents.map(nameOf));
       part(t("Calls {names}, not given to {agents}.", { names, agents: who }), button(give.length === 1 ? t("Give it too") : t("Give them too"), "link", async (e, b) => {
         b.disabled = true;
         if (!await change("skills/agents-some", { names: give.map((c) => c.have), agents, on: true }, t("{name} is given to {agents}", { name: names, agents: who }))) b.disabled = false;

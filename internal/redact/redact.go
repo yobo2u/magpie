@@ -493,10 +493,27 @@ const (
 // placeholderRe is a placeholder as Mask writes it.
 var placeholderRe = lazyre.New(`\{\{[A-Z][A-Z0-9_]*_[a-z2-7]{8}\}\}`)
 
-// HasPlaceholder says whether s holds text written as Mask writes a
-// placeholder, in JSON or not.
-func HasPlaceholder(s string) bool {
-	return strings.Contains(s, "{{") && placeholderRe.MatchString(s)
+// PlaceholderLen is how long the placeholder s starts with is, written as
+// Mask writes one (placeholderRe), and 0 when s starts with none.
+func PlaceholderLen(s string) int {
+	if len(s) < len("{{A_abcdefgh}}") || s[0] != '{' || s[1] != '{' || s[2] < 'A' || s[2] > 'Z' {
+		return 0
+	}
+	end := 3
+	for end < len(s) && (s[end] == '_' || '0' <= s[end] && s[end] <= '9' || 'A' <= s[end] && s[end] <= 'Z' || 'a' <= s[end] && s[end] <= 'z') {
+		end++
+	}
+	key := end - 8
+	if key < 4 || s[key-1] != '_' || !strings.HasPrefix(s[end:], "}}") {
+		return 0
+	}
+	for i := 3; i < end; i++ {
+		c := s[i]
+		if small := 'a' <= c && c <= 'z'; i < key && small || i >= key && !small && (c < '2' || c > '7') {
+			return 0
+		}
+	}
+	return end + len("}}")
 }
 
 // notAVariable turns away what stands in for a value: ${PASS}, <password>, ****.
@@ -1064,6 +1081,7 @@ func makeRoom() {
 		}
 	}
 	reindexKnown()
+	reindexShapes()
 }
 
 // put is how o sends a value: as its placeholder, or as a made-up key of
@@ -1625,7 +1643,9 @@ func ruleSpans(s string, o Options) []span {
 			found = append(found, boldSpans(s)...)          // boldlabel.go
 			found = append(found, anchoredSpans(s)...)      // yamlanchor.go
 			found = append(found, codeSpans(s)...)          // mdvalue.go
+			found = append(found, codeValueSpans(s)...)     // codevalue.go
 			found = append(found, cellSpans(s)...)          // mdvalue.go
+			found = append(found, apartSpans(s)...)         // apartvalue.go
 		}
 		found = append(found, boldPersonal(s, lower, o)...) // boldperson.go
 		for _, sp := range split {
@@ -2598,7 +2618,7 @@ func restoreNoting(g *given, s string, escaped bool, put map[string]int, unresol
 	} else {
 		s = restoreShapes(s, put)
 	}
-	if !strings.Contains(s, "_") {
+	if !mayPlace(s) {
 		return s, shaped
 	}
 	var backs []putBack

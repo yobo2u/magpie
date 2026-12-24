@@ -153,8 +153,8 @@ type Settings struct {
 	// in percent (mirror960896 on X): 0 is magpie's own, else
 	// WallpaperShowMin to WallpaperShowMax. Set on the picture's route.
 	WallpaperShow int `json:"wallpaperShow,omitempty"`
-	// WallpaperDir is a local folder whose pictures magpie picks from at
-	// random each time it opens (chen on Discord). This computer's own
+	// WallpaperDir is a local folder whose pictures magpie picks from each
+	// time it opens, at random or in WallpaperOrder (chen on Discord). This computer's own
 	// (KeepOwn): another computer has its own folders. Set and cleared on
 	// appearance/wallpaper.
 	WallpaperDir string `json:"wallpaperDir,omitempty"`
@@ -162,6 +162,11 @@ type Settings struct {
 	// WallpaperDir, so the next open picks another when the folder has more
 	// than one picture. This computer's own (KeepOwn).
 	WallpaperFile string `json:"wallpaperFile,omitempty"`
+	// WallpaperOrder is how the next picture of WallpaperDir is picked:
+	// "" at random, WallpaperByName the one after the last by file name
+	// (chen on Discord). It goes with the folder (KeepOwn), set on
+	// appearance/folder.
+	WallpaperOrder string `json:"wallpaperOrder,omitempty"`
 	// WallpaperOff hides the saved background image without removing the
 	// picture or its folder source, so clicking the thumbnail toggles it
 	// back on and persists across updates (chen on Discord). This
@@ -2012,6 +2017,10 @@ type SkydivePrefs struct {
 	// out since stays chosen: its sessions are refused, not opened on
 	// another's allowance.
 	Account string `json:"account,omitempty"`
+	// Language is the one the user speaks, by its ISO 639-1 code, told to
+	// the speech-to-text model when another model than ChatGPT's works the
+	// screen. "" leaves it to be heard.
+	Language string `json:"language,omitempty"`
 	// Speed is how the pointer and keys go: "" (balanced), "deliberate"
 	// or "fast".
 	Speed string `json:"speed,omitempty"`
@@ -2055,6 +2064,8 @@ func (p SkydivePrefs) Check() error {
 		return fmt.Errorf("%q isn't a Skydive model", p.Model)
 	case p.Speed != "" && p.Speed != "deliberate" && p.Speed != "fast":
 		return fmt.Errorf("%q isn't a Skydive speed", p.Speed)
+	case p.Language != "" && (len(p.Language) != 2 || strings.Trim(p.Language, "abcdefghijklmnopqrstuvwxyz") != ""):
+		return fmt.Errorf("%.40q isn't a language's code", p.Language)
 	case len(p.Account) > 200 || strings.ContainsFunc(p.Account, func(r rune) bool { return r <= ' ' || r > '~' }):
 		return fmt.Errorf("%.40q isn't an account's id", p.Account)
 	case len(p.Instructions) > SkydiveInstructionsMost:
@@ -2531,6 +2542,9 @@ const (
 	WallpaperShowSelf = 16
 )
 
+// WallpaperByName is WallpaperOrder's file name order; "" is random.
+const WallpaperByName = "name"
+
 // WallpaperPath is the picture behind the window's pages, as it was
 // chosen, in magpie's folder.
 func WallpaperPath() string { return appdir.Join(Dir(), "wallpaper") }
@@ -2845,6 +2859,7 @@ func (s *Settings) KeepOwn(cur Settings) {
 	// this computer's switch
 	s.AgentTelemetryOff = cur.AgentTelemetryOff
 	s.WallpaperDir, s.WallpaperFile, s.WallpaperOff = cur.WallpaperDir, cur.WallpaperFile, cur.WallpaperOff
+	s.WallpaperOrder = cur.WallpaperOrder
 }
 
 // Wires is ModelWires with the provider's own id of each model the user

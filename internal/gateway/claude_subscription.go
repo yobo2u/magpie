@@ -459,6 +459,12 @@ type subscriptionRun struct {
 	// began waiting on them
 	asked    []string
 	parkedAt time.Time
+	// bareNames is the client's tools the run called by their bare names
+	// and hasn't been told its own for (noteBare)
+	bareNames []string
+	// ownSearch says Claude Code's own WebSearch is on: a call of it is
+	// not the client's tool of that name
+	ownSearch bool
 
 	// started is when it was started, and active when its turn under way
 	// began (r.mu), for `magpie claude-code runs` (claudeRunList)
@@ -668,10 +674,15 @@ func claudeWorkDir() (string, error) {
 // it names (clientNamedWorkPlace), as Claude Code ("Primary working directory:", or just "CWD:"
 // on a --bare run), Codex (<cwd>), OpenCode ("Working directory:") and pi
 // ("Current working directory:") write it; "" when they name none, or one
-// that isn't an absolute path to a folder on this computer (a caller
-// elsewhere). The model's own words are not read: what it says is no
-// caller's.
+// that isn't an absolute path to a folder on this computer. The model's
+// own words are not read: what it says is no caller's.
+//
+// An agent on another computer (req.elsewhere) names a folder there: its
+// run is told that one and its system (envElsewhere).
 func clientWorkDir(req *Request) string {
+	if req.elsewhere {
+		return ""
+	}
 	dir := clientNamedWorkDir(req)
 	if dir == "" || !filepath.IsAbs(dir) {
 		return ""
@@ -811,6 +822,11 @@ func claudeEnvReminder(text string) (string, bool) {
 // magpie's temp folder and its model was told both (fysly on X). The
 // path's &, < and > come as entities (workDirIn reads them the same way).
 var clientSaidWorkDir = lazyre.New(`(?m)^\s*(?:-\s*)?(?:Primary working directory|Working directory|Current working directory|CWD): *([^\r\n]+)$|<cwd>\s*([^<\r\n]+?)\s*</cwd>`)
+
+// clientSaidSystem is a line of the caller's instructions that states the
+// system it is on: " - Platform: darwin" and " - OS Version: …" (Claude
+// Code), "  Platform: linux" (OpenCode), "Operating System: macOS", "OS: …".
+var clientSaidSystem = lazyre.New(`(?mi)^\s*(?:[-*]\s*)?(?:Platform|OS|OS Version|Operating System): *\S`)
 
 // clientTurnWorkDir is where a caller says its working directory is in a
 // turn of the conversation, on a line of its own: Codex's
@@ -1289,6 +1305,10 @@ func (b *subscriptionBridge) startRun(ctx context.Context, req *Request, model, 
 		req.envElsewhere = named != ""
 		req.envInTurns = inTurns
 		req.envDir = named
+		if req.elsewhere && named != "" && !inTurns {
+			req.envGitUnsaid = provider.GitSaid(req.System) == ""
+			req.envSystemUnsaid = !clientSaidSystem.MatchString(req.System)
+		}
 		// a caller on another computer that names no folder: Claude Code's
 		// environment is this computer's, and the tools run on the
 		// caller's (packinggoods on Discord: a Mac client of a Windows
@@ -1594,7 +1614,7 @@ func (b *subscriptionBridge) startRun(ctx context.Context, req *Request, model, 
 	}
 	cmd.Stdout, cmd.Stderr = stdoutW, stderrW
 
-	run := &subscriptionRun{bridge: b, token: token, model: model, cmd: cmd, tmp: tmp, schema: len(req.Format.schema()) > 0, pending: map[string]chan mcpToolResult{}, stdin: stdin, effort: req.Effort, sessions: sessions, started: time.Now()}
+	run := &subscriptionRun{bridge: b, token: token, model: model, cmd: cmd, tmp: tmp, schema: len(req.Format.schema()) > 0, pending: map[string]chan mcpToolResult{}, stdin: stdin, effort: req.Effort, sessions: sessions, started: time.Now(), ownSearch: req.WebSearch}
 	run.owner.Store(&owner)
 	if run.claude = binary; binary.wsl == nil {
 		run.version = claudeCodeVersion(binary.path)
@@ -1832,7 +1852,7 @@ func claudePrint(req *Request, binary claudeCLI) (code, why string) {
 		is        bool
 		code, why string
 	}{
-		{req.guardPrint, guardPrintCode, "the request asks for auto mode's check, which the Claude Code this model needs gives back only as claude -p; the plan counts that at about twice the interactive mode's"},
+		{req.guardPrint, guardPrintCode, "the request asks for auto mode's check, which the newer Claude Code it needs gives back only as claude -p; the plan counts that at about twice the interactive mode's"},
 		{urlImages(req.Messages) > 0, "image", "an image known by its URL"},
 		{req.tuiRefused, thirdPartyCode, "Anthropic refused this agent's system prompt in the interactive mode as a third-party app's"},
 		{req.unpasted, unpastedCode, "Claude Code's interactive mode here didn't take this message, or an image pasted into it; the plan counts a -p run at about twice the interactive mode's, and it starts without the interactive run's cache"},
@@ -5498,6 +5518,10 @@ func (r *subscriptionRun) readOutput(rd io.Reader) {
 	// message, as after Claude Code's own call. Only once a reply: told
 	// again, the words go to the client as written.
 	var calls textCalls
+	// The reply's words after it called the client's tools by their bare
+	// names, held back the same way, and the ones this message called so.
+	var bare bareCalls
+	var bareNow []string
 	// A turn whose result came with no message begun since the last one:
 	// Claude Code took the user's message and answered nothing, or only
 	// in words of its own (<synthetic>). Its segment, left open, was
@@ -5509,6 +5533,7 @@ func (r *subscriptionRun) readOutput(rd io.Reader) {
 	retell := false      // the run is told to make its calls once this turn's result is in
 	answerAsked := false // the interactive mode's turn was asked for its answer tool's call
 	retold := false      // this reply was told so
+	retellAsk := ""      // what it is told then
 	var pmu sync.Mutex   // held for each line, and by quiet's settle
 	var quiet *time.Timer
 	text := func(s string) {
@@ -5517,9 +5542,17 @@ func (r *subscriptionRun) readOutput(rd io.Reader) {
 			r.emit(Event{Kind: KText, Text: s})
 		}
 	}
-	said := func(s string) { text(calls.push(s)) }
+	said := func(s string) { text(bare.push(calls.push(s))) }
 	// what each message's end does, once its stop is known
 	end := func(why string) {
+		if why == "tool_use" && len(bareNow) > 0 {
+			// Claude Code answers these itself, that there is no such
+			// tool: what the model says to that is no answer yet
+			log.Printf("claude: a reply called %s by the bare name, which its run has none of", strings.Join(bareNow, ", "))
+			r.noteBare(bareNow)
+			bareNow = nil
+			bare.holding = bare.holding || !theirs && !retold && r.stdin != nil
+		}
 		// A message that stops to call tools but shows the client none of
 		// them, each told already by its own call (onCall), goes on too:
 		// ended here, the client was told tool_use with no tool_use block,
@@ -5532,11 +5565,26 @@ func (r *subscriptionRun) readOutput(rd io.Reader) {
 		} else if why == "refusal" && !theirs {
 			// the attempt Claude Code retracts: its held words go with it
 			inside, refused, calls = true, true, textCalls{}
+			bare.begin(true)
 		} else if why != "" {
 			held, seen := calls.end()
+			if bare.holding && !theirs && why == "end_turn" && !retold {
+				retell, retold, inside = true, true, true
+				retellAsk = bareCallsAsk(r.takeBare())
+				if seen {
+					retellAsk += " " + textCallsAsk
+				}
+				log.Printf("claude: a reply ended after calling tools by their bare names (%d bytes held back); its run is told the names it has them under", len(bare.held)+len(held))
+				return
+			}
+			text(bare.release())
+			if !theirs {
+				r.takeBare() // no result of the client's to tell them with
+			}
 			switch {
 			case seen && !theirs && why == "end_turn" && !retold && r.stdin != nil:
 				retell, retold, inside = true, true, true
+				retellAsk = textCallsAsk
 				log.Printf("claude: a reply wrote its tool calls as text (%d bytes held back); its run is told to make them", len(held))
 				return
 			case seen && theirs:
@@ -5581,6 +5629,7 @@ func (r *subscriptionRun) readOutput(rd io.Reader) {
 			r.answerName != "" && name == r.answerName ||
 			r.advice != nil && name == advisorTool
 		refused := r.allowed != nil && !r.allowed[name]
+		declared := r.tools[name] && !(r.ownSearch && called == "WebSearch")
 		// a tool the client announced but hasn't loaded yet (Claude
 		// Code's deferred tools, told by name in the conversation and
 		// not in tools until a ToolSearch) is called by the client's
@@ -5600,12 +5649,19 @@ func (r *subscriptionRun) readOutput(rd io.Reader) {
 		// its WebSearch, and a call of a tool the turn may not call
 		// (mcpCall): the client is never shown it
 		if !ok || search || refused {
+			if !ok && !search && !refused && declared && !slices.Contains(bareNow, name) {
+				bareNow = append(bareNow, name)
+			}
 			own[index] = true
 			return "", false
 		}
+		// it has the names right after all: the words before the call are
+		// the reply's
+		text(bare.release())
 		theirs, shown = true, true
 		r.mu.Lock()
 		r.asked = append(r.asked, name)
+		r.bareNames = slices.DeleteFunc(r.bareNames, func(n string) bool { return n == name })
 		r.mu.Unlock()
 		return name, true
 	}
@@ -5614,6 +5670,8 @@ func (r *subscriptionRun) readOutput(rd io.Reader) {
 	ownSearches := 0
 	begin := func(id, model string, u cliUsage) {
 		own, theirs, stopped, shown = map[int]bool{}, false, false, false
+		bareNow = nil
+		bare.begin(cut)
 		// Anthropic answers on the account's sign-in: a refusal it had
 		// that wasn't known to be one is none (provider/claude_auth.go),
 		// and is gone before the client hears of the answer. Cleared only
@@ -5648,7 +5706,7 @@ func (r *subscriptionRun) readOutput(rd io.Reader) {
 		if lateFrom != "" {
 			lateSpent, lateFrom = lateFrom, ""
 		}
-		calls, retold = textCalls{}, false
+		calls, bare, retold = textCalls{}, bareCalls{}, false
 		r.mu.Lock()
 		r.asked = nil
 		r.mu.Unlock()
@@ -5954,15 +6012,16 @@ func (r *subscriptionRun) readOutput(rd io.Reader) {
 			return
 		}
 		if envelope.Type == "result" && retell && !envelope.IsError {
-			// the turn whose reply wrote its calls as text is over: the run
-			// is told to make them, and the reply goes on in its answer
+			// the turn whose reply wrote its calls as text, or made them
+			// by bare names, is over: the run is told to make them, and
+			// the reply goes on in its answer
 			retell = false
-			calls = textCalls{}
+			calls, bare = textCalls{}, bareCalls{}
 			ask, _ := json.Marshal(map[string]any{"type": "user", "uuid": newUUID(), "message": map[string]any{"role": "user",
-				"content": []map[string]any{{"type": "text", "text": textCallsAsk}}}})
+				"content": []map[string]any{{"type": "text", "text": retellAsk}}}})
 			if err := r.tell(ask); err != nil {
 				inside = false
-				r.emit(Event{Kind: KError, Text: "Claude Code could not be told to make the tool calls its reply wrote as text: " + err.Error(), Status: http.StatusBadGateway, RequestID: reqID})
+				r.emit(Event{Kind: KError, Text: "Claude Code could not be told to make its reply's tool calls again: " + err.Error(), Status: http.StatusBadGateway, RequestID: reqID})
 				r.endSegment()
 			}
 			return
@@ -6060,7 +6119,8 @@ func (r *subscriptionRun) readOutput(rd io.Reader) {
 				r.endSegment()
 			case goingOn:
 				held, _ := calls.end()
-				text(held)
+				text(bare.release() + held)
+				r.takeBare()
 				r.emit(Event{Kind: KStop, Stop: stopFromAnthropic("end_turn")})
 				r.endSegment()
 			case silent && r.waitingOnReply():
@@ -6817,6 +6877,29 @@ const envElsewhereNote = "\n\nThe environment these instructions describe (worki
 // after them, in the run's first message, not before.
 const envElsewhereLeanNote = "\n\nThe environment these instructions describe (working directory, platform, OS, shell, git status) is the one every tool runs in. Where an environment given elsewhere in this conversation differs, go by these instructions; nothing has changed and there is no need to check."
 
+// envUnsaidNote ends envElsewhereNote and envElsewhereLeanNote for an agent
+// on another computer whose instructions name its folder and leave out its
+// system, or whether the folder is in a git repository (envSystemUnsaid,
+// envGitUnsaid), as pi's leave out both: the only word of them the model had
+// was then the run's own environment's, said of the computer and the folder
+// the run is on. "" when nothing is left out. where is where that
+// environment comes, as the note before says it. It names no app and no
+// vendor.
+func envUnsaidNote(req *Request, where string) string {
+	var what string
+	switch {
+	case req.envSystemUnsaid && req.envGitUnsaid:
+		what = "the platform, OS version, shell or whether that folder is in a git repository"
+	case req.envSystemUnsaid:
+		what = "the platform, OS version or shell"
+	case req.envGitUnsaid:
+		what = "whether that folder is in a git repository"
+	default:
+		return ""
+	}
+	return " If these instructions don't say " + what + ", that is not known: don't take it from an environment given " + where + "."
+}
+
 // envUnknownNote follows the caller's instructions when the caller is on
 // another computer and names no folder: Claude Code's environment (its
 // platform, OS, shell and folder) is the gateway's, which no tool runs
@@ -6851,9 +6934,9 @@ func envNote(req *Request) string {
 	case req.envElsewhere && req.envInTurns:
 		return envTurnsNote(req.envDir)
 	case req.envElsewhere && (req.leanPrompt || req.appendPrompt):
-		return envElsewhereLeanNote
+		return envElsewhereLeanNote + envUnsaidNote(req, "elsewhere in this conversation")
 	case req.envElsewhere:
-		return envElsewhereNote
+		return envElsewhereNote + envUnsaidNote(req, "before them")
 	case req.envUnknown:
 		return envUnknownNote
 	}
@@ -7389,7 +7472,7 @@ func renderCachedParts(blocks []map[string]any, text *strings.Builder, parts []P
 			}
 			fmt.Fprintf(text, "\n[tool call %s id=%s args=%s]", name, p.ID, argsString(p))
 		case ToolResult:
-			fmt.Fprintf(text, "\n[tool result id=%s%s]\n%s", p.CallID, map[bool]string{true: " error"}[p.IsError], p.Text)
+			fmt.Fprintf(text, "\n[tool result id=%s%s]\n%s", p.CallID, map[bool]string{true: " error"}[p.IsError], loadedAs(p, offered))
 			open = p.CallID
 			// the images the tool returned follow its text
 			for _, im := range p.Images {
@@ -9290,8 +9373,10 @@ func (s *Server) serveSubscriptionAs(w http.ResponseWriter, r *http.Request, fro
 	req.leanPrompt = name == "Claude Code" && req.clientCache == nil &&
 		(settings.Shared().ClaudeLeanPrompt || sendsClaudeCodePrompt(r, req.System))
 	// the tools of a caller on another computer run there, not where
-	// Claude Code runs (envUnknownNote)
+	// Claude Code runs (envUnknownNote), and the folder it names is there
+	// too (clientWorkDir)
 	req.remoteCaller = !local(r)
+	req.elsewhere = callerOf(r).elsewhere
 	// how long the user of the computer the request's Claude Code runs on
 	// keeps its cache, which its marks don't say (runTTLFor)
 	req.pickedTTL = claudeTTLOf(callerOf(r))
@@ -9355,9 +9440,11 @@ func (s *Server) serveSubscriptionAs(w http.ResponseWriter, r *http.Request, fro
 			req.clientCache = &clientCache{own: own, count: own.marks, print: claudeTUIOn(), kept: tui}
 		}
 	}
-	if name == "Claude Code" && wantTUI(req) && urlImages(req.Messages) > 0 {
+	if name == "Claude Code" && claudeTUIOn() && urlImages(req.Messages) > 0 {
 		// the interactive mode is pasted files: an image known by its URL
-		// is downloaded first, as -p's Claude Code had Anthropic fetch it
+		// is downloaded first, as -p's Claude Code had Anthropic fetch it.
+		// A turn that runs as claude -p with the mode on is given the bytes
+		// too: it was an interactive run first, or its next may be one
 		if err := fetchURLImages(r.Context(), req.Messages); err != nil {
 			return writeError(w, from, 400, "Claude Code: "+err.Error()), err.Error()
 		}
@@ -9539,7 +9626,7 @@ func (s *Server) serveSubscriptionAs(w http.ResponseWriter, r *http.Request, fro
 			bindFetch(run)
 			run.mu.Unlock()
 			run.adviseOn(withAdviseFor(r.Context(), r.Header), req, s.adviceRound)
-			events, err = run.continueWith(r.Context(), withTaskNotices(withSkillBodies(results, req.Messages), req.Messages), saidWithResults(req.Messages), imagesWithResults(req.Messages), more)
+			events, err = run.continueWith(r.Context(), withBareNote(withLoadedNames(withTaskNotices(withSkillBodies(results, req.Messages), req.Messages), req.Tools), run.takeBare()), saidWithResults(req.Messages), imagesWithResults(req.Messages), more)
 		}
 		if err != nil && run.tui && r.Context().Err() != nil {
 			// it went away before its words were in, and was handed no
@@ -9687,7 +9774,7 @@ func (s *Server) serveSubscriptionAs(w http.ResponseWriter, r *http.Request, fro
 	run.mu.Unlock()
 	if name == "Claude Code" {
 		req.tooOld = func(t *claudeTooOld, msg string, begun bool) (bool, int, string) {
-			return t.answer(r.Context(), owner, claudeModelOf(r, model), run.claude, run.version, msg, redo, begun)
+			return t.answer(r.Context(), newerAsk{owner, claudeModelOf(r, model), len(req.Safeguards) > 0}, run.claude, run.version, msg, redo, begun)
 		}
 	}
 	if req.Stream {
@@ -10164,7 +10251,7 @@ func relayFailing(w http.ResponseWriter, r *http.Request, from provider.Protocol
 				if redoable(r, name, req, code, msg) {
 					return redoAsPrint, msg
 				}
-				if t := head[n-1].tooOld; t != nil && req.tooOld != nil {
+				if t := head[n-1].tooOld; req.asksNewer(t) {
 					var again bool
 					if again, code, msg = req.tooOld(t, msg, false); again {
 						return redoAsNewer, msg
@@ -10191,7 +10278,7 @@ func relayFailing(w http.ResponseWriter, r *http.Request, from provider.Protocol
 				}
 				return
 			case KError:
-				if ev.tooOld != nil && req.tooOld != nil {
+				if req.asksNewer(ev.tooOld) {
 					_, _, ev.Text = req.tooOld(ev.tooOld, ev.Text, true)
 					// the version's fault: no account rests for it
 					noteSaidStatus(w, http.StatusBadRequest)
@@ -10271,7 +10358,7 @@ func relayFailing(w http.ResponseWriter, r *http.Request, from provider.Protocol
 		if len(col.res.Parts) == 0 && redoable(r, name, req, code, msg) {
 			return redoAsPrint, msg
 		}
-		if t := col.errTooOld; t != nil && req.tooOld != nil {
+		if t := col.errTooOld; req.asksNewer(t) {
 			var again bool
 			if again, code, msg = req.tooOld(t, msg, len(col.res.Parts) > 0); again {
 				return redoAsNewer, msg

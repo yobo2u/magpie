@@ -253,7 +253,7 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: def
    .led-spd-check's 0 padding, and 检查… sat low in its 20px */
 .text { font-size: 12px; color: var(--ctl-fg); padding: calc(3px + var(--trim, 0px)) 7px; border-radius: 6px; transition: background .12s, color .12s; white-space: nowrap; }
 button:focus-visible, input:focus-visible { outline: var(--ring-w) solid var(--accent); outline-offset: var(--ring-off); }
-input { font: inherit; color: var(--fg); }
+input, textarea { font: inherit; color: var(--fg); }
 /* a text field no rule names still looks like the app's own (input.words),
    never the browser's white inset box; :where keeps every named rule ahead */
 :where(input:not([type=checkbox], [type=radio], [type=range], [type=hidden], [type=file], [type=color], [type=button], [type=submit]), textarea) { border: 1px solid var(--line); border-radius: 7px; background: var(--card); }
@@ -2575,6 +2575,9 @@ body .sess-pick.model-btn > .ic { width: 14px; height: 14px; } /* body: over a w
 .sess-line code { min-width: 0; overflow: var(--line-clip, hidden); text-overflow: ellipsis; white-space: nowrap; font-family: var(--code-font, var(--code)); font-size: 11px; padding: 2px 6px; border-radius: 5px; background: var(--pill); }
 :where(html[data-fonts]) .sess-line code { font-style: var(--code-style, inherit); font-weight: var(--code-weight, inherit); font-stretch: var(--code-stretch, 100%); }
 .sess-line .copy { flex: none; }
+/* the tools a session called, on as many lines as they take */
+.sess-work { align-items: flex-start; }
+.sess-work .v { white-space: normal; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .sess-models { display: grid; grid-template-columns: minmax(0, auto) 1fr auto; gap: 3px 12px; margin: 3px 0 2px 72px; font-variant-numeric: tabular-nums; }
 .sess-models .model { font-family: var(--code-font, var(--code)); font-size: 11px; overflow: var(--line-clip, hidden); min-width: 0; text-overflow: ellipsis; white-space: nowrap; }
 :where(html[data-fonts]) .sess-models .model { font-style: var(--code-style, inherit); font-weight: var(--code-weight, inherit); font-stretch: var(--code-stretch, 100%); }
@@ -3240,6 +3243,15 @@ body .foot .status.lift { white-space: normal; overflow-wrap: anywhere; text-ove
 .effort-control input[type="range"]:active::-webkit-slider-thumb { transform: scale(.94); }
 .effort-control input[type="range"]:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 .5px rgba(0, 0, 0, .18), 0 1px 3px rgba(0, 0, 0, .22), 0 0 0 3px var(--accent-soft); }
 .effort-ends { display: flex; justify-content: space-between; margin-top: 5px; font-size: 10.5px; color: var(--muted); }
+/* the auto mode model's picker: whether it checks in Manual mode too */
+.check-foot { flex: none; display: flex; align-items: flex-start; gap: 14px; padding: 10px 12px 11px; border-top: 1px solid var(--line-2); }
+.check-foot .who { flex: 1 1 0; min-width: 0; }
+.check-foot .name { font-size: 12.5px; line-height: 16px; }
+.check-foot .sub { margin-top: 3px; font-size: 11px; line-height: 1.45; color: var(--muted); }
+.check-foot .lib-switch { flex: none; width: 28px; height: 16px; padding: 0; border: 0; cursor: pointer; }
+.check-foot .lib-switch i { width: 12px; height: 12px; }
+.check-foot .lib-switch.on i { transform: translateX(12px); }
+.check-foot .lib-switch:disabled { opacity: .6; cursor: default; }
 .pop li.sel { background: var(--sel); }
 .pop li .check { color: var(--accent); display: none; margin-left: auto; flex: none; }
 .pop li.cur .check { display: inline-flex; }
@@ -4175,6 +4187,8 @@ body.masked .acc .plan.mono { background: transparent; padding-inline: 4px; }
 #gatewayKeys .klf-renew { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 0.6fr) minmax(0, 0.8fr) minmax(0, 1.6fr); gap: 6px; min-width: 0; }
 #gatewayKeys .klf-renew[hidden] { display: none; }
 #gatewayKeys .klf .klf-pick > span { min-width: 0; overflow: var(--line-clip, hidden); text-overflow: ellipsis; white-space: nowrap; }
+.editor .key-range { grid-column: 1 / -1; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.editor .key-range .sess-pick + span { margin-inline-start: 12px; }
 .editor .headers.aliases .pair .alias-pick { flex: 6; max-width: none; min-width: 0; height: 27px; }
 .editor .headers.aliases .pair .alias-pick > span { flex: 1; text-align: start; }
 .editor .headers.aliases .pair input:first-child { flex: 4; }
@@ -4273,6 +4287,54 @@ body.masked .acc .plan.mono { background: transparent; padding-inline: 4px; }
 .wall-pick .wall-thumb-x path { fill: none; stroke-linecap: round; }
 .wall-pick .wall-thumb-x .halo { stroke: rgba(0, 0, 0, .55); stroke-width: 4; }
 .wall-pick .wall-thumb-x .mark { stroke: #facc15; stroke-width: 2.2; }
+/* the background image folder (wallfolder.js): its path, how the next one is
+   picked, and the pictures, in tiles all one size whatever their shape */
+/* a column, not .ebody's grid: WebKit gave the pictures' row a height they
+   don't have, an empty strip over them */
+.modal .editor.framed.wall-folder > .ebody { display: flex; flex-direction: column; gap: 12px; }
+.modal .editor.wall-folder > .ebody > * { flex: none; align-self: stretch; min-width: 0; margin: 0; }
+.wall-folder [hidden] { display: none !important; }
+.wall-folder .wf-where, .wall-folder .wf-tools, .wall-folder .wf-order { display: flex; align-items: center; gap: 8px; }
+.wall-folder .wf-where > input { flex: 1; min-width: 0; }
+.wall-folder .wf-tools { flex-wrap: wrap; row-gap: 8px; }
+.wall-folder .wf-count { margin-right: auto; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.wall-folder .wf-next { font-size: 12px; color: var(--muted); white-space: nowrap; }
+.wall-folder .wf-none { padding: 40px 0; text-align: center; color: var(--muted); }
+.wall-folder .wf-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(132px, 100%), 1fr)); gap: 12px 10px; padding: 3px 3px 6px; }
+.wf-tile { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 5px; min-width: 0; }
+.wf-pic { display: block; width: 100%; aspect-ratio: 16 / 10; padding: 0; border: 0; border-radius: 8px; overflow: hidden; background: var(--pill); box-shadow: 0 0 0 1px var(--line); transition: box-shadow .12s ease, transform .12s cubic-bezier(.23, 1, .32, 1); }
+.wf-pic img { display: block; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity .16s ease; }
+.wf-pic img.in { opacity: 1; }
+.wf-pic:active { transform: scale(.98); }
+.wf-pic:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.wf-tile.now .wf-pic { box-shadow: 0 0 0 2px var(--card), 0 0 0 4px var(--accent); }
+.wf-tile.on .wf-pic img.in { opacity: .6; }
+.wf-pic.open { box-shadow: 0 0 0 1.5px var(--muted); }
+.wf-tile.now .wf-pic.open { box-shadow: 0 0 0 2px var(--card), 0 0 0 4px var(--accent); }
+.wf-name { overflow: var(--line-clip, hidden); text-overflow: ellipsis; white-space: nowrap; text-align: center; font-size: 11.5px; line-height: 22px; color: var(--muted); }
+.wf-tile.now .wf-name { color: var(--fg); }
+.wf-rename { display: flex; align-items: center; gap: 2px; min-width: 0; }
+.wall-folder .wf-rename input { flex: 1; min-width: 0; width: 100%; height: 22px; padding: 0 5px; font-size: 11.5px; }
+.wf-ext { flex: none; font-size: 11px; color: var(--faint); }
+/* its tick, in the picture's corner: on a pointer's hover, or while some
+   are picked; always where nothing hovers */
+.wf-tick { position: absolute; top: 6px; left: 6px; width: 20px; height: 20px; padding: 0; display: grid; place-items: center; border: 0; border-radius: 50%; color: transparent; background: rgba(0, 0, 0, .34); box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, .92); opacity: 0; transition: opacity .12s ease; }
+.wf-tile.on .wf-tick { color: #fff; background: var(--accent); }
+.wf-tile.on .wf-tick, .wf-grid.picking .wf-tick { opacity: 1; }
+.wf-tick:focus-visible { opacity: 1; }
+@media (hover: hover) and (pointer: fine) {
+  .wf-tile:hover .wf-tick { opacity: 1; }
+  .wf-tile:not(.now):hover .wf-pic { box-shadow: 0 0 0 1.5px var(--muted); }
+}
+@media (hover: none) { .wf-tick { opacity: 1; } }
+/* the bar's first button starts where the pictures do */
+.wall-folder > .bar { flex-wrap: wrap; }
+.wall-folder > .bar > .text:not(.primary) { margin-left: -7px; margin-right: 7px; }
+@media (max-width: 560px) {
+  .wall-folder .wf-order { order: 1; flex: 1 0 100%; justify-content: space-between; }
+  .wall-folder > .bar > .text { padding-left: 7px; padding-right: 7px; }
+  .wall-folder > .bar > .text:not(.primary) { margin-right: 0; }
+}
 .pop.proto-menu { width: 262px; max-height: min(360px, 70vh); overflow-y: auto; overscroll-behavior: contain; padding: 4px; border: 1px solid var(--line); display: grid; gap: 1px; }
 .proto-menu .pm-head { padding: 6px 8px 5px; font-size: 11px; color: var(--muted); }
 /* the test's account menu: its accounts shown from its head, where one
@@ -4873,11 +4935,11 @@ body.window :is(#pvHead, #addSheet > .row-head) { top: -2px; }
   font-size: 12.5px; outline: none; width: 100%; min-width: 0;
   transition: border-color .12s, box-shadow .12s;
 }
-.editor input:focus, .editor .headers textarea.json:focus, .editor .extra-body textarea.json:focus, .acc input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); outline: none; }
+.editor input:focus, .editor textarea:focus, .editor .headers textarea.json:focus, .editor .extra-body textarea.json:focus, .acc input:focus, .acc.adding .bulk-keys:focus { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); outline: none; }
 /* a spend cap typed in place keeps its narrow field, so the currency button
    beside it stays on the row (the generic input rule above stretches it) */
 .acc input.aspend-in { width: 72px; }
-.editor input::placeholder, .acc input::placeholder { color: var(--faint); }
+.editor input::placeholder, .editor textarea::placeholder, .acc input::placeholder, .acc textarea::placeholder { color: var(--faint); }
 .editor .pair { display: flex; gap: 8px; align-items: center; }
 .editor .pair input:first-child { flex: 1; }
 .editor .pair.queue-row { flex-wrap: wrap; gap: 6px 14px; }
@@ -5051,7 +5113,7 @@ body.window :is(#pvHead, #addSheet > .row-head) { top: -2px; }
 .editor .more .inner { display: grid; grid-template-columns: minmax(var(--ed-lab, 72px), max-content) minmax(0, 1fr); gap: 10px 14px; align-items: first baseline; padding-top: 8px; }
 /* an address or a rule a line: as wide as the fields around it, not a
    browser's 20 characters */
-.editor textarea.words { width: 100%; min-width: 0; }
+.editor textarea.words { width: 100%; }
 /* Field names keep their column; a tick's words wrap inside its control */
 .editor .more .inner label:not(.tick) { white-space: nowrap; }
 .editor .more .inner > .adv-head { grid-column: 1 / -1; font-size: 11px; font-weight: calc(600 + var(--ui-shift, 0)); color: var(--muted); margin-top: 8px; }
@@ -5208,9 +5270,11 @@ body.window :is(#pvHead, #addSheet > .row-head) { top: -2px; }
 /* what tells a model from others of the same name (modelTells): quiet,
    after the name, never in the accent of a pick */
 .mchip .mtell { color: var(--muted); font-weight: calc(400 + var(--ui-shift, 0)); font-size: 10.5px; }
-/* a long raw id (#8645) is cut, its chip kept to the line */
+/* a long name or raw id (#8645) is cut, its chip kept to the line; the
+   tooltip has it whole (settingshints.js) */
 .mchips .mchip { max-width: 100%; }
-.mchip .mtell { min-width: 0; overflow: var(--line-clip, hidden); text-overflow: ellipsis; white-space: nowrap; }
+.mchip > * { flex: none; }
+.mchip > span:not([class]), .mchip .mtell { flex: 0 1 auto; min-width: 0; overflow: var(--line-clip, hidden); text-overflow: ellipsis; white-space: nowrap; }
 .mchip.own.on::before { content: "＋"; }
 /* served with none picked: the vendor's list stands in for the picks. Drawn
    apart from a pick (no tick, no accent): a click picks it alone (#681) */
@@ -5651,12 +5715,14 @@ img.nav-ic { border-radius: 3px; object-fit: contain; }
 .proxy-segs { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; margin-left: auto; min-width: 0; max-width: 100%; }
 .proxy-controls, .proxy-auth { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; min-width: 0; max-width: 100%; }
 .proxy-auth[hidden] { display: none; }
-.proxy-segs input.proxy, .proxy-segs input.proxy-credential, input.words { width: 180px; max-width: 100%; min-width: 0; height: 27px; padding: 0 9px; border-radius: 7px; border: 1px solid var(--line); background: var(--card); font-size: 12.5px; outline: none; transition: border-color .12s, box-shadow .12s; }
+.proxy-segs input.proxy, .proxy-segs input.proxy-credential, input.words, textarea.words { width: 180px; max-width: 100%; min-width: 0; height: 27px; padding: 0 9px; border-radius: 7px; border: 1px solid var(--line); background: var(--card); font-size: 12.5px; outline: none; transition: border-color .12s, box-shadow .12s; }
 .proxy-segs input.proxy-credential { width: 140px; }
 .proxy-auth .text { flex: none; }
-.proxy-segs input:focus, input.words:focus { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
-.proxy-segs input::placeholder, input.words::placeholder { color: var(--faint); }
+.proxy-segs input:focus, input.words:focus, textarea.words:focus { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
+.proxy-segs input::placeholder, input.words::placeholder, textarea.words::placeholder { color: var(--faint); }
 input.words { width: 240px; max-width: 100%; }
+/* the same field, a few lines of it: its first line sits where a field's does */
+textarea.words { height: auto; padding: 4px 9px; line-height: 1.45; resize: vertical; }
 /* Settings → Long conversations: 272K or the size typed, beside it (#876) */
 .compact-at { display: flex; align-items: center; gap: 8px; margin-left: auto; flex: none; }
 .row.pref .compact-at .segs { margin-left: 0; }
@@ -6046,6 +6112,9 @@ body.window.mac .modal-grip { top: calc(-1 * var(--grip-h)); }
 .modal .dialog { display: flex; flex-direction: column; }
 .modal .editor.framed { display: flex; flex-direction: column; align-items: stretch; gap: 0; padding: 0; min-height: 0; overflow: hidden; }
 .modal .editor.framed > .ebody {
+  /* full width though it starts with a field (.at-top, above, sets a
+     grid's row at its top; here it would narrow the body to its text) */
+  align-self: stretch;
   flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
   display: grid; grid-template-columns: inherit; gap: 10px 14px; align-items: first baseline; padding: 14px 18px;
   /* each row at least as tall as what it holds, so a body taller than the
@@ -6283,6 +6352,8 @@ body.panel .modal { padding: 16px 12px; }
   body.web .connect .val { height: auto; min-height: 44px; }
   body.web input:not([type="range"]):not([type="checkbox"]):not([type="radio"]),
   body.web textarea, body.web select { font-size: 16px; min-height: 44px; }
+  body.web textarea { font-size: 16px !important; } /* a box's own size out-ranks the line above */
+  body.web .rate-win .rate-models { width: 100%; } /* at that size its hint needs the row */
   /* the row makes room for its field, which was drawn over the address above */
   body.web .ep:has(input) { height: auto; }
   body.web { --field-h: 44px; } /* the height above, for the names beside such a field */

@@ -196,8 +196,11 @@ type Config struct {
 	Folder       string   `json:"folder"`
 	SeeComposer  bool     `json:"seeComposer"`
 	Composer     []uint32 `json:"composer"` // its windows
+	Shades       []uint32 `json:"shades"`   // the ones drawn under them, which let the pointer through
 	Drawing      []string `json:"drawing"`
 	Trace        bool     `json:"trace"`
+	// Speech is what the user speaks, for a model that takes words.
+	Speech turn.Speech `json:"speech,omitzero"`
 }
 
 // Order is what the engine is told, one JSON line each.
@@ -209,6 +212,7 @@ type Order struct {
 	Speed  Speed    `json:"speed,omitempty"`
 	ID     uint32   `json:"id,omitempty"`
 	IDs    []uint32 `json:"ids,omitempty"`
+	Shades []uint32 `json:"shades,omitempty"`
 	Status int      `json:"status,omitempty"`
 	Body   string   `json:"body,omitempty"`
 	Reason string   `json:"reason,omitempty"`
@@ -439,7 +443,7 @@ func (e *Engine) Do(o Order) {
 	case "display":
 		e.setDisplay(o.ID)
 	case "composer":
-		e.composer(o.IDs, o.On)
+		e.composer(o.IDs, o.Shades, o.On)
 	case "end":
 		e.end(o.Reason, nil)
 	case "letgo": // after an engine that ended with something held
@@ -518,7 +522,7 @@ func (e *Engine) hidden() []uint32 {
 	if e.cfg.SeeComposer {
 		return nil
 	}
-	return e.cfg.Composer
+	return slices.Concat(e.cfg.Composer, e.cfg.Shades)
 }
 
 // contextText is what the model is told beside the picture.
@@ -752,12 +756,21 @@ func (e *Engine) connect(ctx context.Context, cfg Config, answer chan Order, ask
 	if err != nil {
 		return err
 	}
-	offer := Offer{Model: cfg.Model, Context: contextText(cfg, s, e.clock()), Drawing: cfg.Drawing, SDP: sdp,
+	offer := Offer{Model: cfg.Model, Context: contextText(cfg, s, e.clock()), Drawing: cfg.Drawing, SDP: sdp, Speech: cfg.Speech,
 		Inspect: !stills && slices.ContainsFunc(e.Host.Displays(), func(d Display) bool { return d.Pixels > 0 })}
 	if offer.Drawing == nil && !stills {
 		offer.Drawing = DrawingNames()
 	}
-	e.Tell(Note{Note: "offer", Body: string(offer.Body())})
+	body := string(offer.Body())
+	// told with mu held, so that the session's end is told after it: one
+	// offered after its end is opened by the gateway for nobody
+	e.mu.Lock()
+	if err := ctx.Err(); err != nil {
+		e.mu.Unlock()
+		return err
+	}
+	e.Tell(Note{Note: "offer", Body: body})
+	e.mu.Unlock()
 	var o Order
 	select {
 	case o = <-answer:
@@ -2288,14 +2301,11 @@ func (e *Engine) look(to uint32, told string) {
 
 // composer says which windows are the client's own and whether one has the
 // keyboard.
-func (e *Engine) composer(ids []uint32, typing bool) {
+func (e *Engine) composer(ids, shades []uint32, typing bool) {
 	e.mu.Lock()
-	same := len(ids) == len(e.cfg.Composer)
-	for i := range ids {
-		same = same && ids[i] == e.cfg.Composer[i]
-	}
+	same := slices.Equal(ids, e.cfg.Composer) && slices.Equal(shades, e.cfg.Shades)
 	if ids != nil {
-		e.cfg.Composer = ids
+		e.cfg.Composer, e.cfg.Shades = ids, shades
 	}
 	if e.typing && !typing {
 		e.keyed = time.Time{} // they wrote it, and the keyboard is elsewhere

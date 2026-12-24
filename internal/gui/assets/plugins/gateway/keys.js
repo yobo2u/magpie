@@ -321,7 +321,7 @@ function renderGatewayKeys() {
     tick.onclick = () => gatewayKeyAction(k.off ? "on-key" : "off-key", { key: k.id });
     // the copy sits by the key it copies (the owner: stranded among the
     // badges it read as nobody's); Rotate and Remove wait in the row's menu
-    row.append(tick, gatewayRename(k), el("span", "plan mono", k.masked), copyCallerKeyBtn(k), el("span", "grow"), ...gatewayGroupBadge(k), ...(k.browser ? [gatewayBrowserTag()] : k.readOnly ? [gatewayReadOnlyTag()] : k.admin && gatewayKeyCanAdmin(k) ? [gatewayAdminTag(k)] : []), ...(k.memory && gatewayKeyCanAdmin(k) ? [gatewayMemoryTag()] : []), ...(k.library && gatewayKeyCanAdmin(k) ? [gatewayLibraryTag(k)] : []), gatewayModelsBadge(k), ...gatewayKeptOutBadge(k), ...gatewayMCPBadge(k), gatewayQuotasBadge(k), ...(k.browser || k.readOnly ? [] : [gatewayConcurrencyBadge(k), ...gatewaySessionsBadge(k), ...gatewaySkydiveBadge(k), gatewayTierBadge(k), gatewayRoutingBadge(k), gatewayRedactBadge(k)]), gatewayLimitBadge(k), gatewayKeyMore(k));
+    row.append(tick, gatewayRename(k), el("span", "plan mono", k.masked), copyCallerKeyBtn(k), el("span", "grow"), ...gatewayGroupBadge(k), ...(k.browser ? [gatewayBrowserTag()] : k.readOnly ? [gatewayReadOnlyTag()] : k.admin && gatewayKeyCanAdmin(k) ? [gatewayAdminTag(k)] : []), ...(k.memory && gatewayKeyCanAdmin(k) ? [gatewayMemoryTag()] : []), ...(k.library && gatewayKeyCanAdmin(k) ? [gatewayLibraryTag(k)] : []), gatewayModelsBadge(k), ...gatewayKeptOutBadge(k), ...gatewayMCPBadge(k), gatewayQuotasBadge(k), ...(k.browser || k.readOnly ? [] : [gatewayConcurrencyBadge(k), ...gatewaySessionsBadge(k), ...gatewaySkydiveBadge(k), ...gatewayLevelsBadge(k), gatewayTierBadge(k), gatewayRoutingBadge(k), gatewayRedactBadge(k)]), gatewayLimitBadge(k), gatewayKeyMore(k));
     const under = gatewayLimit?.id === k.id ? [gatewayLimitEditor(k)] : [...keyUsed(k).map((u) => gatewayLimitLine(k, u)), ...(gatewayUsageHidden ? [] : gatewaySpendLine(k))];
     if (under.length) row.classList.add("with-limit"), row.append(...under);
     list.append(row);
@@ -468,8 +468,8 @@ function gatewayKeyMore(k) {
       // Advanced; only a key the user made can hold the first two
       // (access's adminOf, memoryOf). The sharing key is the one this
       // computer's own agents are given, whose chat pickers offer every
-      // model listed, so it lists chat models alone; its Advanced shows
-      // Magpie Memory off, with why, as that is where it is looked for
+      // model listed, so it lists chat models alone; its Advanced has
+      // Effort, and Magpie Memory off, with why, as that is where it is looked for
       // (Kautism on Discord found it on one key only, and no reason)
       ...(gatewayKeyCanList(k) || k.lan ? [{ name: "Advanced", icon: ADVANCED_GLYPH, run: () => gatewayAdvanced(k, more) }] : []),
       { name: "Remove", icon: REMOVE_GLYPH, sep: true, run: () => askGatewayKey(k, false) },
@@ -491,6 +491,7 @@ function gatewayKeyCanAdmin(k) {
 function gatewayAdvanced(k, anchor) {
   openRowMenu(anchor, [
     ...(!gatewayKeyCanList(k) ? [] : [{ name: "Models listed", icon: LIST_GLYPH, run: () => gatewayKindsPick(k, anchor) }]),
+    ...(k.browser || k.readOnly ? [] : [{ name: "Effort", icon: LEVELS_GLYPH, run: () => gatewayLevelsAsk(k) }]),
     ...(k.browser || k.readOnly || !(gatewaySkydiveOn || k.skydiveMinutes) ? [] : [{ name: "Skydive", icon: SKYDIVE_GLYPH, run: () => gatewaySkydivePick(k, anchor) }]),
     ...(gatewayKeyCanAdmin(k) ? [{ name: "Management API", icon: ADVANCED_GLYPH, run: () => gatewayAdminPick(k, anchor) }] : []),
     ...(gatewayKeyCanAdmin(k) ? [{ name: "Library API", icon: LIBRARY_GLYPH, run: () => gatewayLibraryPick(k, anchor) }] : []),
@@ -525,6 +526,77 @@ function gatewayKindsPick(k, anchor) {
     const out = await gatewayKeyAction("kinds-key", { key: k.id, kinds: v === "all" });
     if (out) status(t(v ? "{name} lists image and video models too" : "{name} lists chat models", { name: k.name }), "ok");
   }, "Models listed", "sess-menu");
+}
+// the efforts a key's requests may use (Yi_timeL on X), the lowest and the
+// highest, either open: seldom set, so under Advanced, and its badge
+// shows once it is. The menus have the levels between the two ends, and one
+// set elsewhere (magpie gateway-key levels) that isn't among KEY_LEVELS.
+const LEVELS_GLYPH = "M3.5 13V9.5M8 13V6.5M12.5 13V3";
+const KEY_LEVELS = ["low", "medium", "high", "xhigh", "max"];
+const LEVELS_RANK = ["minimal", ...KEY_LEVELS, "ultra"];
+const levelName = (v) => effortName({ value: v });
+function gatewayLevelsSaid(k) {
+  const from = k.effortMin, to = k.effortMax;
+  if (!from && !to) return "";
+  if (!from) return t("Effort: up to {to}", { to: levelName(to) });
+  if (!to) return t("Effort: {from} or higher", { from: levelName(from) });
+  if (from === to) return t("Effort: {to}", { to: levelName(to) });
+  return t("Effort: {from} to {to}", { from: levelName(from), to: levelName(to) });
+}
+function gatewayLevelsBadge(k) {
+  const said = gatewayLevelsSaid(k);
+  if (!said) return [];
+  const b = el("button", "amodels key-sessions key-levels set", said);
+  b.type = "button";
+  b.setAttribute("aria-haspopup", "dialog");
+  b.onclick = (e) => { e.stopPropagation(); gatewayLevelsAsk(k); };
+  return [b];
+}
+function gatewayLevelsAsk(k) {
+  const range = [k.effortMin || "", k.effortMax || ""];
+  const ed = el("div", "editor levels-ask");
+  const head = el("div", "ehead");
+  head.append(el("b", "", t("Effort")));
+  const line = el("div", "key-range");
+  ["Lowest", "Highest"].forEach((word, i) => {
+    const b = el("button", "sess-pick");
+    b.type = "button";
+    b.setAttribute("aria-label", t(word));
+    menuOpener(b);
+    const draw = () => {
+      b.classList.toggle("set", !!range[i]);
+      b.replaceChildren(el("span", "", range[i] ? levelName(range[i]) : t("Any")), svg(CHEV, 11, 1.6));
+    };
+    b.onclick = (e) => {
+      e.stopPropagation();
+      if (b.classList.contains("open")) return closeProtoMenu();
+      const rank = (v) => LEVELS_RANK.indexOf(v), other = range[1 - i];
+      const levels = LEVELS_RANK.filter((v) => (KEY_LEVELS.includes(v) || v === range[i]) && (!other || (i ? rank(v) >= rank(other) : rank(v) <= rank(other))));
+      openProtoMenu(b, [{ v: "", name: "Any" }, ...levels.map((v) => ({ v, name: levelName(v), literalName: true }))], range[i], (v) => { range[i] = v; draw(); }, word, "sess-menu");
+    };
+    draw();
+    line.append(el("span", "", t(word)), b);
+  });
+  const bar = el("div", "bar");
+  const cancel = el("button", "text", t("Cancel"));
+  cancel.onclick = (e) => { e.stopPropagation(); closeConfirmAsk(); };
+  const go = el("button", "text primary", t("Save"));
+  go.onclick = async (e) => {
+    e.stopPropagation();
+    if (go.disabled) return;
+    go.disabled = true;
+    const out = await gatewayKeyAction("efforts-key", { key: k.id, effortMin: range[0], effortMax: range[1] });
+    go.disabled = false;
+    if (!out) return;
+    closeConfirmAsk();
+    status(t("Effort saved"), "ok");
+  };
+  bar.append(el("span", "grow"), cancel, go);
+  ed.append(head, line, bar);
+  confirmAsk = ed;
+  openModal(ed);
+  $("#modal").classList.add("lib");
+  line.querySelector("button").focus({ preventScroll: true });
 }
 const MEMORY_GLYPH = "M3 3.5h10v9H3zM5.5 6h5M5.5 8h5M5.5 10h3";
 // gatewayMemoryPick sets whether the key's agents on other computers may
@@ -2173,11 +2245,13 @@ const restShown = (r) => !!r && (r.notice && !(Date.parse(r.until) > 0) || new D
 // on X: one of two agy accounts banned, and no row said which). A ChatGPT
 // API account OpenAI won't let share its plan (by "ineligible") says that
 // the same way, with Add as ChatGPT: the way that account works (zyh6036
-// on X).
+// on X). One that doesn't rest but refused a conversation, which the gateway
+// keeps from it for now (by "conversation", IAn2018cs on X), says till when.
 function restLineOf(r, model, title, name, lifted) {
-  const e = Date.parse(r.until) > 0, why = (r.status ? r.status + " " : "") + t(keyFail(r)), time = restBack(r.notice && !e ? r.at : r.until), nope = r.by === "ineligible" && !r.notice, off = r.by === "disabled" && !r.notice || nope;
-  const s = el("span", "key-rest" + (off ? " off" : ""), nope ? t("Not eligible for subscription sharing") : off ? t("Disabled by {vendor}", { vendor: r.vendor || t("the vendor") }) : r.notice ? (model ? model + " " : "") + t(e ? "{why} · resets at {time}" : "{why} since {time}", { why, time }) : (model ? t("{model} resting · {why} · back at {time}", { model, why, time }) : t("Resting · {why} · back at {time}", { why, time })) + (r.probed ? " · " + t("checked in the background, back as soon as it answers") : ""));
+  const e = Date.parse(r.until) > 0, why = (r.status ? r.status + " " : "") + t(keyFail(r)), time = restBack(r.notice && !e ? r.at : r.until), nope = r.by === "ineligible" && !r.notice, off = r.by === "disabled" && !r.notice || nope, conv = r.by === "conversation", many = r.conversations > 1;
+  const s = el("span", "key-rest" + (off ? " off" : ""), conv ? t(many ? "{vendor} refused {n} conversations, retry after {time}" : "{vendor} refused a conversation, retry after {time}", { vendor: r.vendor, n: r.conversations, time }) : nope ? t("Not eligible for subscription sharing") : off ? t("Disabled by {vendor}", { vendor: r.vendor || t("the vendor") }) : r.notice ? (model ? model + " " : "") + t(e ? "{why} · resets at {time}" : "{why} since {time}", { why, time }) : (model ? t("{model} resting · {why} · back at {time}", { model, why, time }) : t("Resting · {why} · back at {time}", { why, time })) + (r.probed ? " · " + t("checked in the background, back as soon as it answers") : ""));
   if (off) title = nope ? t("The gateway leaves this account out until you check it again or remove it.") : t("The gateway leaves this account out until you check it again or remove it. Appeal with {vendor} first.", { vendor: r.vendor || t("the vendor") });
+  if (conv) title = t(many ? "Until then those conversations go to other accounts and providers. Every other conversation still uses this one." : "Until then that conversation goes to other accounts and providers. Every other conversation still uses this one.");
   const go = el("button", "text key-unrest", t(off ? "Check again" : "Try now"));
   go.onclick = async (e) => {
     e.stopPropagation();
@@ -2197,7 +2271,7 @@ function restLineOf(r, model, title, name, lifted) {
   add("why", r.notice ? t(e ? "The gateway asks it again; this shows until the limit resets" : "The gateway asks it again; this shows until a request on it is answered") : title);
   // a key reaches the card: a notice has no Try now to stop on
   if (r.notice) s.tabIndex = 0;
-  else line.append(go), add("why", t(off ? "The next request asks it again. Refused again, it stays out." : "Ends the rest: the next request asks it again. Refused again, it rests again."));
+  else line.append(go), add("why", t(off ? "The next request asks it again. Refused again, it stays out." : conv ? many ? "Used again from those conversations' next requests" : "Used again from that conversation's next request" : "Ends the rest: the next request asks it again. Refused again, it rests again."));
   if (nope) {
     const as = el("button", "text key-as-chatgpt", t("Add as ChatGPT"));
     as.onclick = (e) => { e.stopPropagation(); pluginSignIn("codex", e); };

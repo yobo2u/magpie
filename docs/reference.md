@@ -722,7 +722,8 @@ Magpie Image Recognition (*Library → MCP → Discover*, or
 such as GPT on a ChatGPT subscription in Codex, where a video dropped into
 the chat arrives as a path. The model calls it with that `path`, and
 optionally `start` and `end` in seconds and `fps`, and gets still frames with
-their times and the sound as WAV. One call returns at most 32 frames of up to
+their times and the sound as WAV. A picture that stays the same is given once,
+with until when. One call returns at most 32 frames of up to
 768 px, 60 seconds of sound and 8 MB, and says what it left out, so a model
 looks at the whole video first and then at a short part at a higher rate. The
 frames stay in the conversation and are sent again with each turn, so they
@@ -841,6 +842,7 @@ magpie gateway-key mcp <id> github fs/read_file   # only these MCP servers and t
 magpie gateway-key mcp <id> none        # no MCP server (all: every one)
 magpie gateway-key quotas <id> on      # told the quotas of what it may use
 magpie gateway-key kinds <id> all      # /v1/models lists its image, video, embedding and rerank models too (chat: chat models alone)
+magpie gateway-key levels <id> low high  # the lowest and highest thinking levels it may use (any: an open end; one any: every level)
 magpie gateway-key admin <id> local     # may manage magpie through /v1/magpie/admin/, from this computer (any: from the network too; off)
 magpie gateway-key library <id> any     # may write the Library's instructions and skills through /v1/magpie/admin/library/, and nothing else there (local; off)
 ```
@@ -1491,8 +1493,8 @@ as their system prompt) and its skills from a script, with no Git sync
 
 | Route | What it does |
 | --- | --- |
-| `GET library/instructions` | the instructions, as the Library page shows them |
-| `POST library/instructions/save` | the page's own save (`shared`, `sets`, `agents`, …) |
+| `GET library/instructions` | the instructions, as the Library page shows them; a set kept in a file of yours by its name, with `managed` |
+| `POST library/instructions/save` | the page's own save (`shared`, `agents`, `extra`, `texts`, `create`, `rename`, `remove`, `activate`, `setsOn`, `setAgents`, `join`, and the sub-rules' `subTexts`, `subAdd`, …) |
 | `GET library/skills` | `skills`, and `autoUpdateSkills` (Update by themselves) |
 | `POST library/skills/{action}` | `install` (`source`), `update` (`name`), `update-all`, `remove` (`name`), `auto-update` (`on`) |
 
@@ -1506,7 +1508,22 @@ and neither the API nor a managing key can set it, rotate or remove such
 a key. A skill is installed only from a repository over https (a GitHub
 `owner/repo`, or an `https://` git address): a folder on this computer, a
 `file://` or SSH address (which git reaches with this computer's own key)
-and a project's folder (`dir`) are 400. The answers carry the
+and a project's folder (`dir`) are 400. `update` and `update-all` fetch as
+`install` does, what anyone can download: a skill of yours that needs your
+GitHub token or git's sign-in is left as it is and said (`unupdated`), and
+updated from magpie as before. A skill installed here is fetched so by
+every later update, the automatic one too, until you install it in magpie
+yourself; one installed here by an older version has no record of it and
+counts as installed by you, until it is removed and installed here again.
+`auto-update` turns the switch, and magpie looks within the hour. A skill
+removed here always goes to the backups; `noBackup` does nothing. A set
+kept in a file of yours, linked there in the Library or by a link in the
+library's own folder, is managed in magpie (the page, the TUI, `magpie library`): these routes
+list it by name, whether it is on and its agents, with `"managed": true`,
+and a save that would change it, or switch it off for another, is 400
+with nothing written. What an agent gets besides (`extra`), kept so, is
+the same. `create` adds a set with a text of its own (`texts`); one with
+a `file` is 400. The answers carry the
 instructions or the skills alone, never the MCP servers and their keys,
 which stay out, as do skill files one by one, plugins, hooks and
 subagents.
@@ -2660,8 +2677,10 @@ result for every request: who went first, and why.
    last 5 minutes. A first turn reads nothing and writes the whole prompt,
     so the second stays to read it; a vendor that keeps a prompt cached
     without reporting it (OpenAI's automatic prefix cache, Gemini) is taken
-    to have written what it was sent. This
-   never brings back an account that is resting, nor one that has used 98%
+    to have written what it was sent. A change of yours counts at the
+   conversation's next turn, cached or not: another routing, the accounts
+   in another order, or a group's member put ahead of the one it is on.
+   This never brings back an account that is resting, nor one that has used 98%
    of a window (100% In order). *Stays: Strict* does, and asks no other:
    the conversation stays on its account, resting, spent or past its cap,
    and its errors go to the agent.
@@ -2896,7 +2915,11 @@ named. A five hours started again while its week is still used up doesn't
 bring it back. A 429 that is a short rate limit rests
 the account for as long as the vendor asks (an hour at most), or a
 minute, doubled each time it comes back right after its rest, up to 30
-minutes. Out of credit rests half an hour. Any other failure rests a minute, longer each time it fails
+minutes. A limit that names one model rests that model alone. So does one
+from a custom provider or a relay that doesn't say whose limit it is: the
+key's other models are still asked, and the key rests once a second of them
+is refused so while the first rests. Words about the key or its user (its
+quota, its budget) rest the key at once. Out of credit rests half an hour. Any other failure rests a minute, longer each time it fails
 again, up to 10 minutes; a subscription that fails with a window used up
 rests until that window renews. `magpie provider rest-cap <id> 4h` moves
 both of those caps, 30 and 10 minutes, for one provider's keys and
@@ -3107,7 +3130,13 @@ quota is read again at once; if a reading was already under way as it
 failed, the account is read again as soon as that reading is back. A
 reading the Usage page made counts as one, its age from when it was made.
 Codex and most other subscriptions read every
-account from the vendor this way. A Codex account is also known from each
+account from the vendor this way, one after another: the account in use
+first, the last within 8 seconds. With no requests, an account not in use
+is read about every 15 minutes, or 5 while its card is on screen or a
+usage alert is set, and the one in use as often as before. So after a quiet
+spell the number of an account not in use may be older for the first few
+seconds, until its reading is back, and no request waits for it. Refresh
+reads every account. A Codex account is also known from each
 reply ChatGPT sends magpie for it, which says what the account has used:
 an account near its usage cap is held from the next turn on (#1295). A
 usage cap is set on the account's row for each of its windows, and a
@@ -5291,7 +5320,9 @@ Keys in the terminal version:
 | `q`        | quit                                  |
 
 Agents read their config at startup, so a running session keeps its model
-until you start a new one.
+until you start a new one. In Claude Code, `/model` switches an open session.
+When the model is a routing group, what the group routes to can change under an
+open session: it follows at its next turn.
 
 ### Moving to another machine
 

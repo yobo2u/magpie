@@ -543,7 +543,7 @@ func keyListed(r *http.Request, shown []provider.Entry, off func(string) bool) [
 	if kept := provider.KeptFrom(heldAs(r)); kept != nil {
 		shown = slices.DeleteFunc(slices.Clone(shown), kept)
 	}
-	return shown
+	return keyLevelsListed(r, shown)
 }
 
 // notesUntold is shown without the user's notes on their routing groups
@@ -793,6 +793,11 @@ func (s *Server) onKeys(r *http.Request, p provider.Provider, model, asked strin
 // candidates and what was left out on its left, a refusal's as well: an
 // account the request pins (pinTo) is looked for in both.
 func (s *Server) onKeysPlanned(r *http.Request, p provider.Provider, model, asked string) ([]candidate, planned, int, string) {
+	if provider.StaysHere(r.Context(), p) {
+		// it works in a folder on this computer, and the agent asking
+		// isn't connected here (local_folder.go)
+		return nil, planned{}, http.StatusForbidden, provider.LocalFolderError(p, asked)
+	}
 	if p.Account == nil && p.Key == "" && len(p.BudgetsOn()) == 0 {
 		if who := access.Caller(r.Context()); who.Bars(p.ID) {
 			return nil, planned{}, http.StatusForbidden, keyAccountsError(who, asked)

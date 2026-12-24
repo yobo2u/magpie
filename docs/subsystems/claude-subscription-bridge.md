@@ -191,6 +191,21 @@ organization's policy asks it for, and whether the last request for the
 check ran as `-p`. `claude_newer_test.go` holds each case,
 `internal/claudecode/newer_test.go` the download.
 
+Auto mode's check has a minimum version of its own. A request with
+`safeguards` can be refused with a 400 that starts "Auto mode needs a
+newer version of Claude Code", which names neither a version nor, as far
+as seen, a code (`claudeTooOld.guard`). It takes the same second path:
+asked again once, on 2.1.345 or later (`guardMin`, the version the errors
+page points to for it) and later than the one refused, as `-p` where that
+one loads no tap. It is kept under one key for every request that asks
+for the check (`guardNeedKey`), whatever its model or account, since the
+check is what asks for it; those go there from the start, and one that
+doesn't ask for the check runs as it did, its model's other turns too.
+The same words answering a request with no `safeguards`
+(`Request.asksNewer`), or the editor's test of a model, go back as they
+came and nothing is kept. The wording is imitated from the errors page
+too.
+
 A run is started with `--dangerously-skip-permissions` (`claudeCLIArgs`):
 its only tools are magpie's MCP ones, answered by the client, and
 Anthropic's web search. When a client offers web search, Claude Code runs
@@ -352,7 +367,8 @@ handed over whole, the client answered "No such tool available"
 `mcp__tools__mcp__linear__…` or `mcp__tools__mcp__magpie__…` is handed
 over as `mcp__linear__…` or `mcp__magpie__…`. A deferred tool the run's
 model calls by the bare client name (`WebFetch`, `mcp__linear__…`) is the
-run's Claude Code's to answer and is not handed over.
+run's Claude Code's to answer and is not handed over (see
+[A client's tool called by its bare name](#a-clients-tool-called-by-its-bare-name-10713)).
 
 Claude Code's `/advisor` (`advisor_20260301`, sent with
 `CLAUDE_CODE_ENABLE_EXPERIMENTAL_ADVISOR_TOOL`, which the Claude Code
@@ -1211,7 +1227,11 @@ must read as an image (`http.DetectContentType`), and the last 32 are
 kept by URL (`urlImageBytes`), since a conversation hands the same URLs
 over each turn. One that can't be had fails the request, saying which
 and why; no Claude Code runs it. With the bytes in, the request is an
-ordinary one with a pasted image (`TestClaudeTUIImageByURL`).
+ordinary one with a pasted image (`TestClaudeTUIImageByURL`). A turn that
+runs as `-p` with the interactive mode on (refused or not taken there,
+kept for its cache marks, or for auto mode's check) has its images
+downloaded too: until then such a turn with one was refused with a 400
+(`TestClaudeImageByURLRunsAsPrint`).
 
 Safeguards are taken, each turn's in every request (#4804). Interactive
 Claude Code reads `CLAUDE_CODE_EXTRA_BODY` from its own environment as
@@ -2752,9 +2772,20 @@ conversation, as the caller said it. Not measured: whether a model told
 the first folder in `envTurnsNote` after a move misreads the update.
 
 The folder is taken only when it is an absolute path to a folder on this
-computer. Otherwise, as for a caller elsewhere, a Windows path on a Mac,
-or no folder named, the run starts in the shared folder as before. A
-Claude Code in WSL always takes the shared folder.
+computer. Otherwise, as for a Windows path on a Mac, or no folder named,
+the run starts in the shared folder as before. A Claude Code in WSL
+always takes the shared folder.
+
+A request from another computer (`Request.elsewhere`) is always told its
+own folder and system: its run is in the shared folder, with the notes of
+`envElsewhere` below (jian_man58203 on X). `agentElsewhere` decides it
+once a request (`caller.elsewhere`). An agent is here when its request is
+this computer's own (`ownComputer`): over loopback, from one of this
+computer's own addresses, or from a WSL distro of it. A request a proxy
+or a tunnel passed on is not, with `MAGPIE_TRUST_PROXY=1` either. One a
+magpie passed on is here only when that magpie's id is this one's, so an
+agent on another computer whose magpie comes in through a forwarded port
+(`ssh -L`) is elsewhere too.
 
 A run in the shared folder for a caller that names a folder
 (`Request.envElsewhere`) has Claude Code's prompt give this computer's
@@ -2766,6 +2797,15 @@ a Mac client of a Linux gateway). Since every tool is the caller's,
 runs, and goes before one given earlier. It names no app or vendor, since
 it goes upstream. Not measured: how many tool calls it saves on a real
 run.
+
+An agent on another computer whose instructions name its folder but not
+its system (`Request.envSystemUnsaid`), or not whether the folder is in a
+git repository (`Request.envGitUnsaid`), as pi's name neither, had only
+the run's own environment's word for them, said of this computer and the
+shared folder. Its note goes on with `envUnsaidNote`: what its
+instructions leave out is not known. One that says both is told the note
+alone, and so is an agent on this computer, whose prompt stays what it
+was.
 
 A caller on another computer (`Request.remoteCaller`, not `local`) that
 names no folder (`Request.envUnknown`) has only Claude Code's environment
@@ -3242,6 +3282,39 @@ Discord: Claude Desktop on Fable 5.1 got
   reply that called the client's tools too (the text is left out), is
   not asked.
 
+## A client's tool called by its bare name (#10713)
+
+The client's prompt, skills and reminders say `Bash`; the run has
+`mcp__tools__Bash` and none of Claude Code's own tools (`--tools ""`). A
+model that calls `Bash` is answered by Claude Code itself, "No such tool
+available: Bash. Bash is disabled for this session, in subagents as well as
+here.", and asked again. It took that for a fact and ended its turn, and
+the client got a 200 with no `tool_use` (zalan159, StevenGuo42; #958). The
+bare call never reaches the MCP helper, so handing it to the client leaves
+its result with no run to go to (#3373). `claude_bare_calls.go`:
+
+- `toolStart` notes a call of a declared tool by its bare name
+  (`noteBare`). Claude Code's own `WebSearch`, where the run has it on
+  (`ownSearch`), and a name the client didn't declare aren't noted.
+- After a message that called tools so, and none properly, `readOutput`
+  holds back the reply's words (`bareCalls`). A proper call lets them go
+  before it. A reply that ends with end_turn instead isn't ended: once its
+  turn's `result` is in, the run is told the names it has the tools under
+  (`bareCallsAsk`), and the reply goes on in the next message, as after
+  `textCallsAsk`. Once per reply; a run with no input to write to and a
+  reply that stops for another reason (`max_tokens`) keep their words.
+- A run that called one tool properly and another by its bare name is
+  waiting on the client's result: the names go at the end of that result
+  (`withBareNote`).
+- What the client's `ToolSearch` loaded is said to the run by the run's own
+  name, "Tool mcp__tools__ExitWorktree is loaded and can be called now."
+  (`loadedAs`), in the live run and in one told the history.
+
+What the run is told goes to Anthropic, so it names neither magpie nor
+Claude Code (`TestClaudeBareCallsAskIsNeutral`). A test of this feeds
+`readOutput` the real order: the bare call's message, Claude Code's own
+error as a user line, then the model's next message.
+
 ## A refusal Claude Code goes on from (Chixi_Fang on X)
 
 Claude Code 2.1.316 doesn't end a turn at a refusal. At the first
@@ -3525,7 +3598,7 @@ go test -tags nogui ./internal/gateway/ -run '^TestClaudeTUIChosen$' -count=1
 go test ./internal/claudetui/ ./internal/tuidrive/ -count=1
 go test -tags nogui ./internal/claudecode/ -count=1
 go test -tags nogui ./internal/claudecode/ -run TestKeepCurrent -count=1
-go test -tags nogui ./internal/gateway/ -run 'TooOld|ClaudeNeedOf|ClaudeNewer|ClaudeModeNewer' -count=1
+go test -tags nogui ./internal/gateway/ -run 'TooOld|ClaudeNeedOf|ClaudeNewer|ClaudeModeNewer|ClaudeAutoMode' -count=1
 go test -tags nogui ./internal/gateway/ -run '^TestClaudeCodeGivenTheBridgeForASOCKSProxy$' -count=1
 go test -tags nogui ./internal/provider/ -run '^TestClaudeSignInBridgesASOCKSProxy$' -count=1
 go test -tags nogui ./internal/netproxy/ -run '^TestEnvForBunWith' -count=1
