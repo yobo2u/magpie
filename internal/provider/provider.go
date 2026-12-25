@@ -36,6 +36,7 @@ import (
 	"github.com/yetone/magpie/internal/plugin"
 	"github.com/yetone/magpie/internal/settings"
 	"github.com/yetone/magpie/internal/steady"
+	"github.com/yetone/magpie/internal/termsafe"
 )
 
 // Protocol is a wire API magpie can speak to an upstream.
@@ -1718,6 +1719,9 @@ func accountSettings(a, pk Provider) Provider {
 	a.ReplyHeaders = pk.ReplyHeaders
 	// and the headers of the agent's requests passed on
 	a.PassHeaders = pk.PassHeaders
+	// and whether sync keeps it on this computer: dropped here, Only on
+	// this device did nothing for a subscription and never said so (#7229)
+	a.ThisDevice = pk.ThisDevice
 	return a
 }
 
@@ -2788,7 +2792,7 @@ func hasHost(u string) bool {
 
 func normalize(p Provider) Provider {
 	p.ID = strings.ToLower(strings.TrimSpace(p.ID))
-	p.Name = strings.TrimSpace(p.Name)
+	p.Name = termsafe.Line(p.Name)
 	if p.Patience < 0 {
 		p.Patience = PatienceOff
 	}
@@ -2926,6 +2930,8 @@ func normalize(p Provider) Provider {
 			p.Decide = pr.Decide
 		}
 	}
+	// a Workers AI one saved while it had its decision models alone
+	p.cloudflareSaved()
 	// an oMLX, MLX-Serve, Ollama or llama.cpp provider saved before its preset had
 	// System One (#1641; Nanka on Discord) asks it where its chat
 	// completions are, at whatever address it was given

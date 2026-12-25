@@ -509,6 +509,10 @@ func drawersOf(p provider.Provider) []catalog.Model {
 			out = append(out, catalog.Model{ID: id, Provider: p.ID})
 		}
 	}
+	if p.IsCloudflareAI() {
+		// no model whose request magpie doesn't know, which a catalog may name
+		out = slices.DeleteFunc(out, func(m catalog.Model) bool { takes, _ := p.DrawsOnCloudflare(m.ID); return takes == "" })
+	}
 	// those the user said draw, whatever their list or name says, and
 	// none they said makes videos or speech (#1399)
 	for _, id := range p.KindModels(provider.KindImage) {
@@ -824,9 +828,23 @@ func (s *Server) images(edit bool) http.HandlerFunc {
 	return s.imagesWithDefaultFormat(edit, "")
 }
 
-// Codex decodes b64_json even when it omits response_format. Apply its
-// default after parsing so large edits need no extra copy of the body.
+// imagesAsked is images for /v1/images as a caller asks it over HTTP,
+// Codex's image tool among them (codexImageFormat). magpie's own image
+// tool asks images itself, and reads a URL.
+func (s *Server) imagesAsked(edit bool) http.HandlerFunc {
+	return s.imagesIn(edit, codexImageFormat)
+}
+
+// imagesWithDefaultFormat is images on a route that only Codex asks.
 func (s *Server) imagesWithDefaultFormat(edit bool, format string) http.HandlerFunc {
+	return s.imagesIn(edit, func(*http.Request, string) string { return format })
+}
+
+// imagesIn draws, with the response_format a request that names none is
+// answered in. Codex decodes b64_json even when it omits response_format:
+// its default is applied after parsing, so large edits need no extra copy
+// of the body.
+func (s *Server) imagesIn(edit bool, format func(r *http.Request, model string) string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		inputBody, admitted := s.requestBody(w, r, provider.Chat)
 		if !admitted {
@@ -845,7 +863,7 @@ func (s *Server) imagesWithDefaultFormat(edit bool, format string) http.HandlerF
 			return
 		}
 		if d.Want == "" {
-			d.Want = format
+			d.Want = format(r, d.Model)
 		}
 		if edit && len(d.Images) == 0 {
 			writeError(w, provider.Chat, 400, "an edit needs the image to edit")
@@ -876,7 +894,7 @@ func (s *Server) imagesWithDefaultFormat(edit bool, format string) http.HandlerF
 		}
 		p, model, ok := s.drawingModel(r, d.Model)
 		if !ok {
-			if agentOf(r) == "codex" && !strings.Contains(d.Model, "/") {
+			if (agentOf(r) == "codex" || r.Header.Get(codexImageTurn) != "") && !strings.Contains(d.Model, "/") {
 				fail(400, "no model to draw with: Codex's provider has no matching image model and magpie's Settings → Models → Images → Image generation has none enabled")
 				return
 			}
@@ -938,6 +956,7 @@ func (s *Server) imagesWithDefaultFormat(edit bool, format string) http.HandlerF
 		if !unmaskedMembers(tries) {
 			var unmask func()
 			w, d.Prompt, unmask, hits, err = redactedPromptHits(r.Context(), w, d.Prompt)
+			keepURLs(w)
 			defer unmask()
 			// the fields passed on as they came are masked as the prompt is,
 			// as a video's are
@@ -1033,9 +1052,10 @@ func (s *Server) imagesWithDefaultFormat(edit bool, format string) http.HandlerF
 		// that can't be fetched is answered by its URL all the same, never
 		// dropped: it is drawn, and paid for.
 		data := make([]map[string]any, 0, len(out.Images))
+		var fetched AnswerImages
 		for _, im := range out.Images {
 			if im.URL != "" && inline(d.Want) {
-				if b, mt, err := FetchImage(p.Via(provider.WithModel(r.Context(), p.ID, model)), vendorClient(p), im.URL); err == nil {
+				if b, mt, err := fetched.Fetch(p.Via(provider.WithModel(r.Context(), p.ID, model)), vendorClient(p), im.URL); err == nil {
 					im = picture{Mime: mt, Data: b}
 				} else if s.debug {
 					log.Printf("images: %s's image at %s is answered by its URL: %v", p.ID, im.URL, err)
@@ -1407,6 +1427,9 @@ func viaFor(p provider.Provider, model string) drawVia {
 	case drawsMiniMax(p, model):
 		// MiniMax's image_generation, which drawImages asks (rocbomb123 on X)
 		return viaImages
+	case p.IsCloudflareAI():
+		// Workers AI's /ai/run, which drawImages asks: it draws on nothing else
+		return viaImages
 	case isGoogle(p) && strings.Contains(strings.ToLower(model), "gemini"):
 		return viaGemini
 	case vertexDrawsGemini(p, model):
@@ -1735,7 +1758,7 @@ func (s *Server) drawAsked(ctx context.Context, p provider.Provider, model strin
 	}
 	via := viaFor(p, model)
 	out, code, err := s.drawOn(ctx, p, model, d, via)
-	if err != nil && via != viaGemini && (((code == 404 || code == 405) && !(isOpenRouter(p) && via == viaImages)) || pointsAway(via, code, err)) {
+	if err != nil && via != viaGemini && (((code == 404 || code == 405) && !((isOpenRouter(p) || p.IsCloudflareAI()) && via == viaImages)) || pointsAway(via, code, err)) {
 		other := viaChat
 		if via == viaChat {
 			other = viaImages
@@ -1974,6 +1997,9 @@ func (s *Server) drawImages(ctx context.Context, p provider.Provider, model stri
 	}
 	if drawsMiniMax(p, model) {
 		return s.drawMiniMax(ctx, p, model, d)
+	}
+	if p.IsCloudflareAI() {
+		return s.drawCloudflare(ctx, p, model, d)
 	}
 	base := strings.TrimRight(p.Base(provider.Chat), "/")
 	if base == "" {
@@ -2404,6 +2430,33 @@ func FetchImage(ctx context.Context, c *http.Client, url string) ([]byte, string
 		mt = sniffed
 	}
 	return b, mt, nil
+}
+
+// maxAnswerImages is how many images one answer of a vendor has fetched
+// from the URLs in it, and maxAnswerBytes the most they are together: the
+// vendor writes the list, and all of them are held at once to be answered
+// inline. The images APIs draw 10 a call at most, Seedream's sequences 15.
+const maxAnswerImages = 16
+
+var maxAnswerBytes = 256 << 20
+
+// AnswerImages fetches the images one answer names by URL, within
+// maxAnswerImages and maxAnswerBytes. One past them is an error, and is
+// answered as any that can't be fetched is: by its URL, never dropped.
+type AnswerImages struct{ asked, bytes int }
+
+// Fetch is FetchImage for the answer's next image.
+func (a *AnswerImages) Fetch(ctx context.Context, c *http.Client, url string) ([]byte, string, error) {
+	if a.asked >= maxAnswerImages {
+		return nil, "", fmt.Errorf("only %d images of one answer are downloaded", maxAnswerImages)
+	}
+	if a.bytes >= maxAnswerBytes {
+		return nil, "", fmt.Errorf("the answer's images before it are %s already", mb(a.bytes))
+	}
+	a.asked++
+	b, mt, err := FetchImage(ctx, c, url)
+	a.bytes += len(b)
+	return b, mt, err
 }
 
 // mb is n bytes as people read it.

@@ -56,7 +56,7 @@ line; agents connected to magpie lose it when it quits.
   paste.
 - **Providers with one field.** Pick a preset (Anthropic, OpenAI, Gemini,
   Amazon Bedrock and its Mantle endpoint, DeepSeek, Kimi, GLM, MiniMax, StepFun, LongCat, Qwen, Baidu Qianfan, Tencent Cloud Token Plan,
-  Huawei Cloud MaaS, Volcengine Ark, Mistral, Groq, Nous Portal, Meta Model API, xAI, OpenRouter, Synthetic, ai&, Together,
+  Huawei Cloud MaaS, Volcengine Ark, Mistral, Groq, Nous Portal, Meta Model API, xAI, OpenRouter, Cloudflare Workers AI, Synthetic, ai&, Together,
   Fireworks, Fireworks Nexus, SiliconFlow, NVIDIA NIM, ModelScope, AiHubMix, PipeLLM, 302.AI, Ollama, LM Studio…),
   paste a key, done. Custom vendors need a name and a base URL. magpie never
   reads keys from your shell environment.
@@ -875,7 +875,8 @@ ended, so a restart, a time-zone change or a daylight-saving shift doesn't
 move it. Changing only
 the caps or **Count cache reads too** keeps the cycle; changing N or the
 period, or turning the limit on, starts a new one then. Set it with **Limit** on
-the key's row (saved with Save) or `magpie gateway-key limit`; the row shows
+the key's row, or in the row's **⋯** where it doesn't fit (saved with Save), or
+`magpie gateway-key limit`; the row shows
 what the key has used, what is left and when it resets. A key can have up to
 five limits, each in a window of its own (#2227), such as $3 every 5 hours and
 $20 a week, as a subscription's two windows: **Add a limit** in the editor or
@@ -953,7 +954,8 @@ providers. Gateway → Gateway keys shows that address with a Copy button,
 so it can be handed out with the keys.
 
 A gateway key can also be held to some **models** (#882): pick them with the
-**All models** badge on the key's row, or run `magpie gateway-key models <id>
+**All models** badge on the key's row (in the row's **⋯** where it doesn't
+fit), or run `magpie gateway-key models <id>
 openai/gpt-5 anthropic/*` (`all` takes the restriction off). A pattern is
 `<provider>/<model>` or `<provider>/*`, matched against the provider that
 serves the call, so a bare model name is resolved first, or a routing group,
@@ -1106,7 +1108,12 @@ model_catalog_url = "http://192.168.1.20:3425/v1/codex/models"
 env_key = "MAGPIE_API_KEY"   # the gateway key
 wire_api = "responses"
 supports_websockets = false
+http_headers = { "x-openai-actor-authorization" = "magpie" }   # Codex's image tool
 ```
+
+Codex offers its image tool (`image_gen`) on a provider of its own only with
+that header; without it the model says built-in image generation is
+unavailable.
 
 The list is the models the shared magpie shows Codex (its Agents page
 picks), each as the `model_catalog_json` magpie writes for a Codex on its
@@ -2521,6 +2528,25 @@ magpie group rm opus-anywhere           # one magpie found is hidden; magpie gro
 magpie claude group/opus-anywhere       # use it
 ```
 
+A group can be shared as text or at a link (Share… in its menu, `magpie
+group share <id>`). To manage a link's share from another of your computers
+too, a server with only the terminal among them, carry its management token
+over:
+
+```sh
+magpie group token opus-anywhere --out share.token   # a file only you can read; without --out it is printed
+magpie group import - --to opus-anywhere < share.token  # there: manage it with a group of yours
+magpie group import - --add < share.token               # or with one added from the share
+magpie group share opus-anywhere                     # then share a new version, or --stop it
+```
+
+In the app: the share sheet's Advanced → Copy management token, pasted into
+Import on the other computer. Anyone who has the token can change or take
+down the share, so it is read from stdin or asked for, never taken as an
+argument. When the other computer has shared a newer version since,
+sharing says so and changes nothing: review it, or put yours over it with
+Replace with mine (`--replace`).
+
 `routing=` is `smart` (the default: of the subscriptions with quota to
 spare, the one whose allowance renews soonest first), `order` (the first
 model until it can't answer, then the next), `rotate` (each turn to the next
@@ -3439,7 +3465,12 @@ models are named `provider/model`.
   goes as sent. A Gemini model on Google's own API or Vertex AI is asked
   there instead: `voice` is one of Gemini's (an OpenAI voice becomes the
   nearest), `instructions` say how to speak, `speed` is left out, and the
-  answer is a WAV, or its samples alone for `pcm`. Any other answer
+  answer is a WAV, or its samples alone for `pcm`. Xiaomi MiMo's
+  `mimo-v2.5-tts` takes MiMo's own voices (`冰糖`, `Mia`; an OpenAI voice
+  becomes `mimo_default`), `instructions`, and `mp3`, `wav` or `pcm`;
+  `mimo-v2.5-tts-voicedesign` needs `instructions` that describe the voice,
+  and `mimo-v2.5-tts-voiceclone` a recording of it as `voice`
+  (`data:audio/wav;base64,…`). Any other answer
   is passed on as it comes, in the vendor's own type: audio (`mp3`,
   `opus`, `aac`, `flac`, `wav`, `pcm`), SSE for `stream_format: "sse"`,
   or the vendor's own JSON (Mistral answers `{"audio_data": base64}`).
@@ -3802,9 +3833,10 @@ reads its own limit from `GET /v1/magpie/limit`. Another magpie that uses
 such a key shows only that key's own card.
 
 Its owner can let such a key be told the quotas of what it may use
-(#2216): the **Quotas** badge on the key's row (on hover; it reads
-*Quotas shown* while on), or `magpie gateway-key quotas <id> on` (`off`
-again, or no argument to see which). The four quota routes then tell it
+(#2216): the **Quotas** badge on the key's row (on hover, or in the
+row's **⋯** where it doesn't fit; it reads *Quotas shown* while on), or
+`magpie gateway-key quotas <id> on` (`off` again, or no argument to see
+which). The four quota routes then tell it
 the cards of the accounts and keys that serve a model it may use, by
 the model's id or through a routing group it may use (a key held to one
 model is told the cards of the accounts that serve that model, and of no
@@ -4703,13 +4735,15 @@ make release-linux    # dist/: the Linux app for this machine's arch
 
 The release targets and `make app` pack the UI's files into one zip first
 (`make assets-pack`, `build/assetpack`; embedded by `-tags packedassets`),
-which takes about 6 MB off each binary, and writes the page's scripts in
-ASCII (`internal/jsascii`: WebKit keeps a script with one character past
-Latin-1 at two bytes a character for as long as a window is open), and gzip the JSON snapshots the
-library's market and Codex's catalog ship with (`build/datapack`), about
-0.9 MB more. The chat page's zip goes in with its text as Zstandard and
-without the KaTeX .woff and .ttf fonts no browser loads beside their .woff2
-(`build/chatpack`), about 0.6 MB more. `make build`, `make cli` and the tests embed the tree as it is.
+which takes about 6 MB off each binary. Each file's SHA-256 goes in as its
+entry's comment, so a page load names its scripts without unpacking them.
+`make assets-pack` also writes the page's scripts in ASCII (`internal/jsascii`:
+WebKit keeps a script with one character past Latin-1 at two bytes a character
+for as long as a window is open). `build/datapack` gzips the JSON snapshots the
+library's market and Codex's catalog ship with, about 0.9 MB more. The chat
+page's zip goes in with its text as Zstandard and without the KaTeX .woff and
+.ttf fonts no browser loads beside their .woff2 (`build/chatpack`), about 0.6
+MB more. `make build`, `make cli` and the tests embed the tree as it is.
 
 Linux needs `libgtk-3-dev` and `libwebkit2gtk-4.1-dev` for the app build
 (the Makefile adds the `gtk3` tag; with plain `go build`, pass `-tags gtk3`);
@@ -5405,8 +5439,9 @@ asking and `--no-plugins` none. With no terminal to ask on and neither flag,
 none is installed, and the restore names them: a script that restores a
 backup with its plugins needs `--plugins`. One whose package turns out to be
 a plugin already there, from another address, isn't added, and the restore
-says so. A plugin added from a folder or a file isn't in a backup: making
-one and restoring it both name the ones left out. The usage history comes
+says so. A plugin added from a folder or a file is never in a backup: making
+one and restoring it both name the ones left out (sync carries them, see
+below). The usage history comes
 along too (unless `--no-usage`): every call in `usage.jsonl`, gzipped, and
 the quota cards' history. Restoring merges it with the history there: a call
 already there is never added again, so restoring the same backup twice counts
@@ -5446,6 +5481,56 @@ that machine keeps its own: the other machines' picks no longer change it
 there, and its picks stay there, while everything else keeps syncing.
 Settings → Sync lists those fields under **Kept on this computer**, and
 **Follow the others** takes the synced value again.
+
+A plugin added from a folder or a file goes to the other machines too, as part
+of the providers, with its files, whether it is on and its options (without
+keys, not the ones whose name looks like a key). There it is a copy in
+magpie's own folder, `plugins/synced`, and its dependencies are installed
+again. Your folder is only read, on the machine you added it on:
+
+- An edit in your folder reaches the copies within about 15 minutes, or at
+  once with **Sync now** on both sides.
+- Removing the plugin on any machine removes it on all of them. Your folder
+  stays as it is, and so does a copy whose code was changed.
+- A copy whose code was changed on its machine isn't updated. Settings → Sync
+  says so, and **Update** (`magpie webdav update-plugin <plugin>`, the same
+  for `s3`, `azure`, `drive` and `github`) takes the newer version and keeps
+  the changed files in magpie's `sync/plugins` folder.
+- When a machine already has a plugin of that name with other code, the copy
+  comes switched off beside it; removing that copy removes it on that machine
+  alone. With the same code, no copy is made.
+- Dependencies (`node_modules`), `.git` and other dot folders, logs and
+  databases are left out. The dependencies are installed again on the other
+  machines; when that fails, the status there says why, and it is tried again
+  an hour later, or at once with **Sync now**.
+- Files whose name says they hold secrets (`.env`, keys, tokens) and files
+  over 16 MiB stay on the machine too, and so do the biggest ones of a plugin
+  over 32 MiB; the status names these. When one of the big ones is code, or
+  the plugin has more than 5,000 files, it isn't carried at all, and the
+  status says so.
+- Every machine needs a magpie that has this. An older one syncs the rest as
+  before and leaves these files alone.
+- What sync did to these plugins isn't in the preview before the first sync,
+  and undoing a sync leaves them as they are.
+
+The Artifacts pages go too when **Artifacts** is ticked in the sync's form
+(`magpie webdav set artifacts=yes`, the same for `s3`, `azure`, `drive` and
+`github`), on each machine that should have them. It is off by default. Every
+page goes with all its versions, sealed with the passphrase:
+
+- A page's data, comments, permissions and shared link stay on their own
+  machine, and so does a version with more than 32 MiB of new files. The
+  status names the pages whose newest version is one of those.
+- A page deleted on one machine is deleted on the others. Where it has data,
+  comments or a shared link, it is archived instead.
+- When two machines change the same page before they sync, both pages are kept:
+  one at the page's address, the other at a new one.
+- Turned off on a machine, its pages stay there and leave the server, except
+  those another machine still syncs.
+- A GitHub repository keeps everything that was ever synced in its history,
+  deleted pages too (sealed, as all of it is), and grows with every version.
+- What this did isn't in the preview before the first sync, and undoing a sync
+  leaves the pages as they are.
 
 ```sh
 magpie webdav on https://dav.jianguoyun.com/dav/ user=me@example.com

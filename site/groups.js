@@ -13,11 +13,20 @@
 //     group}. It answers {id, url, token, version}; the token is given
 //     this once, and kept here only hashed.
 //   - PUT /api/groups/<id>, with Authorization: Bearer <token>, puts a new
-//     version up in its place, at the same link.
+//     version up in its place, at the same link (the same version, when
+//     all it does is name the user's own providers "custom"). base, when
+//     the body has it, is the version the sender's group came from (0: it
+//     can't say):
+//     when that isn't the newest, another computer with the token updated
+//     it since, and the answer is 409 {error, version}, the newest one, with
+//     nothing changed. A magpie from before base sends none, and its update
+//     goes over whatever is there.
 //   - DELETE /api/groups/<id>, with the token (or the site's admin token,
 //     SHARE_ADMIN, for a group reported), takes it down for good.
-//   - GET /api/groups/<id> is one, with its users and likes; GET
-//     /api/groups?sort=top|hot|liked|new&q=&page= the listed ones, a page
+//   - GET /api/groups/<id> is one, with its users and likes; asked with a
+//     token in Authorization, it says too whether the token is the group's
+//     (yours), for a magpie given one by hand to tell before it keeps it.
+//     GET /api/groups?sort=top|hot|liked|new&q=&page= the listed ones, a page
 //     at a time: the most used this week, the most new users and likes
 //     this week, the most liked, or the newest first;
 //     GET /api/groups?ids=a,b the version of each of these, listed or not,
@@ -179,11 +188,14 @@ const heldAsk = (db, req, now) => held(db, req, now, "magpie-group-asks:", ASK_R
 export const day = (t) => new Date(t).toISOString().slice(0, 10);
 export const groupURL = (id) => `${SITE}/g/${id}`;
 
+// bearer is the token a request carries, "" for none
+const bearer = (req) => (req.headers.get("Authorization") || "").match(/^Bearer\s+(\S+)$/)?.[1] || "";
+
 async function authorized(req, env, row) {
-  const m = (req.headers.get("Authorization") || "").match(/^Bearer\s+(\S+)$/);
-  if (!m) return false;
-  if (env.SHARE_ADMIN && same(m[1], env.SHARE_ADMIN)) return true;
-  return same(await sha256(m[1]), row.token);
+  const token = bearer(req);
+  if (!token) return false;
+  if (env.SHARE_ADMIN && same(token, env.SHARE_ADMIN)) return true;
+  return same(await sha256(token), row.token);
 }
 
 // words is a title, description or author as kept: control characters
@@ -232,7 +244,9 @@ async function read(req) {
   const group = { ...g };
   for (const k of PRIVATE) delete group[k];
   const body = JSON.stringify({ magpie: MARK, version: s.version, group });
+  if (b.base != null && (!Number.isInteger(b.base) || b.base < 0)) return bad("base is the version the update is of, 0 for one it can't say");
   return {
+    base: b.base ?? null,
     title: title.s,
     description: description.s,
     author: author.s,
@@ -240,6 +254,37 @@ async function read(req) {
     body,
     models: members.join(" ").toLowerCase(),
   };
+}
+
+// custom is a model's or pattern's name with its provider one the user
+// added themselves (provider.publicMember)
+const custom = (s) => s.replace(/^((?:free:)?(?:re:\^)?)[^/]+\//, "$1custom/");
+// renamed is whether next is was with nothing changed but providers named
+// "custom" that was named as their user had
+function renamed(was, next) {
+  if (typeof was === "string") return next === was || next === custom(was);
+  if (!was || !next || typeof was !== "object" || typeof next !== "object") return was === next;
+  if (Array.isArray(was) !== Array.isArray(next)) return false;
+  const keys = Object.keys(was);
+  if (Object.keys(next).length !== keys.length) return false;
+  const seen = new Set();
+  return keys.every((k) => {
+    const to = Object.hasOwn(next, k) ? k : custom(k);
+    if (!Object.hasOwn(next, to) || seen.has(to)) return false;
+    seen.add(to);
+    return renamed(was[k], next[to]);
+  });
+}
+// onlyNames is whether update v of a shared group (row) does nothing but
+// take off it the names of the user's own providers that an older magpie
+// left there. Nobody who imported it has anything new to look at
+function onlyNames(row, v) {
+  if (v.body === row.body || v.title !== row.title || v.description !== row.description || v.author !== row.author || v.public !== row.public) return false;
+  try {
+    return renamed(JSON.parse(row.body), JSON.parse(v.body));
+  } catch {
+    return false;
+  }
 }
 
 // counted is each group's users this week and its likes
@@ -379,6 +424,7 @@ export async function api(req, env, ctx, now = Date.now()) {
   if (req.method === "GET" || req.method === "HEAD") {
     const r = await one(db, id, now);
     if (!r) return refuse(404, "no such shared group: it was taken down");
+    const token = bearer(req);
     return json(
       {
         id,
@@ -393,13 +439,14 @@ export async function api(req, env, ctx, now = Date.now()) {
         group: parsed(r.body),
         uses: r.uses,
         likes: r.likes,
+        ...(token && { yours: same(await sha256(token), r.token) }),
       },
       200,
-      "public, max-age=60",
+      token ? "no-store" : "public, max-age=60",
     );
   }
   if (req.method !== "PUT" && req.method !== "DELETE") return refuse(405, "PUT updates a shared group, DELETE takes it down");
-  const row = await db.prepare("SELECT token, version FROM groups WHERE id = ?1").bind(id).first();
+  const row = await db.prepare("SELECT token, version, title, description, author, public, body, updated FROM groups WHERE id = ?1").bind(id).first();
   if (!row) return refuse(404, "no such shared group: it was taken down");
   if (!(await authorized(req, env, row))) return refuse(403, "that isn't this group's token");
   if (req.method === "DELETE") {
@@ -413,12 +460,17 @@ export async function api(req, env, ctx, now = Date.now()) {
   if (await heldShare(db, req, now)) return refuse(429, `at most ${RATE} shares or updates an hour; try again later`);
   const v = await read(req);
   if (v.error) return refuse(v.status, v.error);
-  const n = row.version + 1;
+  const newer = (version) => json({ error: "a newer version of this group was shared since", version }, 409);
+  if (v.base !== null && v.base !== row.version) return newer(row.version);
+  const as = onlyNames(row, v), n = as ? row.version : row.version + 1;
   const done = await db
     .prepare("UPDATE groups SET version = ?1, title = ?2, description = ?3, author = ?4, public = ?5, body = ?6, models = ?7, updated = ?8 WHERE id = ?9 AND version = ?10")
-    .bind(n, v.title, v.description, v.author, v.public, v.body, v.models, now, id, row.version)
+    .bind(n, v.title, v.description, v.author, v.public, v.body, v.models, as ? row.updated : now, id, row.version)
     .run();
-  if (!done.meta?.changes) return refuse(409, "the group changed while this update went up; try again");
+  if (!done.meta?.changes) {
+    const at = v.base !== null && (await db.prepare("SELECT version FROM groups WHERE id = ?1").bind(id).first());
+    return at ? newer(at.version) : refuse(409, "the group changed while this update went up; try again");
+  }
   return json({ id, url: groupURL(id), version: n });
 }
 

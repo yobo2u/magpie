@@ -168,6 +168,98 @@ clone a working tree or synchronize arbitrary files.
   again at once. The record is no part of the backup, nor of a
   sync's hash: a tick for another computer's agent goes in the library as
   any tick does (`TestAgentOnAnotherComputerThroughSync`).
+- [`locals.go`](../../internal/davsync/locals.go) carries the plugins added
+  from a folder or a file, which no registry has (cheez_ai on X), whenever
+  the providers part is synced: one gzipped, sealed file a plugin,
+  `usage/<id>.magpie-plugin`, written only by the computer it comes from
+  (`plugin.Local`: its files, switch and options, through
+  `provider.CarriedOptions`). The id is made of that computer, the path there
+  and when it was added. The others keep a copy in `plugins/synced`
+  ([`plugin/locals.go`](../../internal/plugin/locals.go), `PutLocal`, which
+  installs its dependencies again); the author's folder is only ever read.
+  It is no part of the backup, a sync's hash, `Preview` or Undo, and an older
+  magpie passes the files by.
+  - A removal, of one's own or of a copy, writes
+    `usage/<id>.magpie-plugin-gone`, which wins over the record and stays. So
+    a record, a list or a gone file that is missing or can't be read is
+    unknown and takes nothing away (`TestSyncLocalPluginUnknown`). The
+    author's computer takes a plugin removed elsewhere off its list and
+    leaves the folder. A computer that follows the server puts nothing and
+    remembers what was removed on it (`NotHere`); so does any computer for a
+    copy that came switched off beside its own of the name, as telling of it
+    would take the plugin from the computer that uses it
+    (`TestSyncLocalPluginSameNameRemoved`).
+  - A copy whose code was changed isn't written over (`plugin.ErrEdited`);
+    the status says so, and `TakePlugin` (Update; `update-plugin` in the CLI)
+    takes the newer version, with the changed files kept in `sync/plugins`.
+    One whose plugin is removed elsewhere stays, no sync's any more
+    (`LetGoLocal`).
+  - The same name with other code comes switched off (`Twin`); the same code as
+    a plugin of this computer's own makes no copy.
+  - `node_modules`, dot folders, logs and databases are left out without a
+    word; files that look like secrets, over 16 MiB (or the biggest past
+    32 MiB in all), or that another system can't have are named
+    (`LocalPlugins.Stays`). When a file too big is code, or there are more than
+    5,000 files, the plugin isn't put, and the status says so (`TooBig`).
+  - What a copy's package.json needs is installed in its folder. When that
+    fails, the status has one line for it (`inOneLine`): the last one in which
+    Bun says why, "timed out" or "no network", and Bun's exit status only when
+    it printed nothing. The log has the rest
+    (`TestPutLocalInstallSaid`, with what Bun 1.5.0 printed). It is tried
+    again after an hour, or on a forced sync
+    (`TestSyncLocalPluginInstallRetried`).
+  - It is looked at every 15 minutes (`localsEvery`), and at once on a forced
+    sync or after plugins.json's path entries changed. Its failure is
+    the status's own line and never the sync's.
+- [`pages.go`](../../internal/davsync/pages.go) carries the Artifacts pages
+  (cheez_ai and Sn0wl3r0ker on X), when `Config.Pages` is on: off unless the
+  user turns it on, on each computer. Under `artifacts/`, all sealed:
+  `lists/<computer>.magpie-pages`, a computer's own list, which it alone
+  writes, and `<letter>/<print>.magpie-page`, one version, written once,
+  before a list names it, and never changed. What a page is comes from all the
+  lists together ([`artifact/lines.go`](../../internal/artifact/lines.go),
+  `PlanLines`), what it holds from
+  [`artifact/carry.go`](../../internal/artifact/carry.go).
+  - A version is named by its print, a hash of all it holds and of the version
+    it was made of. So two computers publishing one page without seeing each
+    other make two lines of it: both are kept, one at the page's address and
+    one at an address worked out from the version, the same on every computer
+    in whatever order they sync (`TestPlanLinesAnyOrder`). No clock decides.
+  - What goes is an allow-list: the versions, the page's title, description,
+    icon, folder and session memo, and the capabilities a shared page may have
+    (`carriedCaps`, `TestCarriedCapsAreNamed`). Its data, comments,
+    permissions, secrets, shared link, its link on the local network and its
+    agents' folders stay, and so does
+    any field or file nobody named there (`TestPageCarriesOnlyWhatIsNamed`,
+    `TestSyncPagesOnlyWhatIsNamed`). A version that waits for Update link says
+    so (`record.Asked`, `TestPageCarriedWaitsForUpdateLink`): a link of the
+    page from another computer waits too. A new store
+    beside a page has to be in its folder, or it is left behind when the page
+    moves (`TestPageStoresAreInItsFolder`).
+  - A page removed is said to be, by a line in every list from then on; one
+    that is only missing, from a list or from a disk, is removed nowhere
+    (`TestSyncPagesStoreLost`, `TestSyncPagesNewComputer`,
+    `TestSyncPagesServerLost`). A computer whose store lost pages keeps them in
+    its list until they have come in again (`awaited`), so the files stay on
+    the server. One with data, comments or a shared link where it arrives, one
+    on the local network too, is archived there instead, once; the latter link
+    stops. A version published after the one removed brings the page back.
+  - A list that can't be read says nothing: no page goes for it and no file
+    leaves the server while there is one. A computer whose own list is gone
+    from the server looks for each of its files there again and puts the ones
+    that are missing (`TestSyncPagesServerEmptied`); one lost by itself is put
+    by the look-through every 12 hours (`sweep`).
+  - A version with more than 32 MiB of files that no version before it had
+    (`MaxCarried`) stays on its computer; its place in the line is known, and
+    the next version holds what only that one had.
+  - A file that no list needs is taken off a day after it was first seen so.
+    Turned off, a computer's list goes at once, with the files no other list
+    needs. On GitHub both are commits: the history keeps what was there.
+  - It is no part of the backup, a sync's hash, `Preview` or Undo. Its failure
+    is the status's own line (`Pages`) and never the sync's.
+  - It is looked at every 15 minutes (`pagesEvery`), and at once on a forced
+    sync or after a page changed here. A round begins no other version after a
+    minute; the next sync goes on, and the status says how many are left.
 - [`restore.go`](../../internal/davsync/restore.go) replaces local parts from
   the remote bundle, first keeping the local setup for Undo.
 - [`backup.go`](../../internal/gui/backup.go), the Settings form in
@@ -339,6 +431,23 @@ group whose member names a provider kept elsewhere syncs as it is: the
 member shows as not ready on a computer without it. A file backup
 (`backup.Collect`) still carries the provider, with the mark, and a Restore
 keeps the mark a provider here has.
+
+A subscription, signed in with a built-in or served by a plugin, can be kept
+here the same way (chenxiang on Discord, Dunqing in #7229; the mark was
+dropped without a word before, `TestAccountThisDeviceKept`). What it needs
+travels apart from its record, so that stays too
+([`kept_here.go`](../../internal/davsync/kept_here.go)). Its sign-ins are left
+out both ways, as an unticked subscription's are (`signInsOut`). The plugin
+that serves it (`provider.PluginsKeptHere`: by the plugins' listing, or the
+move that put the subscription on it; one the listing says nothing of counts
+while a provider kept here has no plugin known to be its own) isn't removed
+here when another computer removes it, and doesn't go back up
+(`pluginsStaying`, kept in the state as `PluginsStay`); one added from a
+folder likewise (`localsSync.stays`). Once the provider syncs again, its
+npm plugin goes up as a new one would; the folder's stays this computer's.
+Removing the plugin on the computer that keeps the provider still removes it
+from the others (`TestKeptHereKeepsPluginAndSignIns`,
+`TestKeptHereKeepsLocalPlugin`, `TestPluginsKeptHere`).
 
 Sharing turned on at one computer never turns it on or off at another
 (Lullaby on Discord). A backup restored onto a new computer leaves sharing as
@@ -743,7 +852,8 @@ clock.
   touched (`plugin.KeepHere`, `TestKeepHere`). A name is shown on one line, as
   text: one with a character other than printable ASCII is quoted
   (`shownSpec`, `ShownNames`).
-  A plugin added from a folder or a file isn't in a file (`Carried`):
+  A plugin added from a folder or a file isn't in a file (`Carried`; a sync
+  carries it beside the backup, see `locals.go` above):
   `WithPluginsLeft` names those in one the user makes
   (`Bundle.PluginsLeft`, names only, never a path; not in a sync's or an
   automatic backup's), so making it and restoring it both say so
