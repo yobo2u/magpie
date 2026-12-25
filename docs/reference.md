@@ -2765,7 +2765,11 @@ each of these groups ordered by the share used.
   routing; alone, or with every one used up, it is still asked.
 - **Least used first**: the lowest share used first; then the account
   magpie sent the fewest tokens lately (half of them stop counting after an
-  hour). An account not known counts as unused.
+  hour). An account not known counts as unused. For images, videos, speech,
+  transcriptions, embeddings and rerank, which are charged by the picture,
+  the second or the character, it is the fewest such requests lately
+  instead, counted apart from the tokens of chats, and the Routing page
+  says so: "took the fewest requests lately — 2".
 - **Use before expiry**: the account with the highest pace first. Pace is the
   share of the week left divided by the hours until the week renews (at
   least 1): 60% left with 20 hours to go is 3 per hour. With two weekly
@@ -2814,8 +2818,12 @@ each of these groups ordered by the share used.
   Session or Strict, aren't counted in the five. One
   resting after a failure goes behind the others, as in any routing.
   Replies that aren't streamed tell no speed, and a restart starts the
-  measuring over. The Routing page says why the first went first:
-  "answered fastest lately — first token in 0.8s, 62 tokens a second".
+  measuring over. Images, videos, speech, transcriptions, embeddings and
+  rerank tell none either: for them Speed first keeps the list order, and
+  no request is spent on measuring. A decision (System One) goes by the
+  speed the model's chats told, with none spent on measuring too. The
+  Routing page says why the first went first: "answered fastest lately —
+  first token in 0.8s, 62 tokens a second".
 - **Cheapest first** (routing groups only): the member whose model costs
   least now first, by its price a million tokens in and out at the hour of
   the request, as Usage would count a call made then: the price you set
@@ -2833,20 +2841,30 @@ each of these groups ordered by the share used.
   one out at its hours, or only once it has used so many tokens in them
   (`after=100m`). The Routing page says why the first went first:
   "costs least on Ollama now — $0.150 in, $0.600 out a million tokens".
+  Images, videos, speech and transcriptions go by what their vendors bill
+  for: an image, a second, a minute, a million characters; embeddings and
+  rerank by the token. Free ones go first and one with no known price
+  last; when those between are billed by different units, they keep the
+  list order, which the Routing page says too. The group's preview shows
+  each one's price.
 - **Free quota by expiry** (routing groups only): the accounts on a free
   plan, or whose model costs nothing there, go first, the one whose free
   quota is lost soonest first: at its next reset, or when its credits
   expire if sooner. For an account that also has weekly or monthly quota,
   its 5-hour reset doesn't count. A paid one takes requests only when no
-  free one has quota left, the paid as Quota first orders them.
+  free one has quota left, the paid as Quota first orders them. An image,
+  video, speech, transcription, embedding or rerank model counts as free
+  only where its provider or you say so: a public list's price of 0 is as
+  often one it lacks.
 - **Free, then cheapest** (routing groups only): the accounts on a free
   plan, or whose model costs nothing there, go first, the one whose free
   quota is lost soonest first, as Free quota by expiry tells it. Once no
   free one has quota left, the member whose model costs least now goes
   first, priced as Cheapest first prices it; of those that cost the same,
   the one whose allowance is lost soonest. One with no known price goes
-  after every priced one, and a used-up one last. The Routing page says
-  why the first went first:
+  after every priced one, and a used-up one last. Of images, videos and
+  the like billed by different units, the one whose allowance is lost
+  soonest goes first. The Routing page says why the first went first:
   "its free quota is lost soonest, in 1d 2h", or "costs least on relay now
   — $0.500 in, $1.000 out a million tokens".
 - **Small context first** (routing groups only): each request goes to the
@@ -2887,7 +2905,7 @@ counts depends on the routing:
 | Least used first | Only between accounts with the same share used and the same tokens sent lately. |
 | Use before expiry | Only between accounts in the same pace band that magpie sent the same tokens lately, in practice none since magpie started. |
 | Speed first | Only between those within a tenth of each other's speed, and among those not measured lately. |
-| Cheapest first | Only between those that cost the same now, and among those with no known price. |
+| Cheapest first | Only between those that cost the same now, or are billed by different units (an image, a megapixel), and among those with no known price. |
 | Free, then cheapest | Only between those whose quota is lost in the same hour, and among those that tell no such time or have no known price. |
 | Small context first | Only between those whose context windows are the same size, after Quota first's order, and among those whose window isn't known. |
 
@@ -3430,8 +3448,14 @@ models are named `provider/model`.
   placeholder.
 - Every reply names who answered in `X-Magpie-Provider` (the provider)
   and `X-Magpie-Model` (`provider/model`), and so does the usage log. A
+  conversation's reply, a stream too, also says its route's id in
+  `X-Magpie-Route`: once the reply is over,
+  `GET /v1/magpie/usage/requests?period=last:24h&route=<id>` has a row for
+  each of its tries, with its tokens and its `cost` in US dollars
+  (`priced` is false when no price is known), and
+  `GET /v1/magpie/route?id=<id>` the tries themselves. A
   caller with a gateway key, or from another computer, isn't told: its
-  replies carry neither, nor a vendor's names for your organization or
+  replies carry none of the three, nor a vendor's names for your organization or
   account (`Openai-Organization`, `Anthropic-Organization-Id`). Its
   `/v1/models` gives each model in the fields clients read alone (`id`,
   `object`, `created`, `owned_by`, `display_name` and `name`, the window, reply
@@ -4679,7 +4703,9 @@ make release-linux    # dist/: the Linux app for this machine's arch
 
 The release targets and `make app` pack the UI's files into one zip first
 (`make assets-pack`, `build/assetpack`; embedded by `-tags packedassets`),
-which takes about 6 MB off each binary, and gzip the JSON snapshots the
+which takes about 6 MB off each binary, and writes the page's scripts in
+ASCII (`internal/jsascii`: WebKit keeps a script with one character past
+Latin-1 at two bytes a character for as long as a window is open), and gzip the JSON snapshots the
 library's market and Codex's catalog ship with (`build/datapack`), about
 0.9 MB more. The chat page's zip goes in with its text as Zstandard and
 without the KaTeX .woff and .ttf fonts no browser loads beside their .woff2
@@ -5335,6 +5361,7 @@ magpie restore --no-library b.magpie-backup # the library here left as it is
 magpie backup --no-usage ~/b.magpie-backup  # no usage history in it
 magpie backup --no-skills --no-mcp ~/b.magpie-backup # the library without its skills and MCP servers
 magpie restore --no-mcp b.magpie-backup     # the MCP servers here left as they are
+magpie restore --plugins b.magpie-backup    # its plugins installed without asking; --no-plugins: none
 ```
 
 `--no-skills` and `--no-mcp` leave the library's skills or MCP servers out
@@ -5367,10 +5394,19 @@ only for agents installed on that machine. Subscriptions are not in it: sign
 in to them on each machine. Their model picks and settings come along, and
 show once signed in; the restore, and a sync's status on the other machine,
 name the ones still to sign in to. The plugins added from npm or git come
-along too and are installed where it is put back (one added from a folder
-stays on its machine; without keys, an option whose name looks like a key
-is left out); a plugin's sign-in is not carried, a plugin already there is
-left as it is, and one removed on one machine stays on the others. The usage history comes
+along too (without keys, an option whose name looks like a key is left out);
+a plugin's sign-in is not carried, a plugin already there is left as it is,
+and one removed on one machine stays on the others. Restoring installs them,
+since v0.1.1225. It names the ones that aren't there yet first, a git one by
+its address, and asks: Import in the app shows them under a ticked
+*Install these, not on this computer yet*, and Import again installs the
+ones shown; `magpie restore` asks once. `--plugins` installs them without
+asking and `--no-plugins` none. With no terminal to ask on and neither flag,
+none is installed, and the restore names them: a script that restores a
+backup with its plugins needs `--plugins`. One whose package turns out to be
+a plugin already there, from another address, isn't added, and the restore
+says so. A plugin added from a folder or a file isn't in a backup: making
+one and restoring it both name the ones left out. The usage history comes
 along too (unless `--no-usage`): every call in `usage.jsonl`, gzipped, and
 the quota cards' history. Restoring merges it with the history there: a call
 already there is never added again, so restoring the same backup twice counts

@@ -885,7 +885,12 @@ Sending to the agent:
   failed (`atWork` in atwork.go). So does one this magpie wrote and has no
   more, as when its end couldn't be saved on a full disk (`RunHere`). A run
   an older magpie wrote says no owner, and is believed for 25 minutes, a
-  little longer than a run may take.
+  little longer than a run may take. A run saves its end before its magpie
+  lets go of it, so one that ended between a read of the file and the look
+  for it isn't lost (#11343): what looks lost is read again, and only what
+  still reads the same is (`sure`, for threads, visitors' threads and
+  sessions alike). A waiting thread that is stopped is still had until its
+  file says so (`sends.off`).
 - Not on usemagpie.ai: a shared copy has no shell and `comments`
   resolves null, whether or not its link takes comments ([Comments on a
   link](#comments-on-a-link)).
@@ -1279,7 +1284,8 @@ deletes one; one gone already is gone as asked
 A row says the title, who made it, when, how many versions it has, and
 "Shared" when it is. A click opens the newest in the browser. Its menu
 copies the link, lists Earlier versions (when it has any) in the app's
-menu to open one, installs it as an app ([Install as app](#install-as-app)), shares it after asking (`Share…`, then the shared link
+menu to open one, each with who made it, when, and its size (the page and
+its files together; one without a recorded size says none), installs it as an app ([Install as app](#install-as-app)), shares it after asking (`Share…`, then the shared link
 is copied) or copies the shared link and stops sharing it, and deletes it
 after asking. `POST /api/artifacts/share {id}` answers `{url, version}`
 and `POST /api/artifacts/unshare {id}` takes the link down; the list
@@ -1843,9 +1849,9 @@ usemagpie.ai, so its visitors use it together
     reopenable onboarding Guide toggle.
 - **Offline bundled libraries (`GET /a/_libs/{name}`,
   `internal/artifact/libs.go`)**:
-  - Serves the upstream builds of Chart.js, Grid.js, Mermaid and Marked
-    (`chart.js`, `grid.js`, `mermaid.js`, `marked.js`, kept gzipped), web
-    fonts, and `manifest.json` with CORS and `nosniff`, plus optional local
+  - Serves the upstream builds of Chart.js, Grid.js, Mermaid, Pele and
+    Marked (`chart.js`, `grid.js`, `mermaid.js`, `pele.js`, `marked.js`, kept
+    gzipped), web fonts, and `manifest.json` with CORS and `nosniff`, plus optional local
     disk overrides placed in `~/.magpie/artifacts/_libs/`.
   - `marked.js` is served with `internal/artifact/marked_safe.js` after it.
     Marked itself passes raw HTML and `javascript:` links through and leaves
@@ -1854,6 +1860,29 @@ usemagpie.ai, so its visitors use it together
     guard writes raw HTML as text (bare tags such as `<br>` aside) and drops
     such links, in every `Renderer` and `Marked` a page makes. A page's own
     renderer method answers for itself, and so does a `marked.js` in `_libs/`.
+  - `pele.js` is [Pele](https://github.com/obsidianmd/pele)'s
+    `dist/pele.global.js` as published: a second renderer of Mermaid's
+    diagram text, beside `mermaid.js`, which draws an SVG string at once
+    (`pele.render(text).svg`). It writes no script, handler or HTML from a
+    diagram and drops `javascript:`, `data:` and `vbscript:` links by itself
+    (`internal/gui/tests/artifact-pele.test.cjs`), so it has no guard of
+    magpie's. A diagram's `img:` may ask for an http(s) picture unless the
+    page passes `images: false`. It declares its global with a top-level
+    `var`, so an import of that name is compiled to `var`, not `const`
+    (`offlineImportWord`).
+  - Three.js is there twice, since r188 draws some things differently and a
+    page keeps the one it was made with. `three.js`, `esm-three.mjs` and
+    `importmap.json` are r170 for good: older pages name them, in a tag or in
+    the import map stored in the page. New pages name `three-188.js` and
+    `esm-three-188.mjs`, by the guide or by the page `WrapStandaloneJSX`
+    writes for a component, and `importmap-three-188.json` is their map. A
+    component published over a page that has r170 keeps r170 until its author
+    changes the address, in the page or as a comment in the component
+    (`// /a/_libs/three-188.js`). A `three.js` of the user's own in `_libs/`
+    is served at both addresses, unless there is a `three-188.js` beside it.
+  - Both shims export every name their library has
+    (`internal/artifact/three_names.go`): a name a module lacks is a syntax
+    error, and a page's own OrbitControls or GLTFLoader module imports dozens.
   - It is guarded as an artifact's files are: this computer's browser at
     its own name, or one elsewhere while magpie is on the network, and
     served under the page's sandbox CSP, so a file opened in its own tab
@@ -1923,9 +1952,9 @@ usemagpie.ai, so its visitors use it together
     `whiteboard`, and `3d` — each with recommended capabilities, real upstream gzip-embedded
     offline libraries (`React 18.3.1`, `ReactDOM 18.3.1`, `Sucrase 3.35.0` JSX/TSX
     compiler + `<script type="text/tsx">` runner + `LucideReact` proxy,
-    `Twind 1.0.8` Tailwind CSS v3, `Lucide 0.469.0`, `D3 7.9.0`, `Three.js r170`,
+    `Twind 1.0.8` Tailwind CSS v3, `Lucide 0.469.0`, `D3 7.9.0`, `Three.js r188` and `r170`,
     `KaTeX 0.16.21`, `Chart.js 4.5.0`, `Grid.js 5.0.2 + CSS`, `Mermaid 11.17.2`,
-    `Marked 15.0.12`) and SIL OFL fonts (`Inter`, `DM Sans`, `Space Grotesk`),
+    `Pele 1.13.0`, `Marked 15.0.12`) and SIL OFL fonts (`Inter`, `DM Sans`, `Space Grotesk`),
     design conventions, and working zero-CDN interactive starter studios.
   - Server-side `.jsx`/`.tsx`/`.ts` transpilation (`internal/artifact/jsx.go`,
     powered by embedded Sucrase inside in-process `moejs` with SHA-256 caching)
@@ -2126,7 +2155,8 @@ usemagpie.ai, so its visitors use it together
     and `publish_artifact` `force`/`overwrite_unread`.
   - Phases 18–22 full parity wave:
     - Share offline packaging (`share.go`): transitively bundles referenced
-      `/a/_libs/*` assets (including `fonts.css` -> `*.woff2`) into `_libs/*`
+      `/a/_libs/*` assets (including `fonts.css` -> `*.woff2`, and the script
+      each `esm-*.mjs` shim the page imports loads) into `_libs/*`
       with path-depth-aware relative URL rewriting, pre-compiles supporting
       `.jsx`/`.tsx`/`.ts` files before upload, and forwards opt-in
       `sample: {shared: true}` and public 16-char share IDs in `reads.sources`
@@ -2151,7 +2181,7 @@ usemagpie.ai, so its visitors use it together
       `.url`) with `desktop.install.uninstall()`.
     - Offline frontend libs & advanced endpoints (`libs.go`, `jsx.go`,
       `endpoints.go`, `endpoints_schedule.go`, `artifacts_endpoints_mcp.go`):
-      offline `recharts.js`, `papaparse.js`, `lodash.js`, `/a/_libs/importmap.json`,
+      offline `recharts.js`, `papaparse.js`, `lodash.js`, `/a/_libs/importmap*.json`,
       and virtual `/a/_libs/esm-*.mjs` shims; endpoints binary (`isBase64`/
       `bodyBase64`), SSE (`chunks` -> `ReadableStream`), `FormData` uploads,
       and declarative `endpoints.schedules` (`list_schedules`/`run_schedule`).

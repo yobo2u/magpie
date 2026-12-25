@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/yetone/magpie/internal/coderun"
+	"log"
 	"os"
 	"runtime"
 	"slices"
@@ -105,6 +106,7 @@ const usage = `magpie — one place to pick every agent's model
 
   magpie backup [--no-keys] [--no-library] [file]    providers, keys, settings, profiles, agent models, the library and the usage history in one file, sealed with a passphrase
   magpie restore [--no-agents] [--no-library] <file> put a backup in on this machine; its usage history is merged with the one here
+                                                     it names the plugins that aren't here yet and asks before installing them; --plugins on restore installs them without asking, --no-plugins none
                                                      --no-usage on either: the usage history left out
                                                      --sign-ins on backup: the subscriptions' and plugins' sign-ins too, sealed (off unless given); --no-sign-ins on restore leaves them out
                                                      --move-sign-ins on backup: the sign-ins that work on one computer at a time move into the file too; this computer stops using them
@@ -282,6 +284,7 @@ var (
 // Main runs magpie with os.Args, at the version the build was stamped with.
 func Main(v string) {
 	version, catalog.Build = v, v
+	log.SetOutput(applog.Stderr())
 	// before anything looks a name up: on Android, Go's resolver finds no
 	// resolv.conf and asks this machine's port 53, where nothing answers
 	// (#2872)

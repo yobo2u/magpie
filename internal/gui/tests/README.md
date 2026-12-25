@@ -558,6 +558,14 @@ no WebSocket through an EventSource tells it all. Both engines.
 `overSockets(server)` the server-sent events its handler writes go out over
 the WebSockets the pages ask for first.
 
+`artifact-pele.test.cjs` checks pele.js, which draws Mermaid's diagram text
+for an artifact page: by a script tag, by an import through the import map,
+in a TSX page and beside mermaid.js, with nothing asked of the network. Then
+it draws hostile diagrams of each kind (scripts, handlers, script links,
+foreignObject, loosened configs), by render and by mount, clicks them, and
+checks that nothing ran or is left in the SVG. Both engines, under the
+sandbox CSP.
+
 `artifact-runtime.test.cjs` checks the page runtime (internal/artifact/runtime.js)
 as a page written for claude.ai's meets it: window.claude before the page's
 scripts, db and user resolved and the rest null, a bad path a TypeError at
@@ -2386,6 +2394,16 @@ the header's padding past the traffic lights) and from the buttons, which
 stay in the header; drawn in all the way, they scroll in the room between.
 Chromium and WebKit, with `/api/settings` faked.
 
+`one-language.test.cjs` opens the window with its words files cut to one
+language, as the app serves them (onelang.go). For each of the six languages:
+opened in it, the page has its words alone and asks for no more; its files
+named for another language, it has its own before anything is drawn; picked in
+Settings, the page reads as it did until the words are in, "Saved" is said in
+the new language, and going back asks for nothing; set in another window, it
+follows; its words unreadable, it stays in the language it had, asks no more
+than twice and follows once they can be read. Chromium and WebKit; `BROWSER`
+narrows a run.
+
 `window-shown-keeps-labels.test.cjs` hides and shows the window and the
 tray panel as the app tells the page (Fishking Li on Discord: on Windows
 the panel hitched as it opened, and the window opened from minimised came
@@ -2734,6 +2752,14 @@ synchronisieren" and "Bearbeiten" cut the title at 390px); at 980px they are
 beside them. Sync refused, with a restore to undo, following the server, and
 off, in all six languages at 360, 390, 420 and 980px, Chromium and WebKit. The
 API is faked.
+
+`phone-settings-segs.test.cjs` checks the strips of choices on Settings' rows on
+magpie web's phone page (rigentei on X: 检查更新间隔 left 24 小时 alone on a second
+line beside an empty half). Every tab, folds open, in all six languages at 320,
+360, 375, 390 and 430px, Chromium and WebKit: a strip that fits its row's line is
+on one line and a longer one fills each of its lines; labels are read whole, the
+highlight sits on the picked choice, and nothing beside a strip runs past the
+row. The API is faked; `MAGPIE_ASSETS` selects older assets to see it fail.
 
 `github-sync.test.cjs` checks that Settings offers GitHub beside WebDAV and
 S3 in English, Chinese, Traditional Chinese, Japanese and German at 900px and 440px. It verifies
@@ -3522,12 +3548,21 @@ node --test internal/gui/tests/plugin-readme-math.test.cjs
 ```mermaid diagrams (magpie-advanced-provider's own lines, then
 privacy-gate's flowchart and powercontext's sequence diagram) and checks
 each is drawn by Mermaid, which the page asks of magpie
-(`vendor/mermaid`) only then, once, and never of another host; a README
+(`/vendor/mermaid/mermaid.min.js`, unpacked here from
+`internal/artifact/libs/mermaid.js.gz`) only then, once, and never of another host; a README
 with none loads nothing. Each is a picture of well-formed SVG with its
 labels as SVG text (edge labels, a `<br/>` as two lines), in the window's
 colours, light and dark; HTML and a `click` in a label neither run nor
 load, and a block Mermaid can't read keeps its source. A wide diagram
-scrolls inside its own box at 420px and never the page. All five
+scrolls inside its own box at 420px and never the page. Words on a box the
+author coloured without a text colour can be read (4.5:1 against the fill
+the block names) in both themes, one block for each way a fill is set, and
+a text colour the author gave is kept; so can the words Mermaid colours
+itself in a mindmap's root, a git graph's branch names and a C4 diagram,
+whose lines show on the card; a mindmap's words are inside their nodes and
+centred, whatever the node's shape; a pie's slices, a chart's bars and
+lines and a radar's curves are `--c1` to `--c7`, and a diagram's own theme
+or colours stay. All five
 languages at 980px (light) and 420px (dark), Chromium and WebKit; the API
 is faked, `MAGPIE_ASSETS` selects older assets to see it fail, and
 `ARTIFACT_DIR` keeps screenshots:
