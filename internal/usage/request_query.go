@@ -251,14 +251,12 @@ type requestIndex struct {
 	// pairs are the last pairing of each of a few periods (pairMemo),
 	// kept as parts are
 	pairs map[Period]*pairMemo
-	// unsaved counts the chunks made since the file of them was last
-	// written (toDisk), and saving says a write is under way; unsavedRows
-	// counts their rows, and savedRows says a write was made for them
-	// (once a run)
-	unsaved     int
-	unsavedRows int
-	saving      bool
-	savedRows   bool
+	// unsaved are the session files whose chunks were made since the file
+	// of them was last written (toDisk), and saving says a write is under
+	// way; savedRows says one was made for their rows (once a run)
+	unsaved   madeChunks
+	saving    bool
+	savedRows bool
 	// diskKnown is an immutable snapshot of (size, modified, latest) read once
 	// from requests-v1.bin for (root, meta); evicted holds the same for local
 	// chunks dropped by trim(bound > 0) before the next save. Both clear on
@@ -354,7 +352,7 @@ func recordHash(path string, n int64) string {
 // subagent's too, dropped every chunk, so the next page read the whole
 // history again (#3493).
 type requestState struct {
-	sources         []sessions.CallSource
+	sources         []*sessions.CallSource // shared, by when each was written
 	codexIdentities map[string]sessions.CodexIdentity
 	cfg             settings.Settings
 	snapshot        *logSnapshot
@@ -364,13 +362,7 @@ type requestState struct {
 }
 
 func readRequestState(now time.Time) requestState {
-	sources, codexIdentities := sessions.CallSourcesAndCodexIdentities()
-	slices.SortFunc(sources, func(a, b sessions.CallSource) int {
-		if n := a.Modified.Compare(b.Modified); n != 0 {
-			return n
-		}
-		return strings.Compare(a.Path, b.Path)
-	})
+	calls := sessions.ListCallSources()
 	ids, _ := json.Marshal(provider.SessionIdentities(sessions.CodexDir()))
 	renamed := provider.UsageRenames().Key()
 	cfg := settings.Load()
@@ -399,24 +391,32 @@ func readRequestState(now time.Time) requestState {
 	// a page asked for with no zone is in Zone(""), which Settings' time
 	// zone and day start move: kept apart by it, not served from before
 	fmt.Fprint(h, meta, snapshot.version, now.In(time.Local).Format("2006-01-02 MST"), "|", Zone("").String())
-	hashCodexIdentities(h, codexIdentities)
-	for _, s := range sources {
-		fmt.Fprintf(h, "%s:%d:%d;", s.Path, s.Size, s.Modified.UnixNano())
-	}
+	fmt.Fprintf(h, "|%x|", calls.Sum) // the session files and Codex's thread identities
 	days, someShared := sharedSources(time.Time{})
 	for _, s := range days {
 		fmt.Fprintf(h, "%s:%d:%d;", s.path, s.size, s.mod.UnixNano())
 	}
-	return requestState{sources: sources, codexIdentities: codexIdentities, cfg: cfg, snapshot: snapshot, days: days, someShared: someShared,
+	return requestState{sources: calls.Sources, codexIdentities: calls.Identities, cfg: cfg, snapshot: snapshot, days: days, someShared: someShared,
 		root: requestRoot(), meta: meta, key: fmt.Sprintf("%x", h.Sum(nil))}
 }
 
 // hashCodexIdentities writes ids into h in the order of their keys. They
 // were json.Marshal()ed first, ~20k threads' identities encoded into a new
-// buffer of several MB on every page and effort ask.
-func hashCodexIdentities(h hash.Hash, ids map[string]sessions.CodexIdentity) {
+// buffer of several MB on every page and effort ask. The threads youngThread
+// says were made at from or later are left out; "" leaves out none.
+func hashCodexIdentities(h hash.Hash, ids map[string]sessions.CodexIdentity, from string) {
 	keys := make([]string, 0, len(ids))
-	for k := range ids {
+	parents := map[string]bool{}
+	for k, id := range ids {
+		if !youngThread(k, from) {
+			keys = append(keys, k)
+			// a row names its thread's parent too (codexIdentityRow)
+			if _, ok := ids[id.ParentSession]; ok && youngThread(id.ParentSession, from) {
+				parents[id.ParentSession] = true
+			}
+		}
+	}
+	for k := range parents {
 		keys = append(keys, k)
 	}
 	slices.Sort(keys)
@@ -662,9 +662,31 @@ type requestBlocks struct {
 	gateways, chunks, others []*rowChunk
 	on                       map[string]bool
 	priced                   *blockPricer
-	// built counts the session files' chunks made again, and builtRows
-	// their rows
-	built, builtRows int
+	// built are the session files whose chunks were made again
+	built madeChunks
+}
+
+// madeChunks are session files whose chunks were made, by path, each with
+// the rows of the chunk last made of it: requestDiskLeast files at most,
+// as so many have the file of the chunks written whatever the rest are.
+type madeChunks map[string]int
+
+func (m *madeChunks) add(path string, rows int) {
+	if _, again := (*m)[path]; !again && len(*m) >= requestDiskLeast {
+		return
+	}
+	if *m == nil {
+		*m = madeChunks{}
+	}
+	(*m)[path] = rows
+}
+
+func (m madeChunks) rows() int {
+	n := 0
+	for _, rows := range m {
+		n += rows
+	}
+	return n
 }
 
 // readRequestBlocks reads the blocks of p at now into idx, a private copy
@@ -736,8 +758,8 @@ func readRequestBlocks(idx *requestIndex, st requestState, p Period, now, settle
 	}
 	want := map[string]sessions.CallSource{}
 	for _, s := range sources {
-		if stale(s) {
-			want[s.Path] = s
+		if stale(*s) {
+			want[s.Path] = *s
 		}
 	}
 	var spill *archiveSpill
@@ -745,7 +767,7 @@ func readRequestBlocks(idx *requestIndex, st requestState, p Period, now, settle
 		idx.fromDisk(want)
 		spill = newArchiveSpill()
 	}
-	built, builtRows := 0, 0
+	var built madeChunks
 	// A file's rows are made by the reader that read it: made one after
 	// another, they were most of a cold build's wait (#3493).
 	makeChunk := func() func(sessions.CallSource) *rowChunk {
@@ -763,7 +785,7 @@ func readRequestBlocks(idx *requestIndex, st requestState, p Period, now, settle
 	read := prefetchEach(sources, stale, makeChunk)
 	for i, s := range sources {
 		on[s.Path] = true
-		if !sourceMayHave(idx, s, since) {
+		if !sourceMayHave(idx, *s, since) {
 			continue
 		}
 		// kept packed: the page reads a chunk's rows when it reaches them
@@ -772,9 +794,8 @@ func readRequestBlocks(idx *requestIndex, st requestState, p Period, now, settle
 		put := false
 		if reused := c != nil && c.Source.Size == s.Size && c.Source.Modified.Equal(s.Modified); !reused {
 			c = read(i)
-			c.serial = sourceSerial(st.root, st.meta, s)
-			built++
-			builtRows += c.Count
+			c.serial = sourceSerial(st.root, st.meta, *s)
+			built.add(s.Path, c.Count)
 			c.used = useAt(idx.tick)
 			put = spill.put(c, i)
 		} else {
@@ -786,7 +807,7 @@ func readRequestBlocks(idx *requestIndex, st requestState, p Period, now, settle
 			spill.hand(c)
 		}
 	}
-	spill.done(func(i int) *rowChunk { return makeChunk()(sources[i]) })
+	spill.done(func(i int) *rowChunk { return makeChunk()(*sources[i]) })
 	// the other computers' days (#542), a chunk each, read again only when
 	// sync brought a new copy
 	var others []*rowChunk
@@ -825,7 +846,7 @@ func readRequestBlocks(idx *requestIndex, st requestState, p Period, now, settle
 			delete(idx.chunks, path)
 		}
 	}
-	return requestBlocks{gateways: gateways, chunks: chunks, others: others, on: on, priced: priced, built: built, builtRows: builtRows}
+	return requestBlocks{gateways: gateways, chunks: chunks, others: others, on: on, priced: priced, built: built}
 }
 
 // adopt drops what idx keeps of a state other than st: every chunk when
@@ -1040,14 +1061,18 @@ func (idx *requestIndex) keep(read *requestIndex, on map[string]bool) bool {
 // hold requestDiskLeastRows rows: a few long sessions that ended since
 // the last write (9 files, 84.6k calls, ~1s) were made again at every
 // start, and the next ones that end joined them, until they were
-// requestDiskLeast files. Once, as a session still at work grows with
-// every call and is made again for each. idx is locked.
+// requestDiskLeast files. A session still at work grows with every call
+// and is made again for each: it is one file however often it was made.
+// Counted each time, ten of them had the whole file (116 MB of 24.7k
+// session files) written again every 45 seconds the page was open. idx is
+// locked.
 func (idx *requestIndex) noteBuilt(b requestBlocks) {
-	idx.unsaved += b.built
-	idx.unsavedRows += b.builtRows
-	if idx.unsaved >= requestDiskLeast {
+	for path, rows := range b.built {
+		idx.unsaved.add(path, rows)
+	}
+	if len(idx.unsaved) >= requestDiskLeast {
 		idx.save(b.on)
-	} else if !idx.savedRows && idx.unsavedRows >= requestDiskLeastRows {
+	} else if !idx.savedRows && idx.unsaved.rows() >= requestDiskLeastRows {
 		idx.savedRows = true
 		idx.save(b.on)
 	}
@@ -1073,7 +1098,7 @@ func (idx *requestIndex) save(on map[string]bool) {
 		return
 	}
 	idx.saving = true
-	idx.unsaved, idx.unsavedRows = 0, 0 // a write that fails is tried again only for new chunks
+	idx.unsaved = nil // a write that fails is tried again only for new chunks
 	root, meta, chunks := idx.root, idx.meta, maps.Clone(idx.chunks)
 	requestDiskSaves.Add(1)
 	go func() {
@@ -2502,7 +2527,7 @@ func holdBigSource(s sessions.CallSource) (let func()) {
 // held at once. A source that wasn't wanted is read when it is asked for.
 // Each reader, and the loop for a source not wanted, has a make of its
 // own, so what a make keeps between sources needs no lock.
-func prefetchEach[T any](sources []sessions.CallSource, want func(sessions.CallSource) bool, newMake func() func(sessions.CallSource) T) func(int) T {
+func prefetchEach[T any](sources []*sessions.CallSource, want func(sessions.CallSource) bool, newMake func() func(sessions.CallSource) T) func(int) T {
 	type slot struct {
 		done chan struct{}
 		v    T
@@ -2510,7 +2535,7 @@ func prefetchEach[T any](sources []sessions.CallSource, want func(sessions.CallS
 	slots := map[int]*slot{}
 	var order []int
 	for i, s := range sources {
-		if want(s) {
+		if want(*s) {
 			slots[i] = &slot{done: make(chan struct{})}
 			order = append(order, i)
 		}
@@ -2520,7 +2545,7 @@ func prefetchEach[T any](sources []sessions.CallSource, want func(sessions.CallS
 		if own == nil {
 			own = newMake()
 		}
-		return own(sources[i])
+		return own(*sources[i])
 	}
 	if len(order) < 2 {
 		return alone
@@ -2544,8 +2569,8 @@ func prefetchEach[T any](sources []sessions.CallSource, want func(sessions.CallS
 			build := newMake()
 			for i := range next {
 				s := slots[i]
-				let := holdBigSource(sources[i])
-				s.v = build(sources[i])
+				let := holdBigSource(*sources[i])
+				s.v = build(*sources[i])
 				let()
 				close(s.done)
 			}

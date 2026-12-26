@@ -190,9 +190,13 @@ session file the agent keeps, one nothing was said in too, with no limit
 (`sessions.NativeIDs`); one pass over the agents' files (`sessions.Manage`)
 reads only the agent shown and the agents with gateway sessions (#2776).
 The page asks for the agent's newest 500 rows (`?limit=500`), and the next
-500 (`&offset=`) when the reader scrolls to the list's end or clicks Show
-older sessions; `total` is the agent's rows and `more` says there are rows
-after the page. The rows are placed by their last activity first, from what
+500 (`&offset=`) only when the reader clicks Show older sessions, never as
+they scroll (or for a word typed in the filter, which is looked for in every
+session); `total` is the agent's rows and `more` says there are rows after
+the page. The rows that come in can put two folders under one that wasn't
+drawn before: folders in sight stay in sight, the new one over them open
+(`keepInSight`), and the rows in view stay where they are on screen
+(`inPlace`). The rows are placed by their last activity first, from what
 is known of them already, and only the page's are given a title, a size and
 their calls (`usage.Vias` from the page's oldest start). The agent's own are
 placed the same way: `sessions.Manage` hands the page its rows' ids, last
@@ -456,6 +460,13 @@ lists a session's models by the model asked. Verification:
 `TestSpeedsNameTheRouterAndTheModelItPicked`,
 `TestNexusAutoSpeedsByTheModelItPicked`, `TestSettledCountedAsVersioned`,
 `usage-picked-model.test.cjs`, `usage-speed-picked.test.cjs`.
+
+requests-v1.bin holds every session file's rows and is only ever written
+whole. It is written once 64 session files have new rows since the last
+write (`requestDiskLeast`), or once a run for fewer files with 20,000 rows
+(`noteBuilt`). A session at work is made again for each call and counts as
+one file. Verification: `TestRequestDiskCountsAFileOnce`,
+`TestRequestDiskRowsOfAFileOnce`, `TestRequestDiskRowsWrittenOnce`.
 
 The rows of the Requests page and the sums of finished days (page-v1.json,
 heat-v1.json, requests-v1.bin) hold the prices they were counted at. What
@@ -2146,7 +2157,8 @@ names of the tools and files, not the text. 32 readings of at most 2 MB
 (`pastMost`, `TestPromptPastIsBounded`) are kept, and none in a gateway at
 rest. The last six messages, the system prompt and the tools are read every
 time (`TestPromptReadOnIsTheWholePrompt`). The facts a request is routed by
-(`bodyFacts`: its turn, folder, and whether it is a compaction) are read on
+(`bodyFacts`: its turn, folder, the user's last words, and whether it is a
+compaction) are read on
 the same way (`factsPast`,
 [`facts_past.go`](../../internal/gateway/facts_past.go)), from a place where
 the model had just spoken and the user or a tool speaks next. What can't be
@@ -2240,7 +2252,11 @@ first, token_count events included, stamped at the fork's time; its
 session_meta names the parent (`forked_from_id`), and a checkpoint the
 parent's rollout holds (its total and last call alike) is the parent's,
 on Usage and Sessions both (`codexRolloutOf`, `codexCheckpointsOf` in
-[`codex_fork.go`](../../internal/sessions/codex_fork.go)). The copies
+[`codex_fork.go`](../../internal/sessions/codex_fork.go)). The parent's
+rollout is looked up by thread id in names kept for each folder
+([`codex_rollouts.go`](../../internal/sessions/codex_rollouts.go)), read
+again only when the folder changed; the day folders other than the
+thread's own are looked through at most every 10 s. The copies
 are the head of the fork only: its first turn the parent never had (a
 `turn_id` of its own) ends them, so a call of the fork's own is counted
 even when its numbers are those of one the parent made after the fork.
@@ -2594,8 +2610,8 @@ sessions listed, don't count it. See
 A session file that goes on its own (Claude Code's cleanup of old
 sessions, a session removed in the agent or by hand) keeps what its calls
 spent the same way, untagged. The sweep in `pruneCalls`, before it removes
-a shard no listed file owns, and for each packed session not listed (once
-a process, `goneSeen`), keeps the calls the cache holds (`keepGone` in
+a shard no listed file owns, and for each packed session not listed (once,
+`goneSeen` and `goneIsKept`), keeps the calls the cache holds (`keepGone` in
 [`kept_gone.go`](../../internal/sessions/kept_gone.go)); nothing is read
 again from the agent's files, so only what magpie read before is kept. A
 file counts as gone only when it surely is (`surelyGone`): its agent is
@@ -2607,7 +2623,7 @@ so a session removed inside a database that is still there keeps nothing.
 A shard whose calls can't be written is left for the next sweep. A file
 moved, archived or put back is listed again under its new name, and the
 calls it has are taken out of the kept ones as soon as they are read:
-`dropRelisted` in `callSourcesOf`, before the Requests page reads its
+`dropRelisted` in `callSourcesOf` and `ListCallSources`, before the Requests page reads its
 sources, and `withKept` (`keptDrop`) for the other readers, so nothing
 counts twice. A shard written before its agent's `callParseVersions` was
 raised is kept as that parser read it (`loadGoneCalls`): a file gone
@@ -2617,6 +2633,22 @@ A call-cache version raise that drops every shard keeps nothing of files
 already gone. See `TestGoneFileKeepsItsCalls`,
 `TestMovedFileCountsOnce`, `TestGoneInWSLKeepsNothing` and
 `TestGoneUnknownKeepsNothing`.
+
+A pack goes on holding a session gone until the last of its sessions is
+gone, so what was matched is kept across starts, in `kept-marks.json`
+beside the packs ([`kept_marks.go`](../../internal/sessions/kept_marks.go)):
+the packed sessions whose calls are kept, and the listed files matched
+against the kept calls. Without it each start kept the calls again, read
+every live file of the session to drop them again, and left month files
+written anew, for which the Requests page counted its whole history
+again. The marks are of the month files as magpie left them (`keptStamp`):
+when something else changed them (a backup restored, the folder removed),
+all of it is done again, and what a pack still holds comes back. A session
+listed again loses its mark. `dropRelisted` runs once for the listings
+that ask at the same time, reads one file at a time and holds only the
+calls that are kept. See `TestGoneMatchedOnceAcrossStarts`,
+`TestGoneKeptAgainOnceLost`, `TestGoneAgainKeptAgain`,
+`TestRelistedReadOnceAtOnce` and `TestRelistedHoldsOnlyKeptCalls`.
 
 ### Calls an app reports itself
 
@@ -3004,6 +3036,17 @@ app's warm-up ends with only the Usage page having asked, the parses alone go
 `TestCodexRowsReadWhatStateReads` holds the fields it reads to the whole
 record's, and `TestCodexIdentitiesWithoutParses` its identities to the parses'.
 
+The Requests page, the heatmap and Codex's effort keep the days settled two
+days ago under a key that names those identities too (`heatSettledKey`,
+[`heat_disk.go`](../../internal/usage/heat_disk.go)), as a row shows its
+thread's role, root and parent. A thread made a day or more after those days
+(its UUIDv7 tells, `youngThread`) is left out, or each new session and
+subagent would have every start count the whole history again. All are named
+when a call from before those days' end is such a thread's own, as a fork's
+may be, and so is one an older thread has as its parent
+(`TestNewThreadKeepsSettledDays`, `TestThreadOfSettledCallNamed`,
+`TestThreadOfSettledCallToldElsewhere`, `TestYoungParentNamed`).
+
 The parses also knew of files whose last line is after their own time (NTFS
 leaves it behind, a copy may have another's), which a read of the calls since
 some time must not skip. Those a second or more late are noted by themselves
@@ -3290,6 +3333,11 @@ in [reference.md](../reference.md); the code is
   read the whole ledger to find nothing). The Requests page's cache trusts
   the same key. `TestCaughtUpFeedReadsNoLedger` counts a caught-up poll's
   allocations over 10 and 4,000 rows.
+  The session files' part of it is `sessions.ListCallSources`' `Sum`: the
+  sorted list of them is kept with the listings (`forgetListings`) and
+  compared with each new walk, so the same files give the same list, and
+  one that grew makes one source new. The list is shared and only read
+  (`TestCallSourceListFollowsItsFiles`).
 - **Turns.** Reads take turns, one at a time beside 16 waiting
   (`FeedReadContext`, `takeTurn`); one more is a 503 with `Retry-After: 1`,
   and one whose reader goes while it waits reads nothing and is answered
