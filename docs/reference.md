@@ -786,6 +786,12 @@ is shown as "Needs your action" with the plugin's message (`action_required`,
 #9960); it isn't counted as checked in or failed, and *Check in now* asks
 again once you have done it. See [provider-plugins.md](subsystems/provider-plugins.md#a-plugins-daily-check-in).
 
+When a daily check-in magpie makes by itself keeps failing (three answers in
+a row, about an hour), or can only be finished by you, the app shows a
+notification, once until that account's check-in works again. It goes to
+your alert channels too. Turn it off with **Settings → Usage → Failed
+check-in alert** (`checkinAlertOff` in `settings.json`).
+
 A plugin can also declare its own switches for its provider (`auth.options`).
 They are listed under **Plugin options** in the provider's editor, an Off/On
 each with the plugin's own words (in the window's language when the
@@ -857,6 +863,7 @@ magpie gateway-key quotas <id> on      # told the quotas of what it may use
 magpie gateway-key kinds <id> all      # /v1/models lists its image, video, embedding and rerank models too (chat: chat models alone)
 magpie gateway-key levels <id> low high  # the lowest and highest thinking levels it may use (any: an open end; one any: every level)
 magpie gateway-key admin <id> local     # may manage magpie through /v1/magpie/admin/, from this computer (any: from the network too; off)
+magpie gateway-key usage <id> on        # the magpie that uses it may show this computer's usage and routing (off)
 magpie gateway-key library <id> any     # may write the Library's instructions and skills through /v1/magpie/admin/library/, and nothing else there (local; off)
 ```
 
@@ -2854,8 +2861,9 @@ each of these groups ordered by the share used.
   into its week with 100 hours to go (0.6 per hour) but 12% left of its 5
   hours renewing in 4.5 hours goes by 12 / 7 / 4.5 = 0.38, after one 50%
   into its week with fresh 5 hours (0.5). A window of under an hour is a
-  rate cap and doesn't count here. An account with no week goes by its 5
-  hours. Credits in a
+  rate cap and doesn't count here. An account with no week (Claude
+  Enterprise) goes by its 5 hours, divided by the at most 5 hours until
+  they renew, so it almost always goes first. Credits in a
   window that expire before it renews (WorkBuddy's check-in credits) count
   as lost then: their share of the window, divided by the hours until they
   expire (at least 1), is the window's pace when it is the higher, so 70 of
@@ -3048,6 +3056,16 @@ busy moment or a dropped connection before its error reaches the agent;
 for an agent that retries and fails over by itself. A provider you added
 has both in its editor's Advanced fold (#1421).
 
+**When a reply is slow to start, or a queue is full.** *Slow to start* in a
+provider's editor, under Advanced, is how many seconds (up to 600) one of its
+streamed replies may take to begin. Past it the next key or account, or the
+routing group's next member, is asked. The last one left is asked once more,
+then waited for as long as it takes. Empty, a request through a routing group
+goes by the group's own *Slow to start*. *Queue size* and *Queue wait*, beside
+it, bound how many requests wait for each key or account and for how long. A
+request that finds the queue full, or has waited that long, goes to the next
+one too; with none left its agent gets a 429.
+
 **How often, and at which errors.** Settings › Models › Advanced
 has *Retries*: how many times a failed request is asked again before its
 agent is told (Default is magpie's own, two for a busy moment, three for a
@@ -3074,12 +3092,19 @@ answers by switching to its own fallback model, as it does on Anthropic's
 API. Codex and Chat clients get a 400 saying the model refused the request,
 which they don't ask again for. Any other 400 is never asked again.
 
+**How long an agent is told to wait.** When a limit has every account
+resting, the agent is told when to ask again, which can be hours away.
+Settings › Models › Routing › *Longest wait an agent is told* makes that 1, 5
+or 15 minutes at most, so an agent with fallback models of its own moves on
+sooner. The accounts rest as long either way.
+
 **A held stream.** A streamed request that may still go to another account
 is held while magpie tries. After 3 seconds the agent is sent the stream's
-start and kept alive, so a proxy in front doesn't hang up on it; from then
-a failure reaches the agent inside the stream, not as an error status.
+start and kept alive, so a proxy in front doesn't hang up on it; magpie
+goes on trying other accounts, but from then a failure reaches the agent
+inside the stream, not as an error status.
 Settings › Models › Advanced › *Start a held stream after* sets
-the wait: 10 or 30 seconds, or *Never*, for an agent that reads a
+the wait: 10 or 30 seconds, or *Don't start early*, for an agent that reads a
 failure's status to retry or fail over by itself (`keepHeldAfter` in
 settings.json, in seconds, -1 for never; #1421).
 
@@ -3552,6 +3577,15 @@ models are named `provider/model`.
   limit, reasoning levels, modalities, tools and `pricing`), without
   magpie's own (`magpie_label`, `magpie_via`, `native_endpoints`,
   `service_tiers` and the rest).
+- The `model` in a reply is the one the agent asked for, even when the
+  request went out under another name (a routing group's member, an alias, a
+  fallback). Settings › Models › Replies › *Model name in replies* changes it
+  for every agent, routing groups included: *The model asked for* (the
+  group, alias or `provider/model` in the request; a reply the vendor already
+  gave that name keeps the vendor's), *The member that answered*
+  (`workbuddy/glm-5.3-flash`) or *The vendor's own name*
+  (`glm-5.3-flash-202606`). A request can pick for itself with the header
+  `X-Magpie-Response-Model: asked`, `member` or `vendor`.
 
 Anything with a base-URL setting can use it:
 
@@ -4010,6 +4044,31 @@ only with a gateway key. A key held to a budget, to some models or to some
 accounts is told its own calls alone: `/v1/magpie/usage` refuses it with a
 403, and `/v1/magpie/usage/requests` keeps only its rows, filter lists and
 share of the split by key.
+
+A key can let the magpie on another computer show this one's usage (#6211):
+**This computer's usage** in the key's menu, under **Advanced**, or
+`magpie gateway-key usage <id> on` (`off` again, or no argument to see
+which). It is off until its owner turns it on, and a sync or a restore never
+does. A read-only or short-lived key, the sharing key and the Magpie Browser
+extension's can't have it. The computer that has this magpie as a **Remote magpie** with that key then
+lists it in **Usage** › **Requests** among the computers, with its requests
+in the totals, and reads them only while that page is open; when this
+computer is off, the last ones read stay, with the time they are from. A
+request the other computer sent through this one is in both logs and counts
+once, as the other computer's.
+
+What it reads is `GET /v1/magpie/usage/days?from=&to=` (`YYYY-MM-DD`; the
+last 31 days with neither, 90 days back at most): this computer's id and
+name, and by day each request's time, agent, provider, model, kind,
+reasoning level, service tier, tokens, durations, status, retries and cost.
+Never the conversation, a folder or repository, a session, an account, a
+key's name, a provider's address or an error's text: an app this magpie
+knows only by its key's name is `other`, and a provider named by its
+address is `Custom provider`. Requests that reached this computer through
+another magpie aren't among them. Any other key is
+answered 403 with `"code": "gateway_key_no_usage"`, and a web page is always
+refused. The same permission adds to `GET /v1/magpie/plan` why and until
+when a group member's accounts sit out.
 
 To keep a ledger of your own from those requests (rdsaltbo on X, #6060),
 read them as changes: `GET /v1/magpie/usage/requests?cursor=start&limit=500`
@@ -6028,6 +6087,8 @@ The gateway and usage:
   Usage page's charts
 - `usage-alerts.json` — the usage alerts already shown, so a restart
   doesn't show them again
+- `checkin-alerts.json` — the failed check-ins already told of, so they
+  aren't told again
 - `client-shapes.json` — the headers the gateway last let through for each
   client, and the `client_metadata` of Codex's last Responses body, for a
   test asked as that client (from the CLI too)
@@ -6088,10 +6149,14 @@ and models to look after first, by magpie's own ids only:
   (`codex`, `copilot`), a community plugin's (`plugin:kiro`); a provider you
   added yourself is only `custom`, another plugin only `plugin`;
 - the models the connected agents are set to, as the provider's id and the
-  vendor's model id (`deepseek/deepseek-v4`); on a key's provider, a model
-  id that [models.dev](https://models.dev) doesn't list (a local model, a
-  fine-tune) is only `<provider>/other`; one on a provider of your own is
-  only `custom`, a routing group only `group`;
+  vendor's model id (`deepseek/deepseek-v4`). An id goes as it is only when
+  [models.dev](https://models.dev) lists that very id, for a key's provider
+  under that provider, or when a subscription's vendor listed it itself
+  (`vendorLists` and `pluginLists` in
+  [public_model.go](../internal/provider/public_model.go)); any other (a
+  local model, a fine-tune, an id typed by hand or changed) is only
+  `<provider>/other`. One on a provider of your own is only `custom`, a
+  routing group only `group`;
 - how many of each, and how many routing groups you have.
 - for each partner (a sponsor listed first in the add sheet, or in the
   Plugins page's Discover), by its id, how many times a day it was shown,

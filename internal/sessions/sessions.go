@@ -1951,6 +1951,7 @@ func saved() {
 	ccRestIDWrites.Wait()
 	ccUUIDWait()
 	flushCallPack()
+	writeResting(time.Time{})
 }
 
 // saveHook, when a test sets it, runs before each save is written.
@@ -2370,6 +2371,7 @@ func Reset() {
 	forgetThere()
 	forgetPIDesktopTitles()
 	gatewayIdentityTitles.Clear()
+	codexRows.drop()
 	mu.Lock()
 	defer mu.Unlock()
 	saved()
