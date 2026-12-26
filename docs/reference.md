@@ -5640,6 +5640,20 @@ again. Your folder is only read, on the machine you added it on:
 - What sync did to these plugins isn't in the preview before the first sync,
   and undoing a sync leaves them as they are.
 
+With usage shared, the server keeps the last 90 days of each machine's, and a
+machine set up later gets what is there. **Usage kept on the server**
+(`magpie webdav usage-days 90|365|all`, the same for `s3`, `azure`, `drive`
+and `github`) keeps a year of this machine's usage there, or all of it:
+
+- It is set on each machine, for its own usage. The others read whatever is
+  there, so nothing has to be set on the machine that is new.
+- Only the days the server doesn't have are put; those it has stay as they
+  are. A long history takes several syncs, 100 days at most in each.
+- Going back to fewer days takes the older ones off the server at the next
+  sync. They stay on this machine and on those that have them already.
+- Every machine needs a magpie that has this. An older one reads the last 90
+  days, as before.
+
 The Artifacts pages go too when **Artifacts** is ticked in the sync's form
 (`magpie webdav set artifacts=yes`, the same for `s3`, `azure`, `drive` and
 `github`), on each machine that should have them. It is off by default. Every
@@ -6114,15 +6128,16 @@ Kept for the window:
 - `start-menu-shortcut` — the Start menu shortcut was made (Windows)
 - `install-id`, `stats-sent` — the [user count](#counting-users)'s
   random id and the last day it went
-- `runtimes/bun/` — on an installed Linux, the Bun plugins run on, kept
-  out of the cache a cleaner empties (#8376); elsewhere it is in the cache
+- `runtimes/bun/` — on an installed Linux or macOS, the Bun plugins run on,
+  kept out of the cache, which gets emptied (#8376, #11615); on Windows and
+  in a portable magpie it is in the cache
 
 In `~/.cache/magpie`:
 
 - `bun/<version>/magpie-bun` — the Bun plugins run on, named
   so that a proxy app's PROCESS-NAME rule can match it (`magpie-bun.exe` on
-  Windows); on an installed Linux it is in `~/.config/magpie/runtimes/bun`
-  and moved there from here once
+  Windows); on an installed Linux or macOS it is in
+  `~/.config/magpie/runtimes/bun` and moved there from here once
 - `models.json` — models.dev catalog (OpenCode's cache at
   `~/.cache/opencode/models.json` is used when present)
 - `models/<provider>.json` — model lists fetched from vendors
@@ -6158,12 +6173,13 @@ and models to look after first, by magpie's own ids only:
   `<provider>/other`. One on a provider of your own is only `custom`, a
   routing group only `group`;
 - how many of each, and how many routing groups you have.
-- for each partner (a sponsor listed first in the add sheet, or in the
-  Plugins page's Discover), by its id, how many times a day it was shown,
-  its row was opened, its key page was opened and a provider was added
-  from it or its plugin installed (at most 20 of each, 5 adds), with where
-  it is listed (`slot`: `providers` or `plugins`), and how many times a
-  day the Plugins page was opened (at most 20), kept in
+- for each partner (a sponsor listed first in the add sheet, which the end
+  of the Providers page has too, or in the Plugins page's Discover), by its
+  id, how many times a day it was shown, its row was opened, its key page
+  was opened and a provider was added from it or its plugin installed (at
+  most 20 of each, 5 adds), with where it is listed (`slot`: `providers` or
+  `plugins`), and how many times a day the Plugins page was opened (at most
+  20), kept in
   `~/.cache/magpie/partner-counts.json` for at most 14 days and sent the
   day after as `magpie partner` and `magpie page` events;
 - to usemagpie.ai, not PostHog, which of the plugins Discover lists are
@@ -6215,9 +6231,16 @@ settings say, as any website sees its visits. The partner list
 `magpie partner go` event (the partner, which link, the region, where it
 is listed, and the country Cloudflare gives) before sending the browser on; and one in ten
 fetches of the list sends a `magpie partners fetch` event with weight 10
-and the country, while a partner is listed. Each event has an id of its
-own: no install id, address or account goes with it. The code is
-[site/worker.js](../site/worker.js).
+and the country, while a partner is listed. A sponsor's links on the home
+page and in the READMEs, `https://usemagpie.ai/go/<id>/home|readme`, send a
+`magpie sponsor go` event (the sponsor, which of the two, the country) the
+same way. Each event has an id of its own: no install id, address or account
+goes with it. The home page also says which sponsors' cards came on screen,
+once a page view, as `magpie sponsor shown`; it goes with the page's own
+analytics, under the visitor id those keep, and not at all under Do Not
+Track or Global Privacy Control. The code is
+[site/worker.js](../site/worker.js) and
+[site/public/index.html](../site/public/index.html).
 
 A plugin's, an import link's and the library's icons sit on hosts their
 authors picked. magpie fetches each through
