@@ -1138,22 +1138,24 @@ func warmHistory() {
 }
 
 // warmSteps are the reads the warm-up makes before any page asks for them.
-// Each is for a page the window shows: the stats for Sessions and Usage ›
-// Sessions, the requests for Usage. Codex's effort, which no page draws,
-// isn't one of them (effortAsked). With both built-ins off there is
-// nothing to warm (royce on Discord: every built-in off, ~500 MB). With a
-// 250k-row ledger the warm-up for pages nobody could open took magpie to a
-// 374 MB peak footprint and held 145 MB two minutes after the start;
-// without it, 121 MB and 79 MB. Turned on later, a page's first ask reads
-// what it needs.
+// Each is for a page the window shows: the requests for Usage, the stats
+// for Sessions and Usage › Sessions. The requests come first: the stats
+// stay once they are counted, and were held beside the whole history's
+// calls, the most the warm-up holds at once. Codex's effort, which no
+// page draws, isn't one of them (effortAsked). With both built-ins off
+// there is nothing to warm (royce on Discord: every built-in off,
+// ~500 MB). With a 250k-row ledger the warm-up for pages nobody could open
+// took magpie to a 374 MB peak footprint and held 145 MB two minutes after
+// the start; without it, 121 MB and 79 MB. Turned on later, a page's first
+// ask reads what it needs.
 func warmSteps() []func() {
 	sess, use := pageShown("sessions"), pageShown("usage")
 	var steps []func()
-	if sess || use {
-		steps = append(steps, func() { warmStats(0, 30) })
-	}
 	if use {
 		steps = append(steps, func() { underTightGC(func() { usage.QueryPage(usage.All, usage.Filter{}, 0, 50) }) })
+	}
+	if sess || use {
+		steps = append(steps, func() { warmStats(0, 30) })
 	}
 	return steps
 }
@@ -1311,9 +1313,32 @@ func tightenGC() (undo func()) {
 		tightGC.Lock()
 		defer tightGC.Unlock()
 		if tightGC.n--; tightGC.n == 0 {
-			debug.SetGCPercent(tightGC.was)
+			debug.SetGCPercent(untightPercent(tightGC.steady, liveHeap(), tightGC.was))
 		}
 	})
+}
+
+// untightPercent is the GOGC the last tight read leaves on a live heap of
+// live bytes: steadyGCStart's for that heap, or was, what the first read
+// found, where it hasn't run. What the first found is a percent of the
+// heap of then. A first start's reads begin on 15 MB, a heap that may
+// double; put back on the 143 MB they left, it let the next collection
+// wait for 288 MB, which was the start's peak (#2278).
+func untightPercent(steady bool, live int64, was int) int {
+	if steady {
+		return steadyPercent(live)
+	}
+	return was
+}
+
+// liveHeap is what the last collection left, 0 before the first.
+func liveHeap() int64 {
+	s := []metrics.Sample{{Name: "/gc/heap/live:bytes"}}
+	metrics.Read(s)
+	if s[0].Value.Kind() != metrics.KindUint64 {
+		return 0
+	}
+	return int64(s[0].Value.Uint64())
 }
 
 // tightGCPercent is a tenth. Under a quarter, a first start's footprint
@@ -1361,10 +1386,7 @@ func retightenGC() {
 		tightGC.hooked = false
 		return
 	}
-	s := []metrics.Sample{{Name: "/gc/heap/live:bytes"}}
-	metrics.Read(s)
-	if s[0].Value.Kind() == metrics.KindUint64 {
-		live := int64(s[0].Value.Uint64())
+	if live := liveHeap(); live > 0 {
 		if tightGC.n > 0 {
 			debug.SetGCPercent(tightPercent(live, tightGC.was))
 		} else {

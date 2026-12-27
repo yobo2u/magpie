@@ -1128,8 +1128,16 @@ body:not(.side-nav) #view-groups .rt-gsel { top: calc(var(--rt-ghead, 26px) + 4p
 .rt-groups > .rt-gedit + * { border-top-color: transparent; }
 /* the editor's Cancel and Add stay in sight, the bar's ground down to the
    window's edge: the view's own foot padding (.view, body.window and the
-   phone page's in app.css) under it had shown as a gap (Jiabubu on Discord) */
-.rt-gedit > .bar { position: sticky; bottom: calc(-1 * var(--vfoot, 4px)); z-index: 3; background: var(--ged-bg, var(--card)); padding-bottom: calc(10px + var(--safe, 0px)); margin-bottom: calc(-10px - var(--safe, 0px)); }
+   phone page's in app.css) under it had shown as a gap (Jiabubu on Discord).
+   The ground reaches the ring at both sides and at the group's end, as the
+   held heading's does: glass over a picture, it stopped short of the
+   group's edges (chen on Discord). Its line stays the fields' width */
+.rt-gedit > .bar { position: sticky; bottom: calc(-1 * var(--vfoot, 4px)); z-index: 3; padding-bottom: calc(10px + var(--safe, 0px)); margin-bottom: calc(-10px - var(--safe, 0px)); }
+.rt-gedit > .bar::before {
+  content: ""; position: absolute; z-index: -1;
+  top: -1px; bottom: -2.5px; left: calc(1.5px - var(--ged-px)); right: calc(1.5px - var(--ged-px));
+  border-radius: 0 0 9.5px 9.5px; background: var(--ged-bg, var(--card));
+}
 body.window .rt-gedit > .bar { --vfoot: 8px; }
 @media (max-width: 760px), (pointer: coarse) and (max-width: 1024px) { body.web .rt-gedit > .bar { --vfoot: max(12px, env(safe-area-inset-bottom)); --safe: env(safe-area-inset-bottom, 0px); } }
 .rt-gedit > .bar > button.text:not(.danger) { height: 28px; padding: 0 12px; border-radius: 7px; font-size: 13px; }
@@ -1358,7 +1366,26 @@ body:not(.side-nav) #view-groups .rt-gedit > .ehead { top: calc(var(--rt-ghead, 
 .rt-gedit .fbrow .rt-macct.bad { border-style: solid; border-color: var(--amber, var(--muted)); }
 /* a member kept for the rules that no rule names: nothing goes to it */
 .rt-gedit .fbrow .rt-ronly.bad { border-style: solid; border-color: var(--amber, var(--muted)); }
-.rt-onlys { display: contents; }
+/* one kept for the rules that a rule names: a small mark, on the corner of
+   its chip in a rule, where it takes no room in the line, and after its
+   name on its own row. What takes the pointer is larger than what is drawn */
+.rt-omark {
+  position: relative; display: grid; place-items: center; flex: none; box-sizing: border-box; width: 16px; height: 16px; padding: 0;
+  border-radius: 50%; border: 1px solid var(--line); background: var(--card); color: var(--muted); cursor: pointer;
+  transition: color .12s, border-color .12s;
+}
+.rt-omark::after { content: ""; position: absolute; inset: -6px; }
+.rt-omark:hover, .rt-omark.open { color: var(--fg); border-color: var(--muted); }
+.rt-gedit .fbrow .n > .rt-omark { align-self: center; overflow: visible; cursor: pointer; }
+.rt-c > .rt-omark { position: absolute; top: -5px; right: -5px; z-index: 1; }
+/* beside the × of a rule's several models, which steps aside for it */
+.rt-c > .rt-omark + .rt-cx { right: 14px; }
+.rt-c > .rt-omark:not(:last-child)::after { left: -1px; }
+@media (hover: none) {
+  .rt-omark::after { inset: -14px -8px; }
+  .rt-c > .rt-omark + .rt-cx { right: 24px; }
+  .rt-c > .rt-omark:not(:last-child)::after { left: -6px; }
+}
 .rt-gedit > .rt-gacc[hidden] { display: none; }
 /* a group bound to gateway keys (Group.Keys): a long key name ellipsizes */
 .rt-gedit > .rt-gkeys[hidden] { display: none; }

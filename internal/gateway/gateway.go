@@ -486,8 +486,12 @@ func namesInCatalog() map[string]bool {
 // switchedOff says a request for model went nowhere because p, which
 // serves it, is switched off in magpie (provider.Provider.Off), or kept to
 // its agent's own sign-in (provider.Provider.KeptToAgent), or a Remote
-// magpie that is this one (provider.Provider.SelfLeftOut).
-func switchedOff(p provider.Provider, model string) string {
+// magpie that is this one (provider.Provider.SelfLeftOut). What to switch
+// where is told to who can: r from another computer is told notServedNow.
+func switchedOff(r *http.Request, p provider.Provider, model string) string {
+	if sharedWith(r) {
+		return notServedNow(model)
+	}
 	if p.SelfLeftOut() && !p.Off {
 		return fmt.Sprintf("%s is a Remote magpie that is this magpie itself, so %q is not served through it; ask for the model without %q in front, or tick \"Use it anyway\" on it in Magpie's Providers", p.Name, model, p.ID+"/")
 	}
@@ -496,6 +500,24 @@ func switchedOff(p provider.Provider, model string) string {
 		return fmt.Sprintf("%s's accounts are kept to %s's own sign-in in Magpie, so %q is not served; untick \"Only switch %s's sign-in\" under its accounts in Magpie's Providers to use it", p.Name, a, model, a)
 	}
 	return fmt.Sprintf("%s is switched off in Magpie, so %q is not served; switch it on again in Magpie's Providers to use it", p.Name, model)
+}
+
+// groupSwitchedOff is switchedOff for the routing group name, asked for as
+// model.
+func groupSwitchedOff(r *http.Request, name, model string) string {
+	if sharedWith(r) {
+		return notServedNow(model)
+	}
+	return fmt.Sprintf("the routing group %s is switched off in Magpie, so %q is not served; switch it on again on Magpie's Routing page to use it", name, model)
+}
+
+// notServedNow is what a request from another computer is told of a model
+// whose provider or routing group is switched off. Its user can't open this
+// magpie's window, and a setup copied from the /me page before the provider
+// was replaced names it still. Neither provider nor group is named: the
+// caller is told only what it asked for.
+func notServedNow(model string) string {
+	return fmt.Sprintf("this magpie doesn't serve %q now; pick a model it does (GET /v1/models lists them, and its /me page has the setup to copy again), or ask whoever runs this magpie", model)
 }
 
 // Version is set by main.
@@ -1840,14 +1862,21 @@ var SharedLibrary func() ([]byte, error)
 // the skills and prompts of the Library, to use them as its own (KoiLx0
 // on X). Only to this computer and to a full-access key of a magpie
 // shared on the local network: a key held to models, a budget or
-// accounts is the user's limit on what that caller may use.
+// accounts is the user's limit on what that caller may use, and so is one
+// held to some MCP servers, which get_skill gives none of it either
+// (hubSkillsHeldMCP).
 func (s *Server) sharedLibrary(w http.ResponseWriter, r *http.Request) {
 	if !local(r) && !sharedWith(r) {
 		writeError(w, provider.Chat, http.StatusForbidden, "magpie's Library is told to another machine only when magpie is shared on the local network (Settings → Share on local network) and the request carries its API key (Authorization: Bearer <key> or x-api-key: <key>)")
 		return
 	}
-	if heldKey(access.Caller(r.Context())) {
+	who := access.Caller(r.Context())
+	if heldKey(who) {
 		refuseHeld(w, r, heldQuotasOff)
+		return
+	}
+	if who.MCPHeld() {
+		writeError(w, provider.Chat, http.StatusForbidden, "this gateway key is held to some MCP servers, so it is told nothing of magpie's Library. A key that may use every MCP server (the key's ··· › MCP servers in magpie's gateway keys) is told it")
 		return
 	}
 	if SharedLibrary == nil {
@@ -4158,7 +4187,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 		// not its to read: such a key is told magpie knows no such model,
 		// with only the models it may use (aiandcloud on X)
 		told := nameTold(r, asked)
-		if words, isOff := switchedOffOf(asked, call.Model); isOff && told {
+		if words, isOff := switchedOffOf(r, asked, call.Model); isOff && told {
 			call.Error = "provider switched off"
 			writeError(w, from, 404, words)
 			turnedAway()
@@ -4187,7 +4216,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 		}
 		if name, ok := disabledGroupOf(asked); ok && told {
 			call.Error = "group switched off"
-			msg = fmt.Sprintf("the routing group %s is switched off in Magpie, so %q is not served; switch it on again on Magpie's Routing page to use it", name, call.Model)
+			msg = groupSwitchedOff(r, name, call.Model)
 		} else if words, ok := decidesOnly(asked); ok && told {
 			// a group of decision models answers System One, not this
 			call.Status, call.Error = 400, "a decision group"
