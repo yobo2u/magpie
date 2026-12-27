@@ -100,6 +100,8 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       assert.match(s, /base_url = "http:\/\/gw\.test:3999\/v1"/);
       assert.match(s, /wire_api = "responses"/);
       assert.match(s, new RegExp(`experimental_bearer_token = "${KEY}"`));
+      // the header Codex offers its image tool for, in magpie's own table
+      assert.match(s, /\n\[model_providers\.magpie\]\n(?:[^\n[]+\n)*http_headers = \{ "x-openai-actor-authorization" = "magpie" \}$/);
       await page.click('#tabs [data-tab="openai"]');
       assert.deepEqual(await page.locator("#snip .kv code").allTextContents(), [BASE + "/v1", KEY, "plan/m1"]);
       await page.click('#tabs [data-tab="curl"]');

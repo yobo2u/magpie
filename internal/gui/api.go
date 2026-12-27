@@ -208,6 +208,9 @@ type fieldJSON struct {
 	// groups doesn't, each with why (provider.UnservedGroups): its
 	// picker shows them, not to be picked
 	Unserved []unservedJSON `json:"unserved,omitempty"`
+	// Wire: it connects the agent and says nothing of what a new session
+	// starts on (agent.Field.Wire)
+	Wire bool `json:"wire,omitempty"`
 	// Setting is a plugin agent's own setting's row (agent.Field.Setting)
 	Setting *settingJSON `json:"setting,omitempty"`
 	// Gone is the user's pick a sync took off the field, its model no
@@ -303,6 +306,8 @@ type agentJSON struct {
 	// Menu: its own model menu is the models picked here, no one model to
 	// start on (agent.ListsModels): ZCode's, Cursor Private Inference's
 	Menu bool `json:"menu,omitempty"`
+	// MenuLive: and it takes a change as it runs (agent.MenuLive)
+	MenuLive bool `json:"menuLive,omitempty"`
 	// NoNames: its own list doesn't name magpie's models as Names in agents'
 	// lists says (agent.NoNames), for that setting to say so
 	NoNames bool `json:"noNames,omitempty"`
@@ -868,7 +873,8 @@ type settingsJSON struct {
 	UpdateHookTokenSet bool   `json:"updateHookTokenSet,omitempty"`
 	UpdateHookEnv      bool   `json:"updateHookEnv,omitempty"`
 	UpdateHookShow     bool   `json:"updateHookShow,omitempty"`
-	// where other machines reach the gateway while it is shared
+	// where other machines reach the gateway while it is shared, or
+	// MAGPIE_ADDR puts it on the network (OnNetwork)
 	LANURLs []string `json:"lanURLs,omitempty"`
 	// LANURLs are a container's own addresses, not the host's: the page
 	// offers the one it was opened at instead, or says how to set it
@@ -1236,7 +1242,7 @@ func settingsState() settingsJSON {
 	}
 	login := loginState()
 	s.Login, s.LoginAllow = login != autostart.Off, login == autostart.NeedsAllowing
-	if s.LAN {
+	if s.LAN || s.OnNetwork {
 		s.LANURLs, s.LANContainer = gateway.LANURLs(), gateway.ContainerAddrs()
 		s.LANContainerHost = gateway.ContainerHostURL()
 		s.LANLazyCat, s.LANLazyCatBox = gateway.LazyCatURL(), gateway.LazyCatBox()
@@ -4820,7 +4826,7 @@ func state() stateJSON {
 			Fields: agentFields(a, vals), Own: ownFields(a, vals),
 		}
 		aj.Models = agentModelCount(a, aj.Fields)
-		aj.Menu = a.ListsModels
+		aj.Menu, aj.MenuLive = a.ListsModels, a.MenuLive
 		aj.NoNames = a.NoNames
 		aj.Drift = a.Drift()
 		aj.Wired = a.Wired()
@@ -5317,12 +5323,12 @@ func fail(rw http.ResponseWriter, err error) {
 		out["code"], out["lines"] = "no_answer", string(b)
 		out["error"] = redactProxyErr(out["error"])
 	}
-	// a routing group a setting is on: which settings, for the page to name
-	// as it shows them (#11568)
-	var inUse *provider.GroupInUse
+	// a routing group a setting is on, or a provider a setting is on a model
+	// of: which settings, for the page to name as it shows them (#11568)
+	var inUse *provider.InUse
 	if errors.As(err, &inUse) {
-		b, _ := json.Marshal(inUse.Groups)
-		out["why"] = string(b)
+		b, _ := json.Marshal(inUse.Of)
+		out["used"] = string(b)
 	}
 	var unavailable *agent.RuntimeUnavailableError
 	if errors.As(err, &unavailable) {

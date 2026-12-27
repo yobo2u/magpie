@@ -568,7 +568,7 @@ magpie changes only the keys it needs in `~/.codex/config.toml`. Comments, order
 | `openai_base_url` | The gateway’s address. A base URL of your own stays |
 | `model_provider` | `"magpie"`, when magpie is the provider |
 | `model_catalog_json` | The path of the catalog file, `magpie-models.json`, when magpie is the provider |
-| `[model_providers.magpie]` | `name`, `base_url` (the gateway’s `/v1`), `wire_api = "responses"`, and the gateway’s key. Your vendor keys stay in magpie |
+| `[model_providers.magpie]` | `name`, `base_url` (the gateway’s `/v1`), `wire_api = "responses"`, the header Codex wants before it offers its image tool, and the gateway’s key. Your vendor keys stay in magpie |
 
 ```
 model = "deepseek/deepseek-v4-pro"
@@ -579,9 +579,10 @@ model_catalog_json = "/Users/you/.codex/magpie-models.json"
 name = "magpie"
 base_url = "http://127.0.0.1:3425/v1"
 wire_api = "responses"
+http_headers = { "x-openai-actor-authorization" = "magpie" }
 ```
 
-That is the shape when magpie is the provider; the table also carries the gateway’s key and a header. Signed in to ChatGPT, only `openai_base_url` and `model` are set at the top. The `[model_providers.magpie]` table stays once written. A Codex thread keeps the provider it was started on, and a thread started on magpie can’t be opened again without it.
+That is the shape when magpie is the provider; the table also carries the gateway’s key. Signed in to ChatGPT, only `openai_base_url` and `model` are set at the top. The `[model_providers.magpie]` table stays once written. A Codex thread keeps the provider it was started on, and a thread started on magpie can’t be opened again without it.
 
 ### Going back to OpenAI’s models
 

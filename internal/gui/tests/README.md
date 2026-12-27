@@ -1832,6 +1832,15 @@ the same. Settings → Update button says which version it is hidden for, with
 Show again, and turns it off for good; the version row still offers the
 restart. No click moves the page. Panel and window, English and Chinese.
 
+`phone-update-pill.test.cjs` measures magpie web's header on a phone (rigentei
+on X: the downloading pill pushed Settings off the edge): with the Update pill
+in every state, a plugin's page at work and Back beside it, at 320 to 768px,
+in every language, light and dark, and in light before `phonetop.js` has
+loaded, each button is inside the window, over no other and takes its tap. The
+pill at work is a ring with the percent, whose number is inside it up to 100%,
+whose words stay for a screen reader, and which doesn't turn under reduced
+motion; nothing in the header moves as the percent and the speed change.
+
 `update-download-percent.test.cjs` checks the Update pill while a failed
 update downloads again (inaction on Discord): with the size known and
 nothing in yet it says 0%, with no size "Downloading…", then the percent —
@@ -2138,7 +2147,9 @@ the account's $8.39 and its curve) show it once: one row with one balance
 and one curve, "+2 keys" beside the key with the keys on hover, and the
 head's sum counting the account once; a key with the same amount not found
 to be that account's, and another provider's keys, stay their own rows, and
-at 440px nothing is cut; in Chromium and WebKit, English and Chinese.
+at 440px nothing is cut; two that may be one account's (`maybeShared`, #4413)
+stay apart with no sum, and the account's balance is as the last of its keys
+read it; in Chromium and WebKit, English and Chinese.
 
 `upstream-status.test.cjs` checks the vendors' status pages on the
 Providers and Usage pages (#971): with Anthropic's page saying its API is
@@ -2727,6 +2738,16 @@ English and Chinese, Chromium and WebKit, API faked. Run it with:
 ```sh
 node --test internal/gui/tests/sessions-toolbar.test.cjs
 ```
+
+`sessions-head-widths.test.cjs` opens the Sessions head at 17 widths from
+360 to 1100px, an unfolded Galaxy Fold7's among them (jimlee0824v2 on X): the
+agents' tabs are all there or the menu stands in for them, whole; the search
+is wide enough to type in; nothing is cut, drawn over or past the page's
+edge. The web page under a finger and under a mouse, and the app's window,
+with the trash open and closed. Then the width goes up and down a pixel at a
+time across every switch: the choice is the same over several frames and
+never flips back. Chromium and WebKit, API faked; `MAGPIE_ASSETS` runs it on
+another copy of the assets.
 
 `routing-wb-refused.test.cjs` opens a request WorkBuddy refused "from an
 unapproved channel" (Codex's system prompt, #182) on the Routing page: the

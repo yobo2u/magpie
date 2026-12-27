@@ -26,8 +26,9 @@ func (p *Provider) CarriesCompaction() bool {
 	if p.Account != nil {
 		return (p.Account.Agent == "codex" || p.Account.Agent == "copilot") && p.Base(Responses) != ""
 	}
-	// Mistral's and OpenCode Go's Responses APIs take no compaction item
-	return p.Base(Responses) != "" && !p.MistralResponses() && !p.openCodeGoResponses()
+	// Mistral's and OpenCode Go's Responses APIs take no compaction item;
+	// one asked at the Chat URL for a model alone is no URL the user gave
+	return p.Base(Responses) != "" && !p.declaredResponses && !p.MistralResponses() && !p.openCodeGoResponses()
 }
 
 // CompactsOn says whether a Codex compaction for model at p goes to it as

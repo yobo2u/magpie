@@ -234,7 +234,10 @@ only while two of them have sessions, and answers an agent's own list
 otherwise; it opens on it only for a reader who picked it. Where the
 agents' tabs fit the head but not with this one too, the tabs go without
 their counts, so that nobody's became the menu for it
-(`sessions-toolbar.test.cjs`). An agent's own
+(`sessions-toolbar.test.cjs`). Where one line can't hold the tabs or the
+menu whole beside the search and the buttons, the head takes two: the agents
+and Settings, then the search with its buttons
+(`sessions-head-widths.test.cjs`). An agent's own
 list reads what changed in all its files before it is placed; here the rows
 are placed by the parses kept, a changed file by its own time (which is never
 before its last activity), and only the files of the page's rows are read,
@@ -493,6 +496,13 @@ know the question, counts again once. Money limits are counted from the
 calls at today's prices, never from these sums. Two builds of a tree have
 one version: each is told apart by its own file's size and time, and where
 that can't be read the second asks nothing until the catalog changes.
+A start whose rows on disk were made by other code (`rowsOfOtherCode`) has
+no figures from before to show: every row is made again whatever the prices
+say. It asks before its first page instead, so the history is made once,
+under the name it keeps, not once under the old name and again behind the
+page. A count behind the page also waits while the app's warm-up reads the
+history (`usage.HoldRecounts` in `warmHistory`), so the two aren't held at
+once.
 Verification: `TestPricesAskedBehindThePage`,
 `TestAnUpdateThatPricesTheSameCountsNothing`,
 `TestPricesThatCannotBeReadAreAskedLater`, `TestQuitWhilePricesAreAsked`,
@@ -500,7 +510,21 @@ Verification: `TestPricesAskedBehindThePage`,
 `TestTierPricesAreAsked`, `TestFinishedDaysPricedByTheNewRules`,
 `TestNewRulesCountedAfterAQuit`,
 `TestNewRulesPriceTheCallsOfAGoneSession`, `TestUnreadableCatalogChangesNoSum`,
-`TestMainNamesTheBuildForPrices`.
+`TestMainNamesTheBuildForPrices`, `TestNewRowCodeCountsTheHistoryOnce`,
+`TestNewRowCodeKeepsTheNameOfTheSamePrices`,
+`TestOwnRowsAreShownWhilePricesAreAsked`,
+`TestNewRowCodeWithoutPricesAsksLater`, `TestCountsWaitForAReadOfTheHistory`,
+`TestWarmUpHoldsRecounts`.
+
+A build of the whole history goes over it in spans of time, and unpacks a
+session that reaches into several of them once for each (`coldSpans`,
+`cold_split.go`). A session of 16,384 calls or more is ~150 bytes a call
+unpacked: the longest seen, 114,000 calls, takes 33 MB. Such sessions are
+unpacked one at a time in one shared buffer (`openedIn`, `giantRows`), by the
+builds and by the hashes that name finished days (`sourceDigest`), and the
+buffer goes with the last of them (`holdGiants`). Verification:
+`TestGiantsShareOneBuffer`, `TestGiantsAreHashedInOneBuffer`,
+`TestGiantDigestUsesTheSharedBuffer`, `TestFirstBuildOpensGiantsInOneBuffer`.
 
 Claude Code's sessions are read from every folder it is run in
 (`appdir.ClaudeHomes`, `sessions.ClaudeDirs`): `$CLAUDE_CONFIG_DIR` or
@@ -1489,6 +1513,26 @@ older than the listing's 200; any other agent, or a session not found
 so, is `Find`'s. Verification: `TestFindOneIsFindWithoutAFullPass`,
 `TestSessionsShowListsOneAgent`.
 
+The id T3 Code gives a thread (its "Copy thread ID") is no agent's session
+id, so `magpie sessions show` with one said "no session" (target_current_ on
+X). An id no agent has, or `t3code:<id>`, is looked up in T3 Code's
+`statev2.sqlite` (`FindT3Thread` in
+[`t3code_thread.go`](../../internal/sessions/t3code_thread.go)):
+`orchestration_v2_projection_provider_threads` gives the driver and the
+agent's own id (Pi's is its session file's path), and that session is shown.
+`read_session` of the Magpie Sessions MCP server takes one too. The folder is
+`$T3CODE_HOME` or `~/.t3`, `userdata` or `dev` in it; the database is opened
+with `OpenUntouched`, so nothing is written there and no `-wal` or `-shm`
+left. A thread handed from one agent to another names each session, the one
+it is in now first, and shows none. A database that can't be opened, has
+other tables, or is from before T3 Code V2 (`state.sqlite`) is
+`ErrT3Unread`: it says magpie couldn't look, not that there is none. T3 Code
+turned off in what magpie reads, it isn't opened. The titles of the rows on
+the Sessions page aren't taken from it (#8070). Verification:
+`TestT3ThreadSessions`, `TestT3ThreadLeavesNothingBehind`,
+`TestT3ThreadsUnread`, `TestSessionsShowT3CodeThread`,
+`TestSessionsMCPReadsAT3CodeThread`.
+
 The sheet's "turn i / N" counts the whole session. A first read that is cut,
 or starts past the start (a search's, `from` > 0), carries `turns`, the
 user's text messages in the whole file, and `turnsBefore`, those among the
@@ -2422,7 +2466,8 @@ come from one folder, once. `Dirs` names T3 Code's folder of its
 instances once (`t3AgyShown`), not each profile. T3 Code's other
 providers keep their own folders (Claude Code's, Codex's through a shadow
 home linked to `~/.codex`, Pi's `~/.pi/agent`), read already; T3 Code's
-own copy of a thread (`statev2.sqlite`) is not read. T3 Code run in a WSL
+own copy of a thread (`statev2.sqlite`) is not listed, only asked for the
+session a thread's id is of (`FindT3Thread`). T3 Code run in a WSL
 distro keeps its profiles under the distro's `~/.t3`, listed read only
 with the distro's listing (`wslT3Agy`; each entry's `dir` is what `Dirs`
 names; tovelo on Discord, `TestWSLAgyCallsInT3Code`). An entry a listing

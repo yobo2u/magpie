@@ -411,13 +411,11 @@ func currencySign(code string) string {
 func number(v any) (float64, bool) {
 	switch x := v.(type) {
 	case float64:
-		return x, true
+		return x, isAmount(x)
 	case string:
-		f, err := strconv.ParseFloat(strings.TrimSpace(x), 64)
-		return f, err == nil
+		return parseAmount(x)
 	case json.Number:
-		f, err := x.Float64()
-		return f, err == nil
+		return parseAmount(x.String())
 	}
 	return 0, false
 }
@@ -1393,7 +1391,7 @@ func readBalanceOne(b []byte, path string) (string, *float64, error) {
 	if err != nil {
 		return "", nil, err
 	}
-	if math.IsInf(n, 0) || math.IsNaN(n) {
+	if !isAmount(n) {
 		return "", nil, fmt.Errorf("the balance path divides by nothing")
 	}
 	if sign == "" && e.dollar {
@@ -1438,7 +1436,7 @@ func readBalanceNumber(b []byte, path string) (n float64, sign string, percent b
 	if n, err = e.number(); err != nil {
 		return 0, sign, percent, err
 	}
-	if math.IsInf(n, 0) || math.IsNaN(n) {
+	if !isAmount(n) {
 		return 0, sign, percent, fmt.Errorf("%q divides by nothing", path)
 	}
 	if sign == "" && e.dollar {
@@ -2633,7 +2631,7 @@ func KeyBalances(ctx context.Context) []SubscriptionQuota {
 				q.BalanceParts = cardParts(parts)
 				q.BalanceSplit = split
 				q.Windows = append(q.Windows, ws...)
-				q.wideBalance = wide
+				q.whose = balanceWhose(seen, wide)
 				now := time.Now()
 				q.ReadAt = &now
 				// what routing goes by, read just now rather than in a minute,
@@ -2676,7 +2674,7 @@ func KeyBalances(ctx context.Context) []SubscriptionQuota {
 			for i := range out {
 				for _, k := range c.data {
 					if sameCard(k, out[i]) {
-						out[i].SharedBalance = k.SharedBalance
+						out[i].SharedBalance, out[i].MaybeShared = k.SharedBalance, k.MaybeShared
 					}
 				}
 			}

@@ -1293,6 +1293,7 @@ const I18N = {
     "{agent}'s model menu takes {max} entries, one per effort, so it has no effort to pick for {names}. In Pick, turn off the models you don't use, or drag the ones you want efforts for to the front under Order.": "{agent} 的模型菜单只收 {max} 项，每个推理强度各占一项，所以 {names} 在那里没有推理强度可选。在「挑选」里关掉不用的模型，或在「排序」里把要选推理强度的拖到前面。",
     "{agent} reads its model list as it starts: quit and reopen it after a change": "{agent} 启动时读取模型列表，改动后需退出重开",
     "{agent}'s model menu lists the models picked here; switch among them there. It reads the list as it starts: quit and reopen it after a change.": "{agent} 的模型菜单只列出这里选中的模型。列表在启动时读取，改动后需退出重开。",
+    "The models picked here show in {agent}'s model menu; switch among them there.": "这里选中的模型会出现在 {agent} 的模型菜单里，在那里切换。",
     "{agent}'s model list": "{agent} 的模型列表",
     "Models turned off don't show in {agent}'s model picker; other agents can still use them.": "关掉的模型不会出现在 {agent} 的模型列表里，别的 Agent 照常能用。",
     "Search models": "搜索模型",
@@ -2050,6 +2051,7 @@ const I18N = {
     "The container’s own addresses, which other devices can’t reach: set MAGPIE_PUBLIC_URL to the host’s": "容器自身的地址，其他设备无法访问：请将 MAGPIE_PUBLIC_URL 设为宿主机地址",
     "Other devices use the address this page was opened at, and other containers on this host the host’s Docker bridge address, on the gateway’s port; MAGPIE_PUBLIC_URL sets another": "其他设备用打开这个页面所用的地址，本机上的其他容器用宿主机的 Docker bridge 地址，端口是网关的端口；MAGPIE_PUBLIC_URL 可另设",
     "Other containers on this host use the host’s Docker bridge address, on the gateway’s port; other devices use the host’s own, which MAGPIE_PUBLIC_URL puts here": "本机上的其他容器用宿主机的 Docker bridge 地址，端口是网关的端口；其他设备用宿主机自己的地址，用 MAGPIE_PUBLIC_URL 把它设在这里",
+    "Other devices open it at the host’s own address, which MAGPIE_PUBLIC_URL puts here": "其他设备用宿主机自己的地址打开；用 MAGPIE_PUBLIC_URL 把它设在这里",
     "Other containers on this host": "同一主机上的其他容器",
     "LazyCat client": "懒猫客户端",
     "LazyCat": "懒猫微服",
@@ -6826,6 +6828,7 @@ const I18N = {
     "magpie's model list for Codex ({path}) is gone.": "magpie 为 Codex 准备的模型列表（{path}）已不存在。",
     "Codex's config names no model list of magpie's for the Codex app (model_catalog_json, {path}), so the app shows ChatGPT's own models alone.": "Codex 的配置没有为 Codex 应用指定 magpie 的模型列表（model_catalog_json，{path}），因此应用只显示 ChatGPT 自己的模型。",
     "Codex's config no longer sends its model through magpie (no openai_base_url or model_provider of magpie's), so Codex asks OpenAI for a model OpenAI doesn't have.": "Codex 的配置不再经 magpie 请求模型（没有 magpie 的 openai_base_url 或 model_provider），因此 Codex 会向 OpenAI 请求它没有的模型。",
+    "This ChatGPT workspace's admin limits which providers Codex may use, so Codex goes past magpie and shows none of its models. Only the admin can change that.": "这个 ChatGPT 工作区的管理员限定了 Codex 可用的供应商，所以 Codex 不走 magpie，也不显示它的模型。只有管理员能更改。",
     "Codex's {key} sends to {url}, not magpie's gateway: a Codex thread started on it goes there when reopened, a magpie model picked in it too.": "Codex 的 {key} 指向 {url}，不是 magpie 的网关。用它开始的 Codex 会话，重新打开后仍会发往该地址，即使选的是 magpie 的模型。",
     "DeepSeek Harness's home patch layer ({file}) sets llm-pi-ai over every profile without magpie's route, so sessions list none of magpie's models; Reconnect writes it there too.": "DeepSeek Harness 的 home 补丁层（{file}）为所有 profile 设置了 llm-pi-ai，但其中没有 magpie 的路由，因此会话中没有 magpie 的模型。「重新接入」会把路由也写入该文件。",
     "DeepSeek Harness's {profile} profile ({file}) has none of magpie's models, so sessions there list DeepSeek's own alone.": "DeepSeek Harness 的 {profile} profile（{file}）中没有 magpie 的模型，其会话只列出 DeepSeek 自己的模型。",
@@ -7014,6 +7017,10 @@ const I18N = {
     "AI is off in Tinycast — turn on Enable AI in its Settings › AI to chat with magpie's models.": "Tinycast 的 AI 尚未开启 —— 在它的 设置 › AI 中打开 Enable AI，即可与 magpie 的模型对话。",
     "If Wox is open, restart it to use magpie's models in its AI chat.": "如果 Wox 已打开，请重启它，才能在它的 AI 对话中使用 magpie 的模型。",
     "If Juggler is open, restart it to see magpie's models in its model picker.": "如果 Juggler 已打开，请重启它，才能在它的模型选择器中看到 magpie 的模型。",
+    "Server you run yourself to open Pi sessions in a browser or on a phone.": "自己运行的服务器，可在浏览器或手机上打开 Pi 会话。",
+    "every magpie model in Pi Roam's model picker": "magpie 的全部模型都在 Pi Roam 的模型选择器里",
+    "magpie can't read Pi Roam's {file}, so it left it alone: line {line} isn't valid JSON.": "magpie 读不了 Pi Roam 的 {file}，没有动它：第 {line} 行不是有效的 JSON。",
+    "magpie can't read Pi Roam's {file}, so it left it alone: {error}": "magpie 读不了 Pi Roam 的 {file}，没有动它：{error}",
     "If NextAI Translator is open, restart it to use magpie's models.": "如果 NextAI Translator 已打开，请重启它，才能使用 magpie 的模型。",
     "If Open DeepTutor is open, restart it to use magpie's models.": "如果 Open DeepTutor 已打开，请重启它，才能使用 magpie 的模型。",
     "magpie sets DeepTutor's chat model only. Knowledge bases also need an embedding model: set one in DeepTutor's Settings.": "magpie 只设置 DeepTutor 的对话模型。知识库还需要一个嵌入模型，请在 DeepTutor 的设置里选一个。",
@@ -7297,6 +7304,8 @@ const I18N = {
     "1 image went as written: its text couldn't be read on this computer": "1 张图片按原样发送：本机无法识别其中的文字",
     "{n} images went as written: their text couldn't be read on this computer": "{n} 张图片按原样发送：本机无法识别其中的文字",
     "Unavailable": "不可用",
+    // why a group or a provider can't be removed (tUsed)
+    "{name} is used by {places}: pick another model there first": "{name} 正用于：{places}。请先在那里换一个模型",
     // why a provider can't be saved (REFUSALS, tRefusal)
     "Google Vertex AI takes one API key": "Google Vertex AI 只能用一个 API 密钥",
     "a base URL is for an API key: Google credentials are sent only to Google's own address": "API 地址只能配合 API 密钥使用：Google 凭据只发给 Google 自己的地址",
@@ -8681,6 +8690,7 @@ const I18N = {
     "{agent}'s model menu takes {max} entries, one per effort, so it has no effort to pick for {names}. In Pick, turn off the models you don't use, or drag the ones you want efforts for to the front under Order.": "{agent} 的模型選單只收 {max} 項，每個推理強度各佔一項，所以 {names} 在那裡沒有推理強度可選。在「挑選」裡關掉不用的模型，或在「排序」裡把要選推理強度的拖到前面。",
     "{agent} reads its model list as it starts: quit and reopen it after a change": "{agent} 啟動時讀取模型列表，改動後需退出重開",
     "{agent}'s model menu lists the models picked here; switch among them there. It reads the list as it starts: quit and reopen it after a change.": "{agent} 的模型選單只列出這裡選中的模型。列表在啟動時讀取，改動後需退出重開。",
+    "The models picked here show in {agent}'s model menu; switch among them there.": "這裡選中的模型會出現在 {agent} 的模型選單裡，在那裡切換。",
     "{agent}'s model list": "{agent} 的模型列表",
     "Models turned off don't show in {agent}'s model picker; other agents can still use them.": "關掉的模型不會出現在 {agent} 的模型列表裡，別的 Agent 照常能用。",
     "Search models": "搜尋模型",
@@ -9435,6 +9445,7 @@ const I18N = {
     "The container’s own addresses, which other devices can’t reach: set MAGPIE_PUBLIC_URL to the host’s": "容器自身的位址，其他裝置無法存取：請將 MAGPIE_PUBLIC_URL 設為宿主機位址",
     "Other devices use the address this page was opened at, and other containers on this host the host’s Docker bridge address, on the gateway’s port; MAGPIE_PUBLIC_URL sets another": "其他裝置使用開啟此頁面所用的位址，本機上的其他容器使用主機的 Docker bridge 位址，連接埠是閘道的連接埠；MAGPIE_PUBLIC_URL 可另設",
     "Other containers on this host use the host’s Docker bridge address, on the gateway’s port; other devices use the host’s own, which MAGPIE_PUBLIC_URL puts here": "本機上的其他容器使用主機的 Docker bridge 位址，連接埠是閘道的連接埠；其他裝置使用主機自己的位址，用 MAGPIE_PUBLIC_URL 把它設在這裡",
+    "Other devices open it at the host’s own address, which MAGPIE_PUBLIC_URL puts here": "其他裝置用主機自己的位址開啟；用 MAGPIE_PUBLIC_URL 把它設在這裡",
     "Other containers on this host": "同一主機上的其他容器",
     "LazyCat client": "懶貓用戶端",
     "LazyCat": "懶貓微服",
@@ -14190,6 +14201,7 @@ const I18N = {
     "magpie's model list for Codex ({path}) is gone.": "magpie 為 Codex 準備的模型列表（{path}）已不存在。",
     "Codex's config names no model list of magpie's for the Codex app (model_catalog_json, {path}), so the app shows ChatGPT's own models alone.": "Codex 的設定沒有為 Codex 應用指定 magpie 的模型列表（model_catalog_json，{path}），因此應用只顯示 ChatGPT 自己的模型。",
     "Codex's config no longer sends its model through magpie (no openai_base_url or model_provider of magpie's), so Codex asks OpenAI for a model OpenAI doesn't have.": "Codex 的設定不再經 magpie 請求模型（沒有 magpie 的 openai_base_url 或 model_provider），因此 Codex 會向 OpenAI 請求它沒有的模型。",
+    "This ChatGPT workspace's admin limits which providers Codex may use, so Codex goes past magpie and shows none of its models. Only the admin can change that.": "這個 ChatGPT 工作區的管理員限定了 Codex 可用的供應商，所以 Codex 不走 magpie，也不顯示它的模型。只有管理員能更改。",
     "Codex's {key} sends to {url}, not magpie's gateway: a Codex thread started on it goes there when reopened, a magpie model picked in it too.": "Codex 的 {key} 指向 {url}，不是 magpie 的閘道。用它開始的 Codex 會話，重新開啟後仍會傳送到該位址，即使選的是 magpie 的模型。",
     "DeepSeek Harness's home patch layer ({file}) sets llm-pi-ai over every profile without magpie's route, so sessions list none of magpie's models; Reconnect writes it there too.": "DeepSeek Harness 的 home 修補層（{file}）為所有 profile 設定了 llm-pi-ai，但其中沒有 magpie 的路由，因此會話中沒有 magpie 的模型。「重新接入」會把路由也寫入該檔案。",
     "DeepSeek Harness's {profile} profile ({file}) has none of magpie's models, so sessions there list DeepSeek's own alone.": "DeepSeek Harness 的 {profile} profile（{file}）中沒有 magpie 的模型，其會話只列出 DeepSeek 自己的模型。",
@@ -14378,6 +14390,10 @@ const I18N = {
     "AI is off in Tinycast — turn on Enable AI in its Settings › AI to chat with magpie's models.": "Tinycast 的 AI 尚未開啟 —— 在它的 設定 › AI 中開啟 Enable AI，即可與 magpie 的模型對話。",
     "If Wox is open, restart it to use magpie's models in its AI chat.": "如果 Wox 已開啟，請重新啟動它，才能在它的 AI 對話中使用 magpie 的模型。",
     "If Juggler is open, restart it to see magpie's models in its model picker.": "如果 Juggler 已開啟，請重新啟動它，才能在它的模型選擇器中看到 magpie 的模型。",
+    "Server you run yourself to open Pi sessions in a browser or on a phone.": "自行執行的伺服器，可在瀏覽器或手機上開啟 Pi 工作階段。",
+    "every magpie model in Pi Roam's model picker": "magpie 的全部模型都在 Pi Roam 的模型選擇器裡",
+    "magpie can't read Pi Roam's {file}, so it left it alone: line {line} isn't valid JSON.": "magpie 讀不了 Pi Roam 的 {file}，沒有動它：第 {line} 行不是有效的 JSON。",
+    "magpie can't read Pi Roam's {file}, so it left it alone: {error}": "magpie 讀不了 Pi Roam 的 {file}，沒有動它：{error}",
     "If NextAI Translator is open, restart it to use magpie's models.": "如果 NextAI Translator 已開啟，請重新啟動它，才能使用 magpie 的模型。",
     "If Open DeepTutor is open, restart it to use magpie's models.": "如果 Open DeepTutor 已開啟，請重新啟動它，才能使用 magpie 的模型。",
     "magpie sets DeepTutor's chat model only. Knowledge bases also need an embedding model: set one in DeepTutor's Settings.": "magpie 只設定 DeepTutor 的對話模型。知識庫還需要一個嵌入模型，請在 DeepTutor 的設定裡選一個。",
@@ -14661,6 +14677,8 @@ const I18N = {
     "1 image went as written: its text couldn't be read on this computer": "1 張圖片照原樣送出：本機無法辨識其中的文字",
     "{n} images went as written: their text couldn't be read on this computer": "{n} 張圖片照原樣送出：本機無法辨識其中的文字",
     "Unavailable": "無法使用",
+    // why a group or a provider can't be removed (tUsed)
+    "{name} is used by {places}: pick another model there first": "{name} 正用於：{places}。請先在那裡換一個模型",
     // why a provider can't be saved (REFUSALS, tRefusal)
     "Google Vertex AI takes one API key": "Google Vertex AI 只能用一個 API 金鑰",
     "a base URL is for an API key: Google credentials are sent only to Google's own address": "API 位址只能搭配 API 金鑰使用：Google 憑據只會傳給 Google 自己的位址",
@@ -16025,6 +16043,7 @@ const I18N = {
     "{agent}'s model menu takes {max} entries, one per effort, so it has no effort to pick for {names}. In Pick, turn off the models you don't use, or drag the ones you want efforts for to the front under Order.": "{agent} のモデルメニューが受け取るのは {max} 項目までで、推論レベルごとに 1 項目を使うため、{names} はそこで推論レベルを選べません。「選択」で使わないモデルをオフにするか、「並び順」で推論レベルを選びたいモデルを先頭へドラッグしてください。",
     "{agent} reads its model list as it starts: quit and reopen it after a change": "{agent} は起動時にモデル一覧を読み込みます。変更後は終了して開き直してください",
     "{agent}'s model menu lists the models picked here; switch among them there. It reads the list as it starts: quit and reopen it after a change.": "{agent} のモデルメニューにはここで選んだモデルが表示され、そこで切り替えられます。一覧は起動時に読み込まれるため、変更後は終了して開き直してください。",
+    "The models picked here show in {agent}'s model menu; switch among them there.": "ここで選んだモデルは {agent} のモデルメニューに表示され、そこで切り替えられます。",
     "{agent}'s model list": "{agent} のモデル一覧",
     "Models turned off don't show in {agent}'s model picker; other agents can still use them.": "オフにしたモデルは {agent} のモデルピッカーに表示されません。他のエージェントでは引き続き使えます。",
     "Search models": "モデルを検索",
@@ -16782,6 +16801,7 @@ const I18N = {
     "The container’s own addresses, which other devices can’t reach: set MAGPIE_PUBLIC_URL to the host’s": "コンテナ自身のアドレスで、他のデバイスからは到達できません。MAGPIE_PUBLIC_URL にホストのアドレスを設定してください",
     "Other devices use the address this page was opened at, and other containers on this host the host’s Docker bridge address, on the gateway’s port; MAGPIE_PUBLIC_URL sets another": "ほかのデバイスはこのページを開いたアドレスを、このホストのほかのコンテナはホストの Docker bridge アドレスをゲートウェイのポートで使います。MAGPIE_PUBLIC_URL で別のものを設定できます",
     "Other containers on this host use the host’s Docker bridge address, on the gateway’s port; other devices use the host’s own, which MAGPIE_PUBLIC_URL puts here": "このホストのほかのコンテナはホストの Docker bridge アドレスをゲートウェイのポートで使います。ほかのデバイスはホスト自身のアドレスを使います。MAGPIE_PUBLIC_URL でそれをここに表示できます",
+    "Other devices open it at the host’s own address, which MAGPIE_PUBLIC_URL puts here": "ほかのデバイスはホスト自身のアドレスで開きます。MAGPIE_PUBLIC_URL でそれをここに表示できます",
     "Other containers on this host": "同じホストのほかのコンテナ",
     "LazyCat client": "LazyCat クライアント",
     "LazyCat": "LazyCat",
@@ -21556,6 +21576,7 @@ const I18N = {
     "magpie's model list for Codex ({path}) is gone.": "Codex 用の magpie のモデル一覧（{path}）がなくなりました。",
     "Codex's config names no model list of magpie's for the Codex app (model_catalog_json, {path}), so the app shows ChatGPT's own models alone.": "Codex の設定に Codex アプリ用の magpie のモデル一覧（model_catalog_json、{path}）が指定されていないため、アプリには ChatGPT 自身のモデルだけが表示されます。",
     "Codex's config no longer sends its model through magpie (no openai_base_url or model_provider of magpie's), so Codex asks OpenAI for a model OpenAI doesn't have.": "Codex の設定はモデルを magpie 経由で呼び出さなくなりました（magpie の openai_base_url も model_provider もありません）。そのため Codex は、OpenAI にないモデルを OpenAI に要求します。",
+    "This ChatGPT workspace's admin limits which providers Codex may use, so Codex goes past magpie and shows none of its models. Only the admin can change that.": "この ChatGPT ワークスペースの管理者が Codex で使えるプロバイダを限定しているため、Codex は magpie を通らず、そのモデルも表示しません。変更できるのは管理者だけです。",
     "Codex's {key} sends to {url}, not magpie's gateway: a Codex thread started on it goes there when reopened, a magpie model picked in it too.": "Codex の {key} の送信先は {url} で、magpie のゲートウェイではありません。これで始めた Codex のセッションは、magpie のモデルを選んでいても、開き直すとそこに送られます。",
     "DeepSeek Harness's home patch layer ({file}) sets llm-pi-ai over every profile without magpie's route, so sessions list none of magpie's models; Reconnect writes it there too.": "DeepSeek Harness の home パッチ層（{file}）が、magpie のルートのない llm-pi-ai をすべての profile に設定しているため、セッションに magpie のモデルが出ません。「再接続」でルートをそこにも書き込みます。",
     "DeepSeek Harness's {profile} profile ({file}) has none of magpie's models, so sessions there list DeepSeek's own alone.": "DeepSeek Harness の {profile} profile（{file}）に magpie のモデルがないため、そのセッションには DeepSeek 自身のモデルだけが表示されます。",
@@ -21744,6 +21765,10 @@ const I18N = {
     "AI is off in Tinycast — turn on Enable AI in its Settings › AI to chat with magpie's models.": "Tinycast の AI がオフです。magpie のモデルとチャットするには、Tinycast の設定 › AI で Enable AI をオンにしてください。",
     "If Wox is open, restart it to use magpie's models in its AI chat.": "Wox を開いている場合は、再起動すると AI チャットで magpie のモデルを使えます。",
     "If Juggler is open, restart it to see magpie's models in its model picker.": "Juggler を開いている場合は、再起動するとモデル選択に magpie のモデルが表示されます。",
+    "Server you run yourself to open Pi sessions in a browser or on a phone.": "自分で動かすサーバーで、ブラウザーやスマートフォンから Pi のセッションを開けます。",
+    "every magpie model in Pi Roam's model picker": "Pi Roam のモデルピッカーに magpie のすべてのモデルが並びます",
+    "magpie can't read Pi Roam's {file}, so it left it alone: line {line} isn't valid JSON.": "magpie は Pi Roam の {file} を読み込めないため、変更していません：{line} 行目が正しい JSON ではありません。",
+    "magpie can't read Pi Roam's {file}, so it left it alone: {error}": "magpie は Pi Roam の {file} を読み込めないため、変更していません：{error}",
     "If NextAI Translator is open, restart it to use magpie's models.": "NextAI Translator を開いている場合は、再起動すると magpie のモデルを使えます。",
     "If Open DeepTutor is open, restart it to use magpie's models.": "Open DeepTutor を開いている場合は、再起動すると magpie のモデルを使えます。",
     "magpie sets DeepTutor's chat model only. Knowledge bases also need an embedding model: set one in DeepTutor's Settings.": "magpie が設定するのは DeepTutor のチャットモデルだけです。ナレッジベースには埋め込みモデルも必要なので、DeepTutor の設定で選んでください。",
@@ -22027,6 +22052,8 @@ const I18N = {
     "1 image went as written: its text couldn't be read on this computer": "1 枚の画像をそのまま送信しました：このコンピュータでは文字を読み取れませんでした",
     "{n} images went as written: their text couldn't be read on this computer": "{n} 枚の画像をそのまま送信しました：このコンピュータでは文字を読み取れませんでした",
     "Unavailable": "利用不可",
+    // why a group or a provider can't be removed (tUsed)
+    "{name} is used by {places}: pick another model there first": "{name} は {places} で使われています。先にそちらで別のモデルを選んでください",
     // why a provider can't be saved (REFUSALS, tRefusal)
     "Google Vertex AI takes one API key": "Google Vertex AI で使える API キーは 1 つだけです",
     "a base URL is for an API key: Google credentials are sent only to Google's own address": "ベース URL は API キーを使うときだけ指定できます。Google の認証情報は Google 自身のアドレスにしか送りません",
@@ -23391,6 +23418,7 @@ const I18N = {
     "{agent}'s model menu takes {max} entries, one per effort, so it has no effort to pick for {names}. In Pick, turn off the models you don't use, or drag the ones you want efforts for to the front under Order.": "Das Modellmenü von {agent} nimmt {max} Einträge, einen je Reasoning-Effort, daher lässt sich dort für {names} kein Effort wählen. Schalte unter „Wählen“ ungenutzte Modelle aus oder zieh unter „Reihenfolge“ die, für die du einen Effort willst, nach vorn.",
     "{agent} reads its model list as it starts: quit and reopen it after a change": "{agent} liest seine Modellliste beim Start: nach einer Änderung beenden und neu öffnen",
     "{agent}'s model menu lists the models picked here; switch among them there. It reads the list as it starts: quit and reopen it after a change.": "Das Modellmenü von {agent} listet die hier gewählten Modelle; dort zwischen ihnen wechseln. Die Liste wird beim Start gelesen: nach einer Änderung beenden und neu öffnen.",
+    "The models picked here show in {agent}'s model menu; switch among them there.": "Die hier gewählten Modelle erscheinen im Modellmenü von {agent}; dort zwischen ihnen wechseln.",
     "{agent}'s model list": "Modellliste von {agent}",
     "Models turned off don't show in {agent}'s model picker; other agents can still use them.": "Ausgeschaltete Modelle erscheinen nicht in der Modellauswahl von {agent}; andere Agenten können sie weiterhin nutzen.",
     "Search models": "Modelle suchen",
@@ -24148,6 +24176,7 @@ const I18N = {
     "The container’s own addresses, which other devices can’t reach: set MAGPIE_PUBLIC_URL to the host’s": "Die eigenen Adressen des Containers, für andere Geräte nicht erreichbar: MAGPIE_PUBLIC_URL auf die des Hosts setzen",
     "Other devices use the address this page was opened at, and other containers on this host the host’s Docker bridge address, on the gateway’s port; MAGPIE_PUBLIC_URL sets another": "Andere Geräte nutzen die Adresse, unter der diese Seite geöffnet wurde, andere Container auf diesem Host die Docker-Bridge-Adresse des Hosts auf dem Port des Gateways; MAGPIE_PUBLIC_URL legt eine andere fest",
     "Other containers on this host use the host’s Docker bridge address, on the gateway’s port; other devices use the host’s own, which MAGPIE_PUBLIC_URL puts here": "Andere Container auf diesem Host nutzen die Docker-Bridge-Adresse des Hosts auf dem Port des Gateways; andere Geräte nutzen die eigene Adresse des Hosts, die MAGPIE_PUBLIC_URL hier einträgt",
+    "Other devices open it at the host’s own address, which MAGPIE_PUBLIC_URL puts here": "Andere Geräte öffnen ihn über die eigene Adresse des Hosts, die MAGPIE_PUBLIC_URL hier einträgt",
     "Other containers on this host": "Andere Container auf diesem Host",
     "LazyCat client": "LazyCat-Client",
     "LazyCat": "LazyCat",
@@ -28922,6 +28951,7 @@ const I18N = {
     "magpie's model list for Codex ({path}) is gone.": "magpies Modellliste für Codex ({path}) fehlt.",
     "Codex's config names no model list of magpie's for the Codex app (model_catalog_json, {path}), so the app shows ChatGPT's own models alone.": "Die Konfiguration von Codex nennt für die Codex-App keine Modellliste von magpie (model_catalog_json, {path}), daher zeigt die App nur die eigenen Modelle von ChatGPT.",
     "Codex's config no longer sends its model through magpie (no openai_base_url or model_provider of magpie's), so Codex asks OpenAI for a model OpenAI doesn't have.": "Die Konfiguration von Codex leitet das Modell nicht mehr über magpie (weder openai_base_url noch model_provider von magpie), daher fragt Codex bei OpenAI nach einem Modell, das OpenAI nicht hat.",
+    "This ChatGPT workspace's admin limits which providers Codex may use, so Codex goes past magpie and shows none of its models. Only the admin can change that.": "Der Admin dieses ChatGPT-Workspace beschränkt die Anbieter für Codex. Codex umgeht deshalb magpie und zeigt dessen Modelle nicht an. Nur der Admin kann das ändern.",
     "Codex's {key} sends to {url}, not magpie's gateway: a Codex thread started on it goes there when reopened, a magpie model picked in it too.": "{key} von Codex sendet an {url}, nicht an magpies Gateway. Eine damit begonnene Codex-Sitzung geht nach dem erneuten Öffnen dorthin, auch mit einem Modell von magpie.",
     "DeepSeek Harness's home patch layer ({file}) sets llm-pi-ai over every profile without magpie's route, so sessions list none of magpie's models; Reconnect writes it there too.": "Die home-Patch-Ebene ({file}) von DeepSeek Harness setzt llm-pi-ai für jedes Profil ohne die Route von magpie, daher zeigen Sitzungen keine Modelle von magpie. „Erneut verbinden“ schreibt die Route auch dorthin.",
     "DeepSeek Harness's {profile} profile ({file}) has none of magpie's models, so sessions there list DeepSeek's own alone.": "Das Profil {profile} ({file}) von DeepSeek Harness enthält keine Modelle von magpie, daher zeigen Sitzungen dort nur die eigenen von DeepSeek.",
@@ -29110,6 +29140,10 @@ const I18N = {
     "AI is off in Tinycast — turn on Enable AI in its Settings › AI to chat with magpie's models.": "In Tinycast ist KI aus — schalte in seinen Einstellungen › AI „Enable AI“ ein, um mit magpie-Modellen zu chatten.",
     "If Wox is open, restart it to use magpie's models in its AI chat.": "Ist Wox geöffnet, starten Sie es neu, um magpies Modelle in seinem KI-Chat zu nutzen.",
     "If Juggler is open, restart it to see magpie's models in its model picker.": "Ist Juggler geöffnet, starten Sie es neu, um magpies Modelle in seiner Modellauswahl zu sehen.",
+    "Server you run yourself to open Pi sessions in a browser or on a phone.": "Selbst betriebener Server, der Pi-Sitzungen im Browser oder auf dem Smartphone öffnet.",
+    "every magpie model in Pi Roam's model picker": "alle magpie-Modelle in Pi Roams Modellauswahl",
+    "magpie can't read Pi Roam's {file}, so it left it alone: line {line} isn't valid JSON.": "magpie kann {file} von Pi Roam nicht lesen und hat die Datei unverändert gelassen: Zeile {line} ist kein gültiges JSON.",
+    "magpie can't read Pi Roam's {file}, so it left it alone: {error}": "magpie kann {file} von Pi Roam nicht lesen und hat die Datei unverändert gelassen: {error}",
     "If NextAI Translator is open, restart it to use magpie's models.": "Ist NextAI Translator geöffnet, starten Sie es neu, um magpies Modelle zu verwenden.",
     "If Open DeepTutor is open, restart it to use magpie's models.": "Ist Open DeepTutor geöffnet, starten Sie es neu, um magpies Modelle zu verwenden.",
     "magpie sets DeepTutor's chat model only. Knowledge bases also need an embedding model: set one in DeepTutor's Settings.": "magpie legt nur das Chatmodell von DeepTutor fest. Wissensdatenbanken brauchen zusätzlich ein Embedding-Modell: Wählen Sie eines in den Einstellungen von DeepTutor.",
@@ -29393,6 +29427,8 @@ const I18N = {
     "1 image went as written: its text couldn't be read on this computer": "1 Bild unverändert gesendet: Sein Text ließ sich auf diesem Computer nicht lesen",
     "{n} images went as written: their text couldn't be read on this computer": "{n} Bilder unverändert gesendet: Ihr Text ließ sich auf diesem Computer nicht lesen",
     "Unavailable": "Nicht verfügbar",
+    // why a group or a provider can't be removed (tUsed)
+    "{name} is used by {places}: pick another model there first": "{name} wird noch verwendet: {places}. Dort zuerst ein anderes Modell wählen",
     // why a provider can't be saved (REFUSALS, tRefusal)
     "Google Vertex AI takes one API key": "Google Vertex AI nimmt nur einen API-Schlüssel",
     "a base URL is for an API key: Google credentials are sent only to Google's own address": "Eine Basis-URL gilt nur mit API-Schlüssel: Google-Anmeldedaten gehen nur an Googles eigene Adresse",
@@ -30762,6 +30798,7 @@ const I18N = {
     "{agent}'s model menu takes {max} entries, one per effort, so it has no effort to pick for {names}. In Pick, turn off the models you don't use, or drag the ones you want efforts for to the front under Order.": "{agent} 모델 메뉴에는 effort마다 하나씩 항목이 {max}개까지만 들어가서, {names}에는 거기서 고를 effort가 없어요. 선택에서 안 쓰는 모델을 끄거나, 순서에서 effort를 고르고 싶은 모델을 앞으로 끌어 주세요.",
     "{agent} reads its model list as it starts: quit and reopen it after a change": "{agent}에서는 시작할 때 모델 목록을 읽어요. 바꾼 뒤에는 종료했다가 다시 열어 주세요",
     "{agent}'s model menu lists the models picked here; switch among them there. It reads the list as it starts: quit and reopen it after a change.": "{agent} 모델 메뉴에는 여기서 선택한 모델이 표시돼요. 모델 전환은 거기서 해 주세요. 목록은 시작할 때 읽으니, 바꾼 뒤에는 종료했다가 다시 열어 주세요.",
+    "The models picked here show in {agent}'s model menu; switch among them there.": "여기서 선택한 모델이 {agent} 모델 메뉴에 표시돼요. 모델 전환은 거기서 해 주세요.",
     "{agent}'s model list": "{agent} 모델 목록",
     "Models turned off don't show in {agent}'s model picker; other agents can still use them.": "끈 모델은 {agent} 모델 선택기에 표시되지 않아요. 다른 에이전트는 계속 쓸 수 있어요.",
     "Search models": "모델 검색",
@@ -31518,6 +31555,7 @@ const I18N = {
     "Other devices use the address this page was opened at, and other containers on this host the host’s Docker bridge address, on the gateway’s port; MAGPIE_PUBLIC_URL sets another": "다른 기기는 이 페이지를 연 주소를, 이 호스트의 다른 컨테이너는 호스트의 Docker bridge 주소를 게이트웨이 포트로 써요. 다른 주소는 MAGPIE_PUBLIC_URL로 설정해요",
     "The container’s own addresses, which other devices can’t reach: set MAGPIE_PUBLIC_URL to the host’s": "컨테이너 자체 주소라서 다른 기기에서는 접속할 수 없어요. MAGPIE_PUBLIC_URL을 호스트 주소로 설정해 주세요",
     "Other containers on this host use the host’s Docker bridge address, on the gateway’s port; other devices use the host’s own, which MAGPIE_PUBLIC_URL puts here": "이 호스트의 다른 컨테이너는 게이트웨이 포트로 호스트의 Docker bridge 주소를 써요. 다른 기기는 호스트 자체 주소를 쓰고, MAGPIE_PUBLIC_URL을 설정하면 그 주소가 여기에 표시돼요",
+    "Other devices open it at the host’s own address, which MAGPIE_PUBLIC_URL puts here": "다른 기기는 호스트 자체 주소로 열어요. MAGPIE_PUBLIC_URL을 설정하면 그 주소가 여기에 표시돼요",
     "Other containers on this host": "이 호스트의 다른 컨테이너",
     "LazyCat client": "LazyCat 클라이언트",
     "LazyCat": "LazyCat",
@@ -36344,6 +36382,7 @@ const I18N = {
     "magpie's model list for Codex ({path}) is gone.": "Codex용 magpie 모델 목록({path})이 없어졌어요.",
     "Codex's config names no model list of magpie's for the Codex app (model_catalog_json, {path}), so the app shows ChatGPT's own models alone.": "Codex 설정에 Codex 앱용 magpie 모델 목록(model_catalog_json, {path})이 지정되어 있지 않아서 앱에 ChatGPT 자체 모델만 보여요.",
     "Codex's config no longer sends its model through magpie (no openai_base_url or model_provider of magpie's), so Codex asks OpenAI for a model OpenAI doesn't have.": "Codex 설정이 더 이상 모델을 magpie로 보내지 않아요(magpie의 openai_base_url도 model_provider도 없음). 그래서 Codex가 OpenAI에 없는 모델을 OpenAI에 요청해요.",
+    "This ChatGPT workspace's admin limits which providers Codex may use, so Codex goes past magpie and shows none of its models. Only the admin can change that.": "이 ChatGPT 워크스페이스의 관리자가 Codex에서 쓸 수 있는 provider를 제한해서, Codex가 magpie를 거치지 않고 magpie 모델도 보이지 않아요. 관리자만 바꿀 수 있어요.",
     "Codex's {key} sends to {url}, not magpie's gateway: a Codex thread started on it goes there when reopened, a magpie model picked in it too.": "Codex의 {key} 항목은 magpie 게이트웨이가 아니라 {url} 주소로 보내요. 이 항목으로 시작한 Codex 세션은 magpie 모델을 골라도 다시 열면 그 주소로 가요.",
     "DeepSeek Harness's home patch layer ({file}) sets llm-pi-ai over every profile without magpie's route, so sessions list none of magpie's models; Reconnect writes it there too.": "DeepSeek Harness의 home 패치 계층({file})이 magpie 라우트가 없는 llm-pi-ai를 모든 프로필에 설정해서 세션에 magpie 모델이 나오지 않아요. ‘다시 연결’을 누르면 라우트를 거기에도 써요.",
     "DeepSeek Harness's {profile} profile ({file}) has none of magpie's models, so sessions there list DeepSeek's own alone.": "DeepSeek Harness의 {profile} 프로필({file})에 magpie 모델이 없어서 그 세션에는 DeepSeek 자체 모델만 나와요.",
@@ -36469,6 +36508,10 @@ const I18N = {
     "AI is off in Tinycast — turn on Enable AI in its Settings › AI to chat with magpie's models.": "Tinycast에서 AI가 꺼져 있어요 — magpie 모델과 채팅하려면 Tinycast의 Settings › AI에서 Enable AI를 켜세요.",
     "If Wox is open, restart it to use magpie's models in its AI chat.": "Wox가 열려 있으면 재시작해야 AI 채팅에서 magpie 모델을 쓸 수 있어요.",
     "If Juggler is open, restart it to see magpie's models in its model picker.": "Juggler가 열려 있으면 재시작해야 모델 선택기에 magpie 모델이 보여요.",
+    "Server you run yourself to open Pi sessions in a browser or on a phone.": "직접 실행하는 서버로, 브라우저나 휴대폰에서 Pi 세션을 열 수 있어요.",
+    "every magpie model in Pi Roam's model picker": "Pi Roam의 모델 선택기에 magpie의 모든 모델이 보여요",
+    "magpie can't read Pi Roam's {file}, so it left it alone: line {line} isn't valid JSON.": "magpie가 Pi Roam의 {file} 파일을 읽을 수 없어 그대로 두었어요: {line}번째 줄이 올바른 JSON이 아니에요.",
+    "magpie can't read Pi Roam's {file}, so it left it alone: {error}": "magpie가 Pi Roam의 {file} 파일을 읽을 수 없어 그대로 두었어요: {error}",
     "If NextAI Translator is open, restart it to use magpie's models.": "NextAI Translator가 열려 있으면 재시작해야 magpie 모델을 쓸 수 있어요.",
     "If Open DeepTutor is open, restart it to use magpie's models.": "Open DeepTutor가 열려 있으면 재시작해야 magpie 모델을 쓸 수 있어요.",
     "magpie sets DeepTutor's chat model only. Knowledge bases also need an embedding model: set one in DeepTutor's Settings.": "magpie는 DeepTutor의 채팅 모델만 설정해요. 지식 베이스에는 임베딩 모델도 필요하니 DeepTutor 설정에서 골라 주세요.",
@@ -36750,6 +36793,8 @@ const I18N = {
     "1 image went as written: its text couldn't be read on this computer": "이미지 1개를 그대로 보냈어요. 이 컴퓨터에서 텍스트를 읽을 수 없었어요",
     "{n} images went as written: their text couldn't be read on this computer": "이미지 {n}개를 그대로 보냈어요. 이 컴퓨터에서 텍스트를 읽을 수 없었어요",
     "Unavailable": "사용할 수 없음",
+    // why a group or a provider can't be removed (tUsed)
+    "{name} is used by {places}: pick another model there first": "{name}을(를) 쓰는 곳: {places}. 먼저 그곳에서 다른 모델을 골라 주세요",
     // why a provider can't be saved (REFUSALS, tRefusal)
     "Google Vertex AI takes one API key": "Google Vertex AI에는 API 키를 하나만 쓸 수 있어요",
     "a base URL is for an API key: Google credentials are sent only to Google's own address": "기본 URL은 API 키를 쓸 때만 지정할 수 있어요. Google 자격 증명은 Google 주소로만 보내요",
@@ -36961,6 +37006,8 @@ const NOTICES = [
   "AI is off in Tinycast — turn on Enable AI in its Settings › AI to chat with magpie's models.",
   "If Wox is open, restart it to use magpie's models in its AI chat.",
   "If Juggler is open, restart it to see magpie's models in its model picker.",
+  "magpie can't read Pi Roam's {file}, so it left it alone: line {line} isn't valid JSON.",
+  "magpie can't read Pi Roam's {file}, so it left it alone: {error}",
   "If NextAI Translator is open, restart it to use magpie's models.",
   "If Open DeepTutor is open, restart it to use magpie's models.",
   "magpie sets DeepTutor's chat model only. Knowledge bases also need an embedding model: set one in DeepTutor's Settings.",
@@ -37094,6 +37141,7 @@ const NOTICES = [
   "magpie's model list for Codex ({path}) is gone.",
   "Codex's config names no model list of magpie's for the Codex app (model_catalog_json, {path}), so the app shows ChatGPT's own models alone.",
   "Codex's config no longer sends its model through magpie (no openai_base_url or model_provider of magpie's), so Codex asks OpenAI for a model OpenAI doesn't have.",
+  "This ChatGPT workspace's admin limits which providers Codex may use, so Codex goes past magpie and shows none of its models. Only the admin can change that.",
   "Codex's {key} sends to {url}, not magpie's gateway: a Codex thread started on it goes there when reopened, a magpie model picked in it too.",
   "DeepSeek Harness's home patch layer ({file}) sets llm-pi-ai over every profile without magpie's route, so sessions list none of magpie's models; Reconnect writes it there too.",
   "DeepSeek Harness's {profile} profile ({file}) has none of magpie's models, so sessions there list DeepSeek's own alone.",
@@ -37434,6 +37482,20 @@ const REFUSALS = [
   "{h} is never passed on: magpie writes it, or it would act on magpie's own address",
   "{h} is never passed on: it carries a key, or magpie or the connection writes it",
 ];
+// tUsed names the settings on what can't be removed for them (provider.InUse,
+// #11568), each by the way to its row: Settings › Models › Image recognition
+function tUsed(list) {
+  return list.map((u) => t("{name} is used by {places}: pick another model there first", { name: u.name,
+    places: u.places.map((p) => [...(p.in || []).map((x) => t(x)), (p.agent ? p.agent + " " : "") + t(p.label)].join(" › ")).join(t(", ")) })).join("\n");
+}
+// tRefused is why the server refused, in the reader's language when it says so
+// by a key of this file (said, fail in api.go), by the settings on what stays
+// (used) or by several of them and errors' own words (lines); "" for neither
+function tRefused(d) {
+  if (d?.lines) return JSON.parse(d.lines).map((l) => l.said ? t(l.said, l) : l.error).join("\n");
+  if (d?.used) return tUsed(JSON.parse(d.used));
+  return d?.said ? t(d.said, d) : "";
+}
 let refusalRes;
 // tRefusal says one in the reader's language. One may stand after the names
 // it is about ("myco: resolve: \"a b\": …"), which are kept, and may end in

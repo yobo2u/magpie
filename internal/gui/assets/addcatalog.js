@@ -196,6 +196,11 @@ window.drawCatalog = function (tiles, query, at = sheetAt) {
     k.append(el("b", "", t(title)));
     if (hint) k.append(el("span", "", t(hint)));
     const grid = el("div", "grid");
+    // what the rows say is magpie's or a vendor's, the same for everyone, so
+    // Hide accounts leaves it: a plan of Google's is called Standard, and so
+    // may a provider of the user's be. A sign-in under way, with its account,
+    // stands under the grid
+    grid.dataset.noPii = "";
     tiles.append(k, grid);
     return grid;
   };
