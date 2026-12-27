@@ -167,10 +167,16 @@ const isFavorite = (o) => modelFavorites.has(favoriteKey(o)) || modelFavorites.h
 // the object read before. The Sessions tab's ~8 MB list was read, parsed and
 // compared every 15 s over a long history.
 const sameReads = new Map();
-const readsSame = (path) => /^sessions(\?|$)|^sessions\/stats\?/.test(path);
+const readsSame = (path) => /^sessions(\?|$)|^sessions\/(stats|manage)\?(?!.*&offset=)|^usage\/quotas\/history\?|^plugins\/(github|listings)/.test(path);
+// plugins.js asks for its lists as they stand, then waits for newer: one
+// answer; and of the sessions one agent's list alone is kept, the last read
+const readKey = (path) => path.replace(/\?(wait|again)=1?$|^(sessions\/manage).*/, "$2");
 // each such answer's tag: two answers with tags are the same only when they
 // are one object, so the Sessions tab needn't compare ~8 MB to know
 const readTags = new WeakMap();
+// two answers are the same: with the tags api read them under, only when
+// they are one object, else by what they say
+const sameRead = (a, b) => a === b || !(readTags.has(a) && readTags.has(b)) && JSON.stringify(a) === JSON.stringify(b);
 
 // reasonWords is why the malware advisories couldn't be read, a part each
 // source (plugin.AdvisoryReason): "npm: no answer · GitHub: connection
@@ -194,7 +200,7 @@ async function api(path, body, heads, signal) {
   // query string, which encodeURIComponent would turn into a 404.
   path = path.replace(/#/g, "%23");
   const same = body === undefined && readsSame(path);
-  const had = same ? sameReads.get(path) : undefined;
+  const had = same ? sameReads.get(readKey(path)) : undefined;
   const res = await fetch("api/" + path, {
     method: body === undefined ? "GET" : "POST",
     headers: had ? { "Content-Type": "application/json", "X-Magpie-Had": had.tag } : { "Content-Type": "application/json" },
@@ -292,7 +298,7 @@ async function api(path, body, heads, signal) {
   if (Array.isArray(was) && Array.isArray(data?.[delta])) data[delta] = data[delta].flatMap((r) => Array.isArray(r) ? was.slice(r[0], r[0] + r[1]) : [r]);
   const tag = same && res.headers.get("X-Magpie-Tag");
   if (tag) {
-    sameReads.set(path, { tag, data });
+    sameReads.set(readKey(path), { tag, data });
     if (data && typeof data === "object") readTags.set(data, tag);
   }
   return data;
@@ -2154,7 +2160,7 @@ async function addProviderFromAgents() {
   // in, the button drew a list of nothing and threw; read, an empty list
   // opens the sheet itself
   if (!providers) { try { await loadProviders(); } catch { return; } }
-  if (!adding) $("#addProvider")?.click();
+  if (!adding) openAddSheet();
 }
 
 // a switch line in Claude Desktop's row: #1272's largest windows, #5671's
@@ -3050,8 +3056,6 @@ const ALT = MAC ? "⌥" : "Alt+";
 const SHIFT = MAC ? "⇧" : "Shift+";
 // the arrows of a row menu's Move up and Move down (agents, routing groups)
 const MOVE_UP = "M8 12.5v-9M4 7.25l4-3.75 4 3.75", MOVE_DOWN = "M8 3.5v9M4 8.75l4 3.75 4-3.75";
-// Move to Top and Move to Bottom: the arrow to a bar (a provider row's menu)
-const MOVE_TOP = "M8 13v-7.5M4.5 9l3.5-3.5 3.5 3.5M3.5 2.75h9", MOVE_BOTTOM = "M8 3v7.5M4.5 7l3.5 3.5 3.5-3.5M3.5 13.25h9";
 const EYE_OFF = "M6.6 3.7A6.9 6.9 0 0 1 8 3.5c3.75 0 6.25 4.5 6.25 4.5a11 11 0 0 1-1.5 2M4.4 4.4C2.7 5.55 1.75 8 1.75 8S4.25 12.5 8 12.5c1.2 0 2.25-.45 3.1-1.05M6.75 6.75a1.75 1.75 0 0 0 2.5 2.5M2 2l12 12";
 const EYE = "M1.75 8S4.25 3.5 8 3.5 14.25 8 14.25 8 11.75 12.5 8 12.5 1.75 8 1.75 8ZM8 9.75a1.75 1.75 0 1 0 0-3.5 1.75 1.75 0 0 0 0 3.5Z";
 
@@ -6313,7 +6317,7 @@ async function loadProvidersNow() {
     renderSideGw(providers.gateway);
     if (typeof editing === "string" && !providers.providers.some((p) => p.id === editing)) editing = null;
     if (providersPage(view)) magpie.call(view, "render", null);
-    else renderProviders();
+    else drawProviders();
   }
   // the skeletons only while there is nothing yet: a reload keeps what is
   // drawn, and where the reader is in it, until the new one is in
@@ -6338,9 +6342,7 @@ async function loadProvidersNow() {
   if (providersPage(view)) {
     magpie.call(view, "render", was);
     backAfterLoad($("#view-" + view));
-  // under Routing: drawn when opened (#4652)
-  } else if (rtView(view)) { providersBehind = true; markNewPartners(); }
-  else renderProviders();
+  } else drawProviders();
   renderArchive();
   providersWhileFetching();
   if (view === "providers") loadUpstream();
@@ -6467,6 +6469,15 @@ $("#foldOff").onclick = () => {
 // One row per provider: logo, name, the agents pointed at it, key status.
 // Everything else lives in the editor, a dialog over the page.
 let providersBehind = false;
+// drawProviders draws the list as it was read, or, under another page,
+// leaves it for when Providers is opened (#4652, show), its code loaded so
+// that it is drawn at the click
+function drawProviders() {
+  if (view === "providers") return renderProviders();
+  providersBehind = true;
+  advMod();
+  markNewPartners();
+}
 // the readers of a pasted curl command or environment lines (pasteread.js)
 const pasteLoad = () => import("./pasteread.js").catch(() => {});
 // a vendor's setup pasted into a search box opens a custom provider
@@ -6598,9 +6609,9 @@ function renderProviders(quiet) {
     if (!key.title.includes(label)) key.title = (p.account && !lapsed ? accountPlan(p.account) : label) + " · " + key.title;
     const chev = el("span", "chev");
     chev.append(svg(CHEV_R, 11, 1.7));
-    // a provider on is listed, and tried, in the order the user puts it in
+    // a provider is listed, and tried, in the order the user puts it in
     // (#499): its logo is the handle, as an agent row's is
-    row.append(p.off ? icon(p.icon || "generic") : providerHandle(p, row), who, uses, key, providerSwitch(p), chev);
+    row.append(providerHandle(p, row), who, uses, key, providerSwitch(p), chev);
     // right-click: Move to Top, Move Up, Move Down, Move to Bottom (#1614),
     // Move to group, Remove (pvgroups.js); a row switched off too
     row.oncontextmenu = (ev) => { ev.preventDefault(); pvg().then(() => self.pvMenu?.(row.querySelector(".pv-handle") || row.firstChild, p, { x: ev.clientX, y: ev.clientY })); };
@@ -6656,14 +6667,15 @@ function renderProviders(quiet) {
 const pvIds = () => new Set((providers?.providers || []).map((p) => p.id));
 const pvMarkAdded = (w) => { const ids = [...pvIds()].filter((id) => !w.has(id)); ids.length && import("./pvadded.js").then(() => pvAddedQueue(ids), () => {}); };
 
-// providerHandle is an on row's logo and its handle (#499): drag, or
-// Alt+↑/↓, sets the order providers are tried in; a click opens the row.
+// providerHandle is a row's logo and its handle (#499): drag, or Alt+↑/↓,
+// sets the order providers are tried in; a click opens the row. One off
+// moves among the ones off (chen on Discord).
 let providerArranging = false;
 function providerHandle(p, row) {
   const b = el("button", "ag-handle pv-handle");
   b.type = "button";
   b.setAttribute("aria-label", t("Arrange {agent}", { agent: p.name }));
-  b.title = t("Drag to reorder — a model several providers serve goes to the higher one first · Alt+↑/↓ to move") + " · " + t("right-click to move it to the top or the bottom");
+  b.title = p.off ? t("Drag to reorder · Alt+↑/↓ to move") : t("Drag to reorder — a model several providers serve goes to the higher one first · Alt+↑/↓ to move") + " · " + t("right-click to move it to the top or the bottom");
   b.append(icon(p.icon || "generic"));
   b.onkeydown = (e) => {
     if (!e.altKey || (e.key !== "ArrowUp" && e.key !== "ArrowDown")) return;
@@ -6671,7 +6683,7 @@ function providerHandle(p, row) {
     e.stopPropagation();
     const up = e.key === "ArrowUp";
     // Alt+Shift+↑/↓: all the way to the top or the bottom
-    if (e.shiftKey) arrangeProvider(p.id, up ? 0 : onProviderIds().length - 1, true);
+    if (e.shiftKey) arrangeProvider(p.id, up ? 0 : onProviderIds(p.off).length - 1, true);
     else stepProvider(p.id, up ? -1 : 1, true);
   };
   b.addEventListener("click", (e) => { if (b.dataset.dragged) { e.stopPropagation(); e.preventDefault(); } });
@@ -6679,9 +6691,9 @@ function providerHandle(p, row) {
     if (providerArranging) return;
     // among the rows of its own list: no group's, or its group's
     const list = row.parentElement;
-    const rows = [...list.children].filter((r) => r.matches(".provider:not([hidden], .off)"));
+    const rows = pvMates(row);
     providerArranging = dragRows(e, b, row, list, rows,
-      (to) => arrangeProvider(p.id, shownToOn(rows[to]?.dataset.id)), () => { closeProtoMenu(); closeAgentMenu(); }, () => {
+      (to) => arrangeProvider(p.id, onProviderIds(p.off).indexOf(rows[to]?.dataset.id)), () => { closeProtoMenu(); closeAgentMenu(); }, () => {
         providerArranging = false;
         if (accountRenderPending && !accountArranging) { accountRenderPending = false; renderProviders(); }
       });
@@ -6689,14 +6701,14 @@ function providerHandle(p, row) {
   return b;
 }
 
-// While searching, a row moves among those shown, in its own group.
-const onProviderIds = () => providers.providers.filter((x) => !x.off).map((x) => x.id);
-const shownProviderIds = (id) => [...$(`.row.provider[data-id="${CSS.escape(id)}"]`)?.parentElement.children || []].filter((r) => r.matches(".provider:not([hidden], .off)")).map((r) => r.dataset.id);
-const shownToOn = (id) => (id ? onProviderIds().indexOf(id) : -1);
+// While searching, a row moves among those shown, in its own group; the
+// ones on and the ones off each keep to their own.
+const onProviderIds = (off) => providers.providers.filter((x) => !x.off === !off).map((x) => x.id);
+const pvMates = (row) => [...row?.parentElement.children || []].filter((r) => r.matches(".provider:not([hidden])") && r.matches(".off") === row.matches(".off"));
+const shownProviderIds = (id) => pvMates($(`.row.provider[data-id="${CSS.escape(id)}"]`)).map((r) => r.dataset.id);
 function stepProvider(id, by, keyboard) {
-  const shown = shownProviderIds(id), i = shown.indexOf(id);
-  if (i < 0 || i + by < 0 || i + by >= shown.length) return;
-  arrangeProvider(id, shownToOn(shown[i + by]), keyboard);
+  const shown = shownProviderIds(id), to = shown[shown.indexOf(id) + by];
+  if (to) arrangeProvider(id, onProviderIds(provById(id)?.off).indexOf(to), keyboard);
 }
 
 // Select (eiyuuzaki2333 on X: many providers added, removed one at a
@@ -6771,12 +6783,11 @@ function findProviders() {
 // its new order at once and put back if the save fails.
 async function arrangeProvider(id, to, keyboard) {
   const prev = providers;
-  const on = prev.providers.filter((p) => !p.off).map((p) => p.id);
-  const from = on.indexOf(id);
+  const off = provById(id)?.off, on = onProviderIds(off), from = on.indexOf(id);
   if (from < 0 || to < 0 || to >= on.length || to === from) return;
   on.splice(to, 0, ...on.splice(from, 1));
   let k = 0;
-  const order = prev.providers.map((p) => (p.off ? p.id : on[k++]));
+  const order = prev.providers.map((p) => (!p.off === !off ? on[k++] : p.id));
   const byId = new Map(prev.providers.map((p) => [p.id, p]));
   const handle = () => $(`.row.provider[data-id="${CSS.escape(id)}"] .pv-handle`);
   providers = { ...prev, providers: order.map((x) => byId.get(x)) };
@@ -7231,49 +7242,6 @@ function sortBy(list, items, onPick) {
 }
 // a comparer of names for a pick: A→Z, or Z→A
 const byName = (pick, nameOf = (x) => x.name) => (a, b) => (pick === "za" ? -1 : 1) * nameOf(a).localeCompare(nameOf(b));
-
-// A small highlighter for the four snippet dialects: strings, comments,
-// keywords, numbers, calls, and the env vars and flags shells care about.
-const KEYWORDS = {
-  python: /^(from|import|def|return|await|async|for|in|if|else|None|True|False)$/,
-  node: /^(import|from|const|let|await|async|new|return|function|export|default)$/,
-  shell: /^(export|curl)$/,
-  curl: /^(curl|curl\.exe)$/,
-};
-function highlight(code, lang) {
-  const re = lang === "node"
-    ? /("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`)|(\/\/.*)|(\b\d+(?:\.\d+)?\b)|([A-Za-z_$][\w$]*)(?=\s*\()|([A-Za-z_$][\w$]*)|(\s+|.)/g
-    : /("(?:[^"\\]|\\.)*"|'[^']*')|(#.*)|(\b\d+(?:\.\d+)?\b(?=[,\s\]}]))|(-{1,2}[A-Za-z][\w-]*)|([A-Z][A-Z0-9_]+)(?==)|([A-Za-z_][\w.]*)(?=\s*\()|([A-Za-z_][\w.]*)|(\\\n|`\n)|(\s+|.)/g;
-  const out = document.createDocumentFragment();
-  const kw = KEYWORDS[lang] || KEYWORDS.shell;
-  let m;
-  while ((m = re.exec(code))) {
-    // an unquoted value after "=" is a string too; found here, as a
-    // lookbehind in the pattern is a syntax error before Safari 16.4 (#220)
-    if (lang !== "node" && !m[1] && code[m.index - 1] === "=") {
-      const v = /\S+/y;
-      v.lastIndex = m.index;
-      const s = v.exec(code);
-      if (s) {
-        out.append(el("span", "tk-s", s[0]));
-        re.lastIndex = m.index + s[0].length;
-        continue;
-      }
-    }
-    let cls = "";
-    if (lang === "node") {
-      if (m[1]) cls = "s"; else if (m[2]) cls = "c"; else if (m[3]) cls = "n";
-      else if (m[4]) cls = kw.test(m[4]) ? "k" : "f"; else if (m[5] && kw.test(m[5])) cls = "k";
-    } else {
-      if (m[1]) cls = "s"; else if (m[2]) cls = "c"; else if (m[3]) cls = "n"; else if (m[4]) cls = "o";
-      else if (m[5]) cls = "v"; else if (m[6]) cls = kw.test(m[6]) ? "k" : "f"; else if (m[7] && kw.test(m[7])) cls = "k";
-      else if (m[9]) cls = "o";
-    }
-    if (cls) out.append(el("span", "tk-" + cls, m[0]));
-    else out.append(m[0]);
-  }
-  return out;
-}
 
 // The request archive: each call, secrets out, kept in sync's S3 bucket (or Azure Blob container) or
 // else a folder here (gateway/archive*.go), read back by its Usage row. Its
@@ -9279,7 +9247,7 @@ function closeModal() {
     // list, gives the focus back to its option
     const sheet = $(adding ? "#addSheet" : "#pvBelow");
     if (!sheet.hidden && !$("#view-providers").hidden) {
-      const option = addReturnPick && sheet.querySelector(`[data-pick="${CSS.escape(addReturnPick)}"]`);
+      const at = `[data-pick="${CSS.escape(addReturnPick || "")}"]`, option = !adding && $("#pvDock:not([inert]) " + at) || sheet.querySelector(at);
       (option || sheet.querySelector(".find"))?.focus(NO_SCROLL);
     }
   });
@@ -9805,7 +9773,7 @@ function drawEditor(p, presetID) {
     if (a.agent === "codex") {
       const box = el("div", "codex-client"), draw = () => box.replaceChildren(codexMenuBtn(CODEX_CLIENTS, "Codex client", "codexClient", "client"));
       draw();
-      if (!prefs) loadSettings().then(draw, () => {});
+      if (!prefs) loadPrefs().then(draw, () => {});
       advIn.append(...field(t("Codex client"), box, t("Which Codex requests to your ChatGPT accounts say they come from: the CLI or the desktop app")));
     }
     advImport("Display name", import("./dispname.js"), (at) => dispName(p, draft, at));
@@ -14223,9 +14191,7 @@ function capMark(track, w, cap) {
   track.classList.add("capped");
   track.append(mk);
 }
-// a number typed in a pill: Enter or blur saves, Escape keeps. A cap is
-// 0.1–99.9, one decimal place at most, "," taken for "."
-const capOf = (v) => /^(\d+(\.\d)?|\.\d)$/.test(v = v.replace(/[\s%]/g, "").replace(",", ".")) && v >= 0.1 && v <= 99.9 ? +v : null;
+// a number typed in a pill: Enter or blur saves, Escape keeps
 function pillNumber(at, val, ph, cls, label, parse, bad, own, set) {
   const i = input(val, ph, "text");
   i.className = "rename-in " + cls;
@@ -15629,9 +15595,9 @@ function atAddress(urls, origin) {
   return out;
 }
 
-// Plan A: Add provider sits at #pvHead's top-right and swaps the Providers
-// view in place so only one search box is ever shown; Back to added returns
-// to the added list at the scroll position the reader left it at.
+// The add sheet swaps the Providers view in place so only one search box is
+// ever shown; Back to added returns to the added list at the scroll position
+// the reader left it at.
 let pvListScroll = 0;
 function openAddSheet() {
   const view = $("#view-providers"), sheet = $("#addSheet");
@@ -15652,7 +15618,9 @@ function openAddSheet() {
   const q = presetQuery ? sheet.querySelector(".find") : null;
   if (q) { q.focus(NO_SCROLL); q.select(); } else view.focus(NO_SCROLL);
 }
-$("#addProvider").onclick = openAddSheet;
+// the button glides to the catalog under the list (addcatalog.js); the sheet
+// is for where none is there, and for the pages that bring the reader here
+$("#addProvider").onclick = (e) => self.toCatalog?.(e) || openAddSheet();
 
 // closeAddSheet swaps back to the added providers list, restoring the saved
 // list scroll position and returning focus to Add provider.
@@ -15797,12 +15765,12 @@ document.addEventListener("visibilitychange", () => quotasInSight());
 // them again only when it differs from what is drawn, or on its first
 // answer, an empty one too (the cards stop waiting on it: usageWaiting).
 // Of two reads on their way, the later asked is the one that stands.
-let quotaHistSeq = 0, quotaHistV = 0;
+let quotaHistSeq = 0, quotaHistV = 0, quotaHistRead;
 function loadQuotaHist() {
   const seq = ++quotaHistSeq;
   return api("usage/quotas/history?days=45").then((h) => {
-    if (seq !== quotaHistSeq || !h || quotaHistV && JSON.stringify(h) === JSON.stringify(quotaHist)) return;
-    quotaHist = h; quotaHistV++;
+    if (seq !== quotaHistSeq || !h || quotaHistV && sameRead(h, quotaHistRead)) return;
+    quotaHist = h.accounts || h; quotaHistRead = h; quotaHistV++;
     if (quotas) renderQuotas(true);
   }, () => {});
 }
@@ -19347,7 +19315,7 @@ async function setGatewayPaused(on) {
   else if (out?.error) status(on && out.agent ? t("{agent} couldn't be disconnected: {error}", { agent: out.agent, error: out.error }) : out.error, "err");
   await Promise.allSettled([loadSettings(), loadProviders(), load(true)]);
 }
-async function loadSettings() {
+async function loadSettings(values) {
   const since = prefsWrites;
   if (fontList === null && !fontListError) loadFonts();
   const ask = api("settings");
@@ -19359,7 +19327,7 @@ async function loadSettings() {
   // opened from a Hide's status line while the write was out (chen,
   // 12-18), as those writes (Routing's Hides, the guide's x) don't draw
   // Settings themselves
-  if (!prefsSettled(since) && prefs) return void setTimeout(() => loadSettings().catch(settingsUnread), 300);
+  if (!prefsSettled(since) && prefs) return void setTimeout(() => loadSettings(values).catch(settingsUnread), 300);
   // the state's copy too, which the other pages draw from (#1433)
   prefs = state.settings = s;
   applyFeatures(s.builtins);
@@ -19373,8 +19341,14 @@ async function loadSettings() {
   // gateway mode turned in another tab, or the agents here come and gone
   if (web && (!!s.gatewayOn !== gatewayMode || s.gatewayOn && (s.gatewayWhy || "") !== gatewayWhy)) setGatewayMode(!!s.gatewayOn, s.gatewayWhy);
   $("#setUnread")?.remove(); // settingsunread.js's line, once read
-  renderSettings();
+  // read for its values alone (loadPrefs): the rows wait for the page or the
+  // sheet that shows them (show, rowsStale), once drawn they are kept up
+  if (values && !rowsOf && view !== "settings") prefsBase = prefsKeep(s);
+  else renderSettings();
 }
+// loadPrefs reads the settings for a page that shows none of Settings' rows:
+// a thousand elements were drawn out of sight as Gateway opened
+function loadPrefs() { return loadSettings(true); }
 // Settings never read (a magpie just restarted still starting, or the read
 // failed) left every page of them blank, with only the footer saying why
 // (WaiooT on X): settingsunread.js says so in the page and reads them again
@@ -20523,7 +20497,7 @@ const AGENT_PREFS = {
   // the subagents' switch and their model side by side: the model of
   // another provider's takes a GPT lead's subagents only with it on
   // (zhb10087 on X)
-  codex: ["codexAgentsV1Row", "codexSubagentModelRow", "codexOpenRow", "codexServiceTierRow", "codexClientRow", "fullContextRow", "codexAsyncRow", "codexTitlesRow", "codexDescriptionsRow", "codexPredictionsRow", "codexSuggestionsRow", "codexAutoReviewRow", "codexMemoriesRow", "codexImagesRow"],
+  codex: ["codexAgentsV1Row", "codexSubagentModelRow", "codexOpenRow", "codexServiceTierRow", "codexClientRow", "fullContextRow", "codexAsyncRow", "codexTitlesRow", "codexDescriptionsRow", "codexPredictionsRow", "codexSuggestionsRow", "codexSmallModelRow", "codexAutoReviewRow", "codexMemoriesRow", "codexImagesRow"],
   claude: ["fullContextRow"],
   grok: ["fullContextRow"],
 };
@@ -20680,6 +20654,7 @@ function renderAgentPrefs() {
   renderCodexDescriptions(s);
   renderCodexPredictions(s);
   renderCodexSuggestions(s);
+  renderCodexSmall(s);
   renderCodexAutoReview(s);
   renderCodexMemories();
   renderCodexSubagentModel();
@@ -20824,6 +20799,10 @@ function renderCodexTitles(s) { codexSidePick(s, "codexTitles", "Codex thread ti
 // the model the Codex app's prompt suggestions go on (@0xcb198609 on X);
 // Codex's own setting turns them off, said in the row's tooltip
 function renderCodexSuggestions(s) { codexOwnPick(s, "codexSuggestions", "Codex prompt suggestions", "codex-suggestions"); }
+
+// the stand-in for the small model Codex asks for in the background,
+// where the conversation's providers lack it (#11705)
+function renderCodexSmall(s) { codexPick(s, "codexSmallModel", "Codex small-model stand-in", "codex-small", [{ value: "", label: t("None"), icon: "generic", reset: true }]); }
 
 // Codex's auto-review model (#938)
 function renderCodexAutoReview(s) {
@@ -21933,7 +21912,10 @@ async function show(v) {
   // and Providers' balances (rowBalance, plugins/usage/page.js), and again
   // while the page is in sight (quotasInSight); another page lets it go
   quotasInSight();
-  if (v === "settings") (settingsLoad = loadSettings()).then(back, settingsUnread);
+  if (v === "settings") {
+    if (prefs && !rowsOf) renderSettings(); // read under another page (loadPrefs)
+    (settingsLoad = loadSettings()).then(back, settingsUnread);
+  }
   if (v === "plugins") window.loadPlugins?.()?.then(back);
   if (v === "agents") remoteAgentsAt($("#agents"));
   // Agents opened from another page reads them again when the last read is

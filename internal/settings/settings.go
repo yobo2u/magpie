@@ -1044,9 +1044,9 @@ type Settings struct {
 	// (gateway.videomaker).
 	ImageGen string `json:"imageGen,omitempty"`
 	// VideoGen is the model a video request that names none is made with
-	// (generate_video, the gateway's /v1/videos): a model's id, or empty
-	// for one magpie picks (gateway.videomaker). ImageGen's "off" turns it
-	// off too.
+	// (generate_video, the gateway's /v1/videos): a model's id, "off", or
+	// empty for one magpie picks (gateway.videomaker). ImageGen's "off"
+	// turns it off too.
 	VideoGen string `json:"videoGen,omitempty"`
 	// SpeechToText and TextToSpeech are the models speech is turned into
 	// text with, and text read aloud with, when a request names none
@@ -1498,6 +1498,12 @@ type Settings struct {
 	// sends them, else a model's id (provider/model, group/<id>). Codex's
 	// own Settings › Configuration › Homepage suggestions turns them off.
 	CodexSuggestions string `json:"codexSuggestions,omitempty"`
+	// CodexSmallModel stands in for the small model Codex writes its
+	// memories and finds its prompt suggestions with (gpt-6-luna) where no
+	// provider of the conversation's serves it: a model's id
+	// (provider/model, group/<id>). "", the default, leaves a memory on
+	// the conversation's own model and a suggestion as asked.
+	CodexSmallModel string `json:"codexSmallModel,omitempty"`
 	// FullContext has Codex, Claude Code and Grok Build told a model's whole context
 	// window. Off, a window above WorkingWindow is told as WorkingWindow,
 	// so they compact a long conversation there instead of sending ever
@@ -3170,6 +3176,29 @@ func RefChecked() (*Settings, error) {
 	return owned()
 }
 
+// RefWhole is Ref for who acts on a change of the settings: settings.json as
+// it parses whole, or a new install's with no file, and nil for anything
+// else. RefChecked gives a file cut short or emptied (an editor halfway
+// through its save) as its last good generation, the settings of a save
+// earlier, which is no change the user made. Read only, as Ref is.
+func RefWhole() *Settings {
+	fileMu.RLock()
+	defer fileMu.RUnlock()
+	b, err := filememo.Read("settings", pathNow(), func(b []byte) ([]byte, error) { return b, nil })
+	if os.IsNotExist(err) {
+		return defaultsRef()
+	}
+	if err != nil {
+		return nil
+	}
+	s := sharedFor(b)
+	if s == nil {
+		_, _ = parse(b) // what parses whole is sharedFor's from here on
+		s = sharedFor(b)
+	}
+	return s
+}
+
 // Counted is what the user lets magpie send of itself once a day
 // (internal/stats): that it is used, and with it what it is used with.
 // Settings that can't be read may hold their No, so they let neither go:
@@ -4259,6 +4288,10 @@ func saveOwn(s Settings, recording, reads bool) error {
 	if s.CodexSuggestions != "" && !strings.Contains(s.CodexSuggestions, "/") {
 		return fmt.Errorf("the model for Codex's prompt suggestions must be a model's id such as deepseek/deepseek-v4, not %q", s.CodexSuggestions)
 	}
+	s.CodexSmallModel = strings.TrimSpace(s.CodexSmallModel)
+	if s.CodexSmallModel != "" && !strings.Contains(s.CodexSmallModel, "/") {
+		return fmt.Errorf("the stand-in for Codex's small model must be a model's id such as deepseek/deepseek-v4, not %q", s.CodexSmallModel)
+	}
 	s.DesktopSubagentEffort = strings.ToLower(strings.TrimSpace(s.DesktopSubagentEffort))
 	if e := s.DesktopSubagentEffort; e != "" && (!slices.Contains(catalog.EffortRank, e) || e == "ultra") {
 		return fmt.Errorf("%q is not a reasoning effort for Claude Desktop's subagents", e)
@@ -4304,8 +4337,8 @@ func saveOwn(s Settings, recording, reads bool) error {
 		}
 	}
 	s.VideoGen = strings.TrimSpace(s.VideoGen)
-	if s.VideoGen != "" && !strings.Contains(s.VideoGen, "/") {
-		return fmt.Errorf("the video generation model must be a model's id such as grok/grok-imagine-video, not %q", s.VideoGen)
+	if s.VideoGen != "" && s.VideoGen != "off" && !strings.Contains(s.VideoGen, "/") {
+		return fmt.Errorf("the video generation model must be a model's id such as grok/grok-imagine-video, or off, not %q", s.VideoGen)
 	}
 	rules, err := redact.CheckRules(s.RedactRules)
 	if err != nil {
