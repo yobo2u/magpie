@@ -270,6 +270,7 @@ function routingPage(part) {
     groupBar.append(b);
     return b;
   });
+  groupBar.hidden = true; // no words on them till the first requests come: renderHist shows it
   const actHead = el("div", "row-head"), actNote = el("span", "note");
   const acts = el("div", "list rt-acts");
   const actLabel = el("span", "label");
@@ -853,7 +854,7 @@ function routingPage(part) {
   const quota = (w, used, left, vars, model = "") => w.balance != null ? t(left, { n: balText(w), ...vars }) + lapses(w)
     : (w.usedWindow ? usedShort(w, model) + " " : "") + (w.limit > 0 ? quotaCount(w) + " · " : "") + t(quotaLeft ? left : used, { n: pct(share(w)), ...vars });
   const fill = (w) => Math.max(0, Math.min(100, share(w))) + "%";
-  const FAIL = { rate: "rate limited", credit: "out of credit", quota: "quota used up", other: "failed", auth: "sign-in required", canceled: "canceled", foreign: "another account's reasoning", floor: "reply too short", verify: "needs verification", refused: "refused (safety filter)", shape: "request not understood", sight: "images not taken", proxy: "proxy not reachable", unreached: "no reply from its host", offline: "network down", overloaded: "servers overloaded", local_capacity: "local plugin capacity", plugin_runtime: "Bun not ready", effort: "reasoning effort not in its plan", overflow: "too long for its model", room: "reply limit didn't fit", slow: "slow to start", prompt: "agent's prompt turned away", restricted: "account restricted by the vendor", suspended: "suspended by the vendor" };
+  const FAIL = { rate: "rate limited", credit: "out of credit", quota: "quota used up", other: "failed", auth: "sign-in required", canceled: "canceled", foreign: "another account's reasoning", floor: "reply too short", verify: "needs verification", refused: "refused (safety filter)", shape: "request not understood", sight: "images not taken", proxy: "proxy not reachable", unreached: "no reply from its host", offline: "network down", overloaded: "servers overloaded", local_capacity: "local plugin capacity", plugin_runtime: "Bun not ready", plugin_unsafe: "plugin update needed", effort: "reasoning effort not in its plan", overflow: "too long for its model", room: "reply limit didn't fit", slow: "slow to start", prompt: "agent's prompt turned away", restricted: "account restricted by the vendor", suspended: "suspended by the vendor" };
   // a refusal the vendor called a rate limit, resting as out of quota
   // until the time it named (Rest.Rate), says rate limited: WorkBuddy's
   // per-model "频率限制" read as the account's quota used up, its credits
@@ -2442,6 +2443,10 @@ function routingPage(part) {
       return r.tries[i + 1]
         ? t("{who}: magpie's local plugin host had no free call slot, so the request never reached the vendor and moves to a non-plugin candidate. Nothing is wrong with {who}, so it doesn't rest.", { who: name })
         : t("{who}: magpie's local plugin host had no free call slot, so the request never reached the vendor, and {agent} gets the local capacity error. Nothing is wrong with {who}, so it doesn't rest.", { who: name, agent });
+    if (tr.fail === "plugin_unsafe")
+      return r.tries[i + 1]
+        ? t("{who}: a message sent to the installed version of its plugin can run commands on this computer, so magpie didn't send the request, and it moves to the next candidate. Nothing is wrong with {who}, so it doesn't rest.", { who: name })
+        : t("{who}: a message sent to the installed version of its plugin can run commands on this computer, so magpie didn't send the request, and {agent} gets the error. Update the plugin on the Plugins page if magpie hasn't yet. Nothing is wrong with {who}, so it doesn't rest.", { who: name, agent });
     if (tr.fail === "plugin_runtime")
       return r.tries[i + 1]
         ? t("{who}: Bun, which magpie's plugins run on, isn't on this computer yet, so the request never reached the vendor and moves to a non-plugin candidate. Nothing is wrong with {who}, so it doesn't rest.", { who: name })
@@ -8114,12 +8119,19 @@ function routingPage(part) {
   // out, the newest went without, and with requests coming every 90ms
   // the magpies looked to vanish at random (unscientific-9 on Discord).
   // One flying off has let go: it isn't counted.
-  const ALOFT = 8, SCROLLED = 300;
+  const ALOFT = 8, STAGE = 24, SCROLLED = 300;
   const aloft = new Set(); // the magpies carrying, the oldest first
+  const leaving = new Set();
   function bird(kind) {
     if (!shown()) return null;
     for (const b of aloft) if (!b.isConnected) aloft.delete(b);
     if (aloft.size >= ALOFT) away(aloft.values().next().value, true);
+    // A burst can fill the stage before the oldest fade's timer runs.
+    if (aloft.size + leaving.size >= STAGE) {
+      const old = leaving.values().next().value;
+      leaving.delete(old);
+      old.remove();
+    }
     const g = document.createElementNS(NS, "g");
     // with motion reduced the magpie doesn't fly or beat its wings: it fades
     // in where the dot is put and fades out (routing.css .calm)
@@ -8149,13 +8161,15 @@ function routingPage(part) {
     if (!b || b._off) return; // on its way already
     b._off = true;
     aloft.delete(b);
+    if (!b.isConnected) return;
+    leaving.add(b);
     // a calm one has been put down, not flown: it stays a while to be seen
     // one not kept is away at once: with its class a frame late, a frame
     // could show more than ALOFT carrying, the ones let go among them
     const wait = b.classList.contains("calm") && !now ? 700 : 0;
     if (wait) setTimeout(() => b.classList.add("away"), wait);
     else b.classList.add("away");
-    setTimeout(() => b.remove(), wait + 450);
+    setTimeout(() => { leaving.delete(b); b.remove(); }, wait + 450);
   }
   // coin: what a route of a routing group saved, floating up from its
   // agent as the answer comes home (the owner, 12-04: 一旦检测到这个路由行为
@@ -8352,6 +8366,7 @@ function routingPage(part) {
   // clears up after itself
   function stopPlays() {
     gen++; flying.clear(); holds.clear(); rests.clear(); playing.clear();
+    aloft.clear(); leaving.clear();
     for (const p of sky.querySelectorAll(".pkt, .rt-flier, .rt-coin")) p.remove();
     wake();
   }
@@ -14586,6 +14601,7 @@ function routingPage(part) {
       // its box
       const smart = el("button", "text rt-gsmartbtn rt-gsmartedit");
       smart.type = "button";
+      smart.dataset.scrollEndsClear = "";
       smart.append(svg(SPARK, 13, 1.4), el("span", "", t("Smart edit")));
       smart.title = t("Say what to change and magpie drafts it from your models");
       smart.setAttribute("aria-label", t("Smart edit"));
@@ -14594,6 +14610,7 @@ function routingPage(part) {
       // History: the versions kept, to compare and go back to
       const hist = el("button", "text rt-gsmartbtn rt-ghistbtn");
       hist.type = "button";
+      hist.dataset.scrollEndsClear = "";
       hist.append(svg(HIST_ICON, 13, 1.4), el("span", "", t("History")));
       hist.title = t("Each version of {name} saved, to compare and go back to", { name: g.name });
       hist.onclick = (e) => { e.stopPropagation(); openHistory(g); };

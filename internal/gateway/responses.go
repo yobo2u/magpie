@@ -414,6 +414,7 @@ func readResponsesFor(body []byte, facts, keepInstructions bool) (*Request, erro
 		// sysModes: those lifted into the system prompt (latestModeInSystem)
 		var mode string
 		var sysModes []string
+		var system growing
 		var rawItems []json.RawMessage // decoded only for native standalone outputs and sealed reasoning
 		for i, it := range items {
 			if it.Role == "assistant" || strings.HasPrefix(it.Type, "function_call") || strings.HasPrefix(it.Type, "custom_tool_call") || strings.HasPrefix(it.Type, "tool_search") || it.Type == "reasoning" {
@@ -470,10 +471,7 @@ func readResponsesFor(body []byte, facts, keepInstructions bool) (*Request, erro
 				}
 				if it.Role == "system" || it.Role == "developer" {
 					if t := text(parts); t != "" {
-						if r.System != "" {
-							r.System += "\n\n"
-						}
-						r.System += t
+						r.System = system.add(r.System, "\n\n", t)
 					}
 					continue
 				}
@@ -1245,15 +1243,19 @@ func mergeTurns(msgs []Message) []Message {
 			continue
 		}
 		parts := make([]Part, 0, n)
+		// answered: a message of the run so far holds a result. Kept, not
+		// looked for in the parts before each message: 48,000 messages in a
+		// row, 3.9 MB, held a core for 12 to 27 seconds
+		answered := false
 		for k, m := range msgs[i:j] {
 			at := len(parts)
 			parts = append(parts, m.Parts...)
+			results := slices.ContainsFunc(m.Parts, isResult)
 			if k > 0 && m.Role == "user" && len(m.Parts) > 0 {
 				parts[at].starts = true
-				if !slices.ContainsFunc(m.Parts, isResult) && slices.ContainsFunc(parts[:at], isResult) {
-					parts[at].opens = true
-				}
+				parts[at].opens = parts[at].opens || answered && !results
 			}
+			answered = answered || results
 		}
 		out = append(out, Message{Role: msgs[i].Role, Parts: parts})
 		i = j
@@ -1287,6 +1289,7 @@ func responseInstructions(r *Request) *Request {
 	out.Messages = nil
 	replied = false
 	block := 0 // the system text blocks before the first reply told so far
+	var system growing
 	for _, m := range r.Messages {
 		replied = replied || turnReplies(m)
 		if m.Role == "system" || m.Role == "developer" {
@@ -1297,10 +1300,7 @@ func responseInstructions(r *Request) *Request {
 					if plan.left() {
 						t = plan.text(m.Parts, &block)
 					}
-					if out.System != "" {
-						out.System += "\n\n"
-					}
-					out.System += t
+					out.System = system.add(out.System, "\n\n", t)
 				}
 			}
 			continue
@@ -2373,12 +2373,17 @@ type responsesDecoder struct {
 	calling bool            // a function call is open
 	sent    strings.Builder // the open call's argument deltas given so far
 	held    string          // its deltas since they made whole JSON, not given yet
+	holds   growing         // where held is joined
 	whole   jsonWhole       // where its deltas stand in their JSON
 	full    string          // the open call's arguments as its done events give them
 	// waiting are the calls added but not given yet, in the order added;
 	// giving, while it lasts, is the call whose lines are being given
-	waiting []*rCall
+	waiting openList[*rCall]
 	giving  *rCall
+	// ready are those of them whose items ended while another was open,
+	// and waited is how many calls have waited
+	ready  []*rCall
+	waited int
 	// addedID is the id each reasoning item went out added by, by its
 	// output_index: an upstream whose ids change per event (Copilot's)
 	// does the same item done by another (#2974)
@@ -2388,7 +2393,7 @@ type responsesDecoder struct {
 	thought bool
 	// customs are the custom_tool_calls streaming, read as function calls
 	// (asFunctionCall)
-	customs []*customCall
+	customs openList[*customCall]
 	// given are the calls given the client, by "id:"+item id and
 	// "call:"+call_id: a call whose item is done with none of its events
 	// before is given then, once
@@ -2424,8 +2429,18 @@ type rCall struct {
 	index  int      // the output_index its events name
 	lines  []string // its added, argument and item done lines
 	ended  bool     // its output_item.done came
-	listed bool     // the reply's last event lists it (waitingAs)
+	listed bool     // the reply's last event lists it (giveListed)
 	name   string   // the first name an event gave it; it waits for one
+	nth    int      // which of the reply's waiting calls it is
+	inOpen
+}
+
+func (c *rCall) keys() [3]foundBy {
+	k := [3]foundBy{keyOfPlace(int64(c.index))}
+	if c.itemID != "" {
+		k[1] = keyOfID(c.itemID)
+	}
+	return k
 }
 
 // waitingCall is the call waiting whose item an event names, by item_id
@@ -2436,21 +2451,15 @@ type rCall struct {
 // one as before, so a stream whose events name nothing still reads.
 func (d *responsesDecoder) waitingCall(itemID string, index *int) *rCall {
 	if itemID != "" {
-		for _, c := range d.waiting {
-			if c.itemID == itemID {
-				return c
-			}
+		if c := d.waiting.find(keyOfID(itemID)); c != nil {
+			return c
 		}
 	}
 	if index != nil {
-		for _, c := range d.waiting {
-			if c.index == *index {
-				return c
-			}
-		}
+		return d.waiting.find(keyOfPlace(int64(*index)))
 	}
-	if itemID == "" && index == nil && !d.calling && len(d.waiting) > 0 {
-		return d.waiting[0]
+	if itemID == "" && !d.calling {
+		return d.waiting.first()
 	}
 	return nil
 }
@@ -2460,7 +2469,7 @@ func (d *responsesDecoder) waitingCall(itemID string, index *int) *rCall {
 // done is then the open one, the rest of its arguments going on as they
 // come.
 func (d *responsesDecoder) give(c *rCall, emit func(Event)) error {
-	d.waiting = slices.DeleteFunc(d.waiting, func(w *rCall) bool { return w == c })
+	d.waiting.drop(c)
 	d.giving = c
 	defer func() { d.giving = nil }()
 	for _, line := range c.lines {
@@ -2475,15 +2484,22 @@ func (d *responsesDecoder) give(c *rCall, emit func(Event)) error {
 // one when the reply ends, else those whose items did while another call
 // was open.
 func (d *responsesDecoder) giveWaiting(all bool, emit func(Event)) error {
-	calls := slices.Clone(d.waiting)
-	slices.SortStableFunc(calls, func(a, b *rCall) int { return cmp.Compare(a.index, b.index) })
+	calls := d.ready
+	if all {
+		calls = d.waiting.all()
+	}
+	slices.SortFunc(calls, func(a, b *rCall) int {
+		return cmp.Or(cmp.Compare(a.index, b.index), cmp.Compare(a.nth, b.nth))
+	})
 	for _, c := range calls {
-		if all || c.ended {
-			if err := d.give(c, emit); err != nil {
-				return err
-			}
+		if c.gone {
+			continue // given as the rest of its arguments came
+		}
+		if err := d.give(c, emit); err != nil {
+			return err
 		}
 	}
+	d.ready = nil
 	if all {
 		d.endCall(emit) // the last one given may still be open
 	}
@@ -2494,7 +2510,7 @@ func (d *responsesDecoder) giveWaiting(all bool, emit func(Event)) error {
 // it the deltas are whole JSON, which the done events may yet replace.
 func (d *responsesDecoder) argsDelta(delta string, emit func(Event)) {
 	if d.whole.feed(delta) {
-		d.held += delta
+		d.held = d.holds.add(d.held, "", delta)
 		return
 	}
 	text := d.held + delta
@@ -2689,7 +2705,9 @@ func (d *responsesDecoder) decodeWhole(data string, emit func(Event)) error {
 				if ev.OutputIndex != nil {
 					c.index = *ev.OutputIndex
 				}
-				d.waiting = append(d.waiting, c)
+				d.waited++
+				c.nth = d.waited
+				d.waiting.add(c)
 				return nil
 			}
 			d.called, d.calling, d.gave = true, true, true
@@ -2746,6 +2764,9 @@ func (d *responsesDecoder) decodeWhole(data string, emit func(Event)) error {
 				if c := d.waitingCall(ev.Item.ID, ev.OutputIndex); c != nil {
 					c.lines = append(c.lines, data)
 					c.name = cmp.Or(c.name, ev.Item.Name)
+					if !c.ended && d.calling {
+						d.ready = append(d.ready, c)
+					}
 					c.ended = true
 					if d.calling {
 						return nil // it goes when the open call is done with its own
