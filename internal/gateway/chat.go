@@ -645,7 +645,11 @@ func audioType(format string) string {
 // bare base64 some clients send; one named only by its OpenAI file id is
 // kept as that id.
 func chatFile(data, id, name string) (Part, bool) {
-	mt, _, _ := strings.Cut(mime.TypeByExtension(strings.ToLower(path.Ext(name))), ";")
+	ext := strings.ToLower(path.Ext(name))
+	mt, _, _ := strings.Cut(mime.TypeByExtension(ext), ";")
+	if mt == "" {
+		mt = officeExtMediaTypes[ext]
+	}
 	switch {
 	case strings.HasPrefix(data, "data:"):
 		if p := imagePart(data); p.Data != "" {
@@ -962,6 +966,11 @@ func buildChat(r *Request, model, host string, rejectTemp bool) []byte {
 				if r.pdfOn && isPDF(*p) && p.Data != "" && m.Role == "user" {
 					plain, needApart = false, false
 					content = append(content, itemPart{media: chatPDFPart(*p)})
+					break
+				}
+				if r.officeOn && isOffice(*p) && p.Data != "" && m.Role == "user" {
+					plain, needApart = false, false
+					content = append(content, itemPart{media: chatOfficePart(*p)})
 					break
 				}
 				// told of, not carried: Chat upstreams' file support is
@@ -2020,10 +2029,22 @@ func (d *chatDecoder) decode(data string, emit func(Event)) error {
 	if d.started {
 		if p, ok := chatDeltaInPlace(data); ok {
 			d.piece(p, emit)
-			return nil
+			return d.heldMany()
 		}
 	}
-	return d.decodeWhole(data, emit)
+	if err := d.decodeWhole(data, emit); err != nil {
+		return err
+	}
+	return d.heldMany()
+}
+
+// heldMany is the error of a reply holding more calls than one has: a call
+// held is no event yet, so replyKept hasn't counted it.
+func (d *chatDecoder) heldMany() error {
+	if len(d.held) > placesMost {
+		return errPlacesTooMany()
+	}
+	return nil
 }
 
 // decodeWhole is decode by decoding the chunk whole.
