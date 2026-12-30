@@ -1388,6 +1388,23 @@ holds the context, a stopped timer included.**
   against 1780.
 - Seen 1× (2026-11-11).
 
+**A bar on one measure's share of another has room only when their errors
+come from different places.**
+- TestUploadPaceIsTheWaysUp (4114c8b70a) held the sending time the
+  body's pace missed under 0.6 of the time the buffers still held when
+  the body was written. Both are how full the buffers were, so the share
+  has no room on either side: on a busy machine a stall early in the
+  write takes the pace from buffers not yet full. It went red (#11518),
+  a39dd68a0d raised the bar to 0.85, and it went red at 0.86 on ubuntu
+  race CI (#11523, run 52816132691).
+- A slow link with a queue four times the buffers' size made it worse
+  (0.96 at most in 48 Linux -race runs, against 0.40), since what a stall
+  leaves out grows with what can be filled.
+- 83991eae6b checks each half for what it guarantees, each red 12 of 12
+  with its half broken by hand: the pace is within 0.6 to 1.7 of the real
+  one, and the sending told follows the pace.
+- Seen 1× (2026-12-31).
+
 **A new route or setting field is run against the guard tests that list
 every route and field, not only its own tests.**
 - f5e1b1091 (11-11) added POST /api/settings/context-cap-mode and
@@ -2408,6 +2425,26 @@ each one.
   TestCodexSocketThinkingIsNotDead at 200ms. That one went red on macOS
   CI at f6b8c4b240 until bffa0e1308. When a timing bound is widened,
   grep the other tests that use the same fake for that bound.
+  On 12-30 885ede2bd4 stopped a sync from writing over the settings a
+  user had set on a model in Alma, and named neither #11168 nor
+  CodeArts: the same loss in codearts.json, open since 12-22 with two
+  contributors' patches on it. Before fixing what a sync writes over in
+  one agent's file, search the issues for the other agents it writes.
+  The empty logins.json.lock, left by the look at the sign-ins every 30
+  seconds, was excused in one test at a time: internal/cli's homeFiles
+  (5571d8bc6f, 12-23), then TestSecondSyncWritesNothing (d01dda16af,
+  12-27, whose body names the first as a sibling), then
+  TestGenerateIsTheAdapters after it went red on CI on 12-30 (#11970,
+  c67a343c95). When a test excuses a file that something in the
+  background writes, grep every test that walks the same folder and fix
+  them in the same commit. c67a343c95, whose lesson this is, didn't:
+  internal/cli's `tree` (TestKnownFlagNeverSavedAsValue) needed the
+  same skip four hours later (63d85fd091). The grep that finds them is
+  every `_test.go` that walks a folder and fails on a file written, in
+  a package that imports internal/provider. On 12-31 it found four more
+  without the skip (library's instr_pack, mcp_check and tool_skills,
+  gui's providers_detect_draft); none of them calls the look's callers
+  (provider.Accounts, renewLogins) directly.
 - **A change re-derives everything built on what it changes** (10-05,
   10-06, 10-07). On 10-07: click-scroll red since 5d871723, four GUI tests
   left red by page-only test runs, and ee2588c2's test race (3e38bd76).
@@ -2514,6 +2551,15 @@ each one.
     file CI never runs, was red in 14 of 18 cases (#11962). A value
     added to a list the app shows: grep the tests and site/ for the
     list's last entry, and run each file that has it.
+  - 12-31, the same work a day later: 95ace455ce (31 files, +1007,
+    v0.1.8079) had no body at all, and four goals in one commit: an
+    all-models default for Dynamic groups, a model blocklist
+    (Group.Exclude), New group as a menu, and docs examples. New
+    group's click opened a menu instead of the editor. The commit
+    fixed the four GUI files it ran and left five red that click New
+    group and wait for the editor (#11983, d1fd78e080). `grep -l
+    rt-gnew internal/gui/tests` lists them all. When a control's click
+    starts doing something else, run every test that clicks it.
 - **What the daily logs taught, kept short.** From 10-08 to 11-15 this
   section kept a log of each day's misses and wins. The rules above
   hold most of it; what they don't say is below, one line each, with

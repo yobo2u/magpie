@@ -3998,7 +3998,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 	case "vision":
 		call.For = describedFor(r.Context())
 	}
-	sawAgent(agent)
+	sawRequest(r, agent)
 	finishCapture := func() {
 		call.ResponseBody = capture.body.text()
 		call.ResponseTruncated = capture.body.truncated
@@ -14600,6 +14600,9 @@ func (s *Server) translate(w http.ResponseWriter, r *http.Request, p provider.Pr
 		// a partial answer is not an answer
 		msg := nameOnce(p, err.Error())
 		return writeError(w, from, 502, msg), msg
+	}
+	if zen != nil && zen.retry && col.err == "" && r.Context().Err() == nil {
+		zen.answer(r.Context(), request, s.askTranslated(p, actual, model, r.Header, w.Header()), col.add)
 	}
 	// a reply the vendor refused part way is no answer either: handed
 	// whole, its words so far went as a finished turn and the refusal as
