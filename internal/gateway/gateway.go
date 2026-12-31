@@ -8112,8 +8112,8 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 		// candidate shares the same host, so none rests, no other plugin
 		// is asked next, nor this one retried in place; any non-plugin
 		// candidate left in the group may still answer. A plugin held back
-		// for its hole (failUnsafe) is alone in it: another plugin's
-		// candidate may answer too (pastHost)
+		// for its hole (failUnsafe) or not loaded (failNotLoaded) is alone
+		// in it: another plugin's candidate may answer too (pastHost)
 		hostFail := ""
 		if hw.failed() {
 			hostFail = pluginHostFail(hw.code(), hw.errBody())
@@ -12135,6 +12135,13 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 			pending = nil
 		}
 	}
+	// halfData: the line still pending is an event's data the upstream
+	// stopped inside
+	halfData := func() bool {
+		d, ok := bytes.CutPrefix(bytes.TrimSpace(pending), []byte("data:"))
+		d = bytes.TrimSpace(d)
+		return ok && len(d) > 0 && string(d) != "[DONE]" && !json.Valid(d)
+	}
 	// dropHalf throws the line still pending away, unless it is a whole
 	// event's data the upstream stopped short of ending (its JSON parses,
 	// or [DONE]): that one is no half event, and goes out as before, with
@@ -12486,6 +12493,12 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 			f.Flush()
 		}
 		sniff.u.Stop, unfinished = fin, false
+	}
+	// one that ended inside an event's data was cut, whatever it says of
+	// its end: the half line went to the client as it was, and what it
+	// had was no reply and no error either (#7012)
+	if proto == provider.Chat && sniff.failed == "" && sniff.u.Stop == "" && !sniff.ended && halfData() {
+		unfinished = true
 	}
 	if sse && r.Context().Err() == nil && (!sniff.whole() || unfinished) {
 		// the upstream died mid-reply, or ended it short of its last
@@ -16715,9 +16728,10 @@ func toldFail(o *Try) string {
 // writeForwardError writes a transport or local host error returned by
 // s.forward / s.forwardTranslated. A plugin host out of slots
 // (plugin.ErrTooManyCalls, #10946), without its Bun yet
-// (plugin.BunNotReadyError, #11615) or holding back a plugin with a hole
-// (plugin.UnsafeError) returns 503 Service Unavailable saying so instead of
-// 502 Bad Gateway blaming the provider.
+// (plugin.BunNotReadyError, #11615), holding back a plugin with a hole
+// (plugin.UnsafeError) or without the provider's plugin
+// (plugin.NotLoadedError, #11746) returns 503 Service Unavailable saying so
+// instead of 502 Bad Gateway blaming the provider.
 func writeForwardError(w http.ResponseWriter, proto provider.Protocol, p provider.Provider, err error) (int, string) {
 	if pluginHostErr(err) {
 		msg := err.Error()
