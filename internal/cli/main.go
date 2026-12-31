@@ -36,6 +36,7 @@ import (
 	"github.com/yetone/magpie/internal/library"
 	"github.com/yetone/magpie/internal/netproxy"
 	"github.com/yetone/magpie/internal/notices"
+	"github.com/yetone/magpie/internal/pii/guard"
 	"github.com/yetone/magpie/internal/plugin"
 	"github.com/yetone/magpie/internal/pluginrt"
 	"github.com/yetone/magpie/internal/proc"
@@ -164,7 +165,8 @@ const usage = `magpie — one place to pick every agent's model
   magpie accounts switch-only codex [on|off]   only switch Codex's own sign-in to an account with room; its requests go straight to OpenAI, never through magpie
   magpie accounts switch-only claude [on|off]  only switch Claude Code's own sign-in to an account with room; magpie serves no requests on the Claude accounts
   magpie accounts switch-only agy-cli [on|off] picking an Antigravity CLI account signs agy and the Antigravity app in to it; magpie serves no requests on them
-  magpie accounts auto-switch agy-cli [on|off] with switch-only on, sign agy in to the next account with room when the one it is on runs low (off by default)
+  magpie accounts switch-only agy-tui [on|off] the same for Antigravity (agy TUI)'s accounts, which magpie goes on serving requests on; one of the two is on at a time
+  magpie accounts auto-switch agy-cli|agy-tui [on|off] with switch-only on, sign agy in to the next account with room when the one it is on runs low (off by default)
   magpie accounts auto-switch <codex|claude> [on|off|soonest|in-order]  with switch-only on, sign the agent in to the next account with room when the one it is on runs low (on till turned off); soonest: to the one whose weekly allowance resets soonest
   magpie accounts apart claude [on|off]        keep every Claude account in magpie's own folders; Claude Code's sign-in here is never read or switched
   magpie accounts signin <workbuddy|workbuddy-ai> [switch|forget <name>]   the accounts the WorkBuddy app has been signed in to; switch signs the app in to one again, with no request through magpie
@@ -255,6 +257,8 @@ const usage = `magpie — one place to pick every agent's model
   magpie agents                   list every supported agent
   magpie agents uninstall <agent> [--sessions] [--yes]
                                   uninstall an agent's CLI with the package manager that installed it
+  magpie agent sync <agent> [--profile <name>]
+                                  bring magpie's models in one agent's config up to date now (a MiniMax Code profile's too)
   magpie agent config <agent> --gateway <url> (--key-env <NAME>|--key <key>|-) [--model <m>] [--models <a,b>] [--version <v>] [--json]
                                   an agent's config files for a computer magpie isn't on (codex, claude, opencode, dsh),
                                   printed with their paths under its HOME; nothing is written here
@@ -306,6 +310,13 @@ func Main(v string) {
 		// (skydive.Client). It needs none of magpie's files or settings
 		os.Exit(skydive.Main())
 	}
+	if len(os.Args) > 1 && os.Args[1] == guard.OpenCommand {
+		// internal: opens the masking model's CoreML program for the first
+		// time and ends, so what CoreML keeps of compiling it isn't kept by
+		// the magpie that started it. It reads the program alone
+		os.Exit(guard.OpenMain(os.Args[2:]))
+	}
+	guard.OpenWith, _ = os.Executable()
 	if len(os.Args) > 1 && os.Args[1] == tuihelper.Command {
 		// internal: a plugin's terminal for an agent's interactive mode. It
 		// runs before magpie reads its environment: the plugin starts it
@@ -867,6 +878,9 @@ func run(args []string) error {
 		if len(args) > 1 && args[1] == "uninstall" {
 			return agentUninstallCmd(args[2:])
 		}
+		if len(args) > 1 && args[1] == "sync" {
+			return agentSyncCmd(args[2:])
+		}
 		if len(args) > 1 {
 			return agentConfigCmd(args[1:])
 		}
@@ -874,6 +888,9 @@ func run(args []string) error {
 	case "agent":
 		if len(args) > 1 && args[1] == "uninstall" {
 			return agentUninstallCmd(args[2:])
+		}
+		if len(args) > 1 && args[1] == "sync" {
+			return agentSyncCmd(args[2:])
 		}
 		return agentConfigCmd(args[1:])
 	case "sync":

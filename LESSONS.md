@@ -908,6 +908,18 @@ it.
 in the code standards since 11-16. See
 [Moved to the code standards](#moved-to-the-code-standards).
 
+**A test writes only under a folder of its own, and a fallback to the
+working directory counts as writing into the checkout.**
+- cf93be448d (12-30, #11907) added TestGenerateImageSendsTheVendorsOwnFields
+  without the initialize its server needs for a root, so the server saved
+  into the working directory, internal/imagemcp itself: three PNGs left
+  untracked in the repo on every run (#12070, lyh0825). CI checks out
+  afresh for each job, so nothing there showed it. af7a52206c gives the
+  helpers' servers a folder of the test's own and fails a test that
+  leaves a file in the package's folder.
+- Run `git status --short` before and after a new test that saves a file.
+- Seen 1× (2026-12-31).
+
 **A script Settings loads runs in every mode the GUI has: the window,
 the panel and gateway mode.**
 - 22f2759d7 (11-11) added navpages.js, which read `$("#nav")` before
@@ -1011,11 +1023,39 @@ too.**
   published. magpie-releases c856019a gives the step 45 minutes.
 - Seen 1× (2026-11-11).
 
+**A test's isolation cuts the read the build makes, not a command an
+older build ran.**
+- #2562's patch (ggbdpq, 10-16) put a stand-in scutil in testenv. Since
+  sysproxy_darwin.go, a macOS build with cgo (every test run on a Mac)
+  reads the proxy through SystemConfiguration, so no scutil ran and the
+  computer's proxy still reached five tests until f42ae8f8d2 (12-31)
+  cut it at readSystem, the one place every route reads it.
+- Check that the isolation holds by injecting the value at the read
+  itself, then watch the guarded test go red without the cut.
+- Seen 1× (2026-12-31).
+
 **Reproduce on CI's Go version.**
 - #1184 couldn't be reproduced on go1.27.1 locally. CI ran 1.26.x, and the
   cause was a Go 1.26.8 segfault. Docker `golang:1.26.8` with
   `GOTOOLCHAIN=local` matches CI.
 - Seen 1× (2026-10-08).
+
+**A test that skips is not a test that passed: a package run on a host
+under the project's toolchain minimum says what it skipped.**
+- e6c3a625ea (12-23) raised testenv.MinBun to 1.5.0, and testenv.Bun
+  skips a test on an older bun. mote and mica still have Bun 1.4.2 and
+  HQ 1.4.5, so since then every package run on them has skipped the 164
+  places a test runs plugins (60 in gateway, 65 in provider, 14 in gui,
+  13 in plugin, 11 in cli) and printed `ok`. Only CI, with setup-bun
+  1.5.0, ran them. 6eb338646c's "mote, whole packages … gateway green"
+  ran none of them, its TestAgyTUIWindowCapHoldsItsPool red (#12113)
+  can't be tried on any of the three, and this review's own 2120s mica
+  gateway run for 0258995370 skipped them too.
+- Run with `-v` (or `-json`) and count `--- SKIP` among the tests the
+  change reaches: a skip of one is a test not run, and said as one.
+  Before a host's run is evidence, check its toolchain against the
+  project's minimums (testenv.MinBun, go.mod's go line).
+- Seen 1× (2027-01-01).
 
 ## Concurrency and tests
 
@@ -1475,35 +1515,10 @@ every route and field, not only its own tests.**
   or field; `grep -n` the parity map for the route before pushing.
 - Seen 2× (2026-11-11, 2026-11-12).
 
-**When the whole suite can't run, the run picked instead covers every
-test of the path the change reaches, not the change's own words.**
-- 1dda50ce2a (12-06) asked the last try left again when slow to start
-  (`lastCut` in the gateway's walk). Every suite queue was full, so it
-  ran -race of "the FirstToken, slow-rest and group-budget tests" and
-  shipped. TestGroupSlowMemberAsksTheMemberLeftOut, in the same package,
-  walks the same group with a member resting a moment; the new cut
-  counted the slow member as the last one and asked it twice. Red on
-  all three CI jobs (#9166), and under v0.1.5768 to v0.1.5770.
-- A filter named after the new feature finds the new tests. Name the
-  tests that reach the function you changed instead (`grep -ln` its
-  callers' names in the package's tests), or run the one package
-  whole; a slow package is still cheaper than a red release.
-- Later on 12-06, twice more, both through guard tests outside the
-  packages run. c0d2299e13 ran `go test` of desktopiso, agent and cli,
-  and its new pgrep/pkill call failed internal/proc's
-  TestProcessToolsGoThroughAsk on every CI job until abfa11bda8.
-  313cb0281d made the Routing groups toolbar sticky in --card and said
-  "No Go files changed", so it ran only GUI files. internal/gui's
-  TestWallOverlaysStayOpaque reads every stylesheet, and it was red on
-  ubuntu and macOS until 75e3fe1132.
-- A CSS, JS or fixture change still runs `go test ./internal/gui`: its
-  Go tests read the assets. A new process call runs internal/proc.
-- 12-07: the same test the next day. 3c91ae8a74 made Bring in sticky at
-  a menu's foot in --card, ran its new GUI file in both engines and
-  five languages, and broke TestWallOverlaysStayOpaque on ubuntu and
-  macOS 2/3 at ede028ae3c (fixed in 4c8d27218a). A page of GUI runs is
-  not `go test ./internal/gui`, which took 206s on mote.
-- Seen 2× (2026-12-06, 2026-12-07).
+**When the whole suite can't run, the run picked covers every test of
+the path the change reaches** (a CSS or JS change runs `go test
+./internal/gui`) is in the code standards since 01-01. See
+[Moved to the code standards](#moved-to-the-code-standards).
 
 **A fix that adds an exception to a rule tests the rule still holds
 where the exception doesn't apply, and updates the doc that states it.**
@@ -1965,6 +1980,21 @@ names every file and owns none.
   tick it off there.
 - Seen 1× (2026-12-01).
 
+**A red called "known" cites where it is known.**
+- 6eb338646c (01-01, v0.1.8172) left five reds under "Reds met and
+  left". Three had no issue: TestAgyTUIWindowCapHoldsItsPool, "main's
+  own, red only on a second run in one process (-count 2)", and
+  TestArtifactAgentAwayGetsNoPrivateFile and
+  TestArtifactsAnswerAnAgentAway, "known without cgo (the VM)". Nothing
+  on record knew them; the review filed #12112 and #12113. Without cgo
+  on a Mac both Artifact tests pass, and nothing in farPrivate reads
+  cgo, so "without cgo" was a guess. It still matters: the Docker image
+  and the CLI releases are built with cgo off, and CI never runs the
+  gateway's tests without it.
+- "Known" cites the issue that knows it. A red with no issue gets one,
+  with its output and the host's environment, in the same commit.
+- Seen 1× (2027-01-01).
+
 **An issue number or a URL a command prints is read back before
 anything cites it.**
 - 12-06, this loop's own: `gh issue create … -q .url` failed (`issue
@@ -2298,6 +2328,13 @@ standards since 10-18, widened to a worktree and its logs. See
 
 ## Moved to the code standards
 
+- **When the whole suite can't run, the run picked covers every test of
+  the path the change reaches** (12-06, 12-07, 01-01). On 01-01
+  6bde2175f6 cut two Routing lines with `overflow: hidden`, said "Not
+  run: the whole Go suite", and TestLabelsClipAtTheirSidesOnly in
+  internal/gui was red under nine tags until 9f2777f6f9. The 12-06 and
+  12-07 evidence (1dda50ce2a, 313cb0281d, 3c91ae8a74) is in the code
+  standards' "Run `./...`" criterion.
 - **A byte or allocation count runs once under -race before it lands**
   (12-09, 12-10, 12-13). On 12-13 36f6f507ae added
   TestWriterStreamAllocates, a TotalAlloc budget of 10 times a 1 MB

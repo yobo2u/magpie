@@ -383,6 +383,29 @@ agy, too old) are said in the user's words on the account's row, the Usage
 card and the tray card, and beside a kept reading's "As of" line, in all five
 languages on Chromium and WebKit. The API is faked.
 
+## Plugin page text size on macOS
+
+`plugin-page-zoom.swift` uses the system's WKWebView, the real `app.css`,
+and a sandboxed frame on `wails://`. It opens the page, hides it, changes
+`pageZoom`, and returns at 125%, 150%, 110% and 100%. It samples the actual
+painted right and bottom edges: DOM dimensions alone pass even when those
+edges are white. Playwright does not drive this native page-zoom API.
+The window stays offscreen, uses a nonpersistent website store, and serves
+only test data. Run it with a temporary home for WebKit's caches:
+
+```sh
+(
+  plugin_test_home=$(mktemp -d)
+  trap 'rm -rf "$plugin_test_home"' EXIT
+  HOME="$plugin_test_home" CFFIXED_USER_HOME="$plugin_test_home" \
+    xcrun swift internal/gui/tests/plugin-page-zoom.swift
+)
+node --test internal/gui/tests/plugin-page.test.cjs
+```
+
+The browser test also checks hidden pages take no room or focus and keep
+unsaved state on return, in both engines, all languages, at 1100 and 420px.
+
 ## Installed desktop fonts
 
 `fonts.test.cjs` exercises the interface/code font controls with installed
@@ -743,6 +766,18 @@ kept account says its day's twelve over the kept ten, and the note says
 the counts are today's. Chromium and WebKit, in English, Chinese,
 Traditional Chinese, Japanese and German.
 
+`routing-flow.test.cjs` checks Model flow, a session drawn as a timeline of
+the models a Dynamic group gave it to (`flow.js`; the session is
+`flow-session.cjs`'s, invented). Its model first, without a browser: which
+lane, turn and part each request has, the waits folded and back again,
+4000 requests laid out in time. Then the sheet: a task and the session,
+the tooltip and the details, zoom, drag and the overview, a request under
+way growing and the next joining it, another session, one that can't be
+read and one nothing is kept of, the page left as it was, and nothing cut
+off or left in English at 1280 and 380px. Chromium and WebKit, in English,
+Chinese, Traditional Chinese, Japanese, German and Korean; `BROWSER` and
+`LANGS` (`en,zh`) take some of them, `ASSET_DIR` points it at other assets.
+
 `routing-dots-on-wires.test.cjs` checks that every request's dot stays on a
 wire as the Routing stage moves (@shittosurunano on X): a request turned
 away 429 waits at magpie to be tried again, another is held at the key, a
@@ -967,6 +1002,13 @@ why one didn't load, updates one and removes one. The add sheet's
 "More in Plugins" row (the providers list has no button of its own) and
 "look for a plugin" link lead there. English and Chinese, Chromium and WebKit,
 with the API faked.
+
+`plugin-search-row.test.cjs` checks the Installed row of a plugin that gives
+a web search API: with no provider beside it, it wears the Tools chip and
+says nothing of signing in, and the strip of kinds counts it as Tools; one
+that signs in to a provider too keeps its Provider chip and says to what, and
+one that gives nothing says so as before. 1100px and 420px, every language,
+Chromium and WebKit, with the API faked.
 
 `plugin-page-remove.test.cjs` checks a plugin's page tab in the sidebar:
 a right-click opens the row menu with "View in Plugins" and then "Remove
