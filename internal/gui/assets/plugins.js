@@ -760,11 +760,6 @@
     const sum = sumIn(el("p", "pm-sum", summary(l)), l);
     const meta = el("div", "pm-meta");
     if (kindOf(l)) meta.append(kindChip(kindOf(l), l.kind === "hooks" && "Request hook", l.tip));
-    if (l.own) {
-      const o = el("span", "pm-chip", t("Its own words"));
-      o.title = t("Its name and summary are what the package says of itself in its package.json: nobody reviewed them");
-      meta.append(o);
-    }
     window.pluginRisk?.(meta, l);
     if (l.github) meta.append(stars(l.github.stars));
     window.pmCounts?.chips(meta, l.package);
@@ -923,6 +918,9 @@
       const u = el("span", "pm-chip warn");
       u.append(el("span", "dot"), el("span", "", t("Unreviewed")));
       u.title = t("repositories their authors tagged {topic} — magpie doesn't review them; read the code before you install one", { topic });
+      // the name and summary may be the package's own (#3608): said here,
+      // not by a chip beside it, which read as a fault (LockUrLep on X)
+      if (l.own) u.title += "\n" + t("Its name and summary are what the package says of itself in its package.json: nobody reviewed them");
       by.append(u);
     }
     return by;
@@ -1467,9 +1465,13 @@
 
   // Remove: a plugin's row asks, and so does its page's tab in the
   // sidebar (pluginpagemenu.js, chen on Discord), in the same dialog,
-  // then removes it the same way
-  const removeIt = (e, n) => act(name(e.spec), "remove", { spec: e.spec }, () => status(t("{name} removed", { name: n }), "ok"));
-  const askRemove = async (e, n, why) => { if (await confirmRemoval(n, why)) removeIt(e, n); };
+  // then removes it the same way. One with options is asked whether they go
+  // too (pluginremove.js)
+  const removeIt = (e, n, all) => act(name(e.spec), "remove", { spec: e.spec, all }, () => status(t("{name} removed", { name: n }), "ok"));
+  const askRemove = async (e, n, why) => {
+    const yes = await (e.options ? import("./pluginremove.js").then((m) => m.ask(n, why), () => confirmRemoval(n, why)) : confirmRemoval(n, why));
+    if (yes) removeIt(e, n, yes.all);
+  };
   window.pmRemove = { askName, held: (e) => held(name(e.spec), e.spec), ask: askRemove };
 
   function installedRow(e) {
