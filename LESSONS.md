@@ -184,24 +184,9 @@ content before you rest an account.**
   run their packages' tests, not only the tests that changed.
 - Seen 2× (2026-10-05, 2026-12-13).
 
-**A restriction covers every route that reaches the thing it guards.**
-- 46f03154 (#882) held keys to some models. count_tokens and System One's
-  decision model weren't covered until d7a8ddc8.
-- Done right on 10-07: 6b6113aa let a gateway key take the user's own value.
-  It found that a local request with such a value would skip key limits, and
-  moved managedKey onto access.Named, with a test that fails on the old
-  check. c83c0d5f (#1112) kept a pinned MAGPIE_ADDR host while sharing, and
-  checked that requests behind Tailscale Serve still count as remote.
-- 11-13: db9a5ec7c served Claude Code's advisor tool in magpie and asked
-  the advisor model as magpieChose, which drops the key's models list. The
-  caller names that model in the request, so a key held to some models
-  could reach any other model through it. v0.1.4023 and v0.1.4024 shipped
-  it; 0b38eb21c fixed it 23 minutes later, and found that the native
-  advisor had passed any same-provider Claude model upstream for a held key
-  since before. When a request can name a second model (advisor, a
-  sub-agent, a decision model), that model goes through keyAllows like the
-  first. 0b38eb21c ran `-run` gateway tests only, not the full suite.
-- Seen 2× (2026-10-05, 2026-11-13).
+**A restriction covers every route that reaches the thing it guards** is
+in the code standards since 01-02. See
+[Moved to the code standards](#moved-to-the-code-standards).
 
 **A bound measures the value the route goes on to use, not a cleaned
 copy of it.**
@@ -282,27 +267,8 @@ it ships: long runs, deep nesting and openers never closed.**
   allows. Keep a test that fails over a time bar.
 - Seen 1× (2026-12-10).
 
-**A security gap a doc names is an open bug, not a description.**
-- docs/subsystems/gateway-routing.md said "There is no `Host` check, so a
-  page whose own name resolves to 127.0.0.1 (DNS rebinding) counts as
-  same-origin". On 10-10 the review reproduced it on main. A rebound page
-  got 200 on /v1/models, /v1/chat/completions and /v1/magpie/quotas without
-  a key. Fixed in c431225a.
-- A same-origin exemption needs the Host checked too. A rebound page's GET
-  carries no Origin at all.
-- When writing such a sentence, file an issue in the same commit.
-- 12-30: .github/workflows/ui-preview.yml said, from 190248d204 (09-30,
-  the owner: 去掉批准吧) on, that its record job "holds the DeepSeek
-  key", with no approval asked: "any PR's code can read it, so the key
-  there is one with a low limit". 795a4d7130 let it check out a fork's
-  code under pull_request_target. Until 04b955eecb removed the workflow
-  on 12-30, 1,161 runs from 105 forks finished; in a sample of 30, 14
-  ran the job that held the key. A low limit bounds what the key
-  costs, not who has it.
-  - A secret in a job that runs a fork's code is a published secret.
-    Removing the job or its environment doesn't take it back: the key
-    is revoked at the vendor, in the same hour, and the commit says so.
-- Seen 2× (2026-10-10, 2026-12-30).
+**A security gap a doc names is an open bug** is in the code standards
+since 01-02. See [Moved to the code standards](#moved-to-the-code-standards).
 
 **An origin exemption judges every Origin a browser can send, not only
 the http(s) names it expects.**
@@ -861,6 +827,18 @@ so on the issue. Meanwhile TestCCListingKeepsItsNames went from 12159
 allocations to 21221 when 50d88f17ce (11-14) asked a per-file check
 whose os.Getenv allocates on Windows only; a test already red could not
 go red for it. ed2d6c23ef took both costs out on 01-01.
+On 01-01 three Windows reds that had their fix on hand were read to
+their last comment and taken the same day. #5341 had skygunner's patch
+since 11-08, and #9781 and #9756 had Bella-rab's since 12-11:
+`passing` knew only Unix's words for a lost connection, the class the
+code standards already name for a refused one (#805), and it missed
+Unix's own "software caused connection abort" and "no route to host"
+as well (99a2941b9c, 8c1f91bc7e, 7a66a4da02). #4446 (10-30) was one
+ToSlash on a link's target (01e2c0786e). The same day 98648377f4
+(#5338) gave a new test its own home through HOME alone, and seven of
+its eight cases were red on Windows, where the home is USERPROFILE's;
+the two tests above it in the file set both (1931eaad44). A test that
+moves HOME moves USERPROFILE with it.
 
 **What telemetry sends is an allow-list, and a change to what is sent
 re-derives every place that discloses it.**
@@ -1295,6 +1273,23 @@ too.**
   run, not by rerunning.
 - Seen 2× (2026-12-04, 2026-12-13).
 
+**A fake vendor answers when a vendor would, not when magpie's client has
+heard back.**
+- #8220: TestSearchQueueKeepsCodexAlive/silent's fake queue waited for
+  its client's `Do` to return before it spoke. While a vendor is silent,
+  magpie writes its headers only on a watch tick, so the fake waited on
+  the tick and the tick on the fake. On a loaded runner the first tick
+  came after silent's 40ms bar, the try ended before the fake had said
+  anything, and the test went red with pings=0; on time it passed only
+  on magpie's own 504 framing. A faster tick and a wider bar didn't help
+  (L0NE-6 on the issue). fab885c744 lets the fake answer at once; it
+  was red 5 of 5 with a 100ms tick injected before and green 8 of 8
+  after.
+- A fake gated on what the code under test sends back can deadlock with
+  it. Gate it on the test's own steps, and break the timing by hand
+  (a slower tick) to see which side waits.
+- Seen 1× (2027-01-01).
+
 **A fake or child process a test starts ends when the test does**, and
 **a timing test leaves room on both sides**, are in the code standards
 since 10-11. See [Moved to the code standards](#moved-to-the-code-standards).
@@ -1572,6 +1567,34 @@ every route and field, not only its own tests.**
 the path the change reaches** (a CSS or JS change runs `go test
 ./internal/gui`) is in the code standards since 01-01. See
 [Moved to the code standards](#moved-to-the-code-standards).
+
+**A package-level value, regexp or allocation count is run against the
+root package's and internal/testenv's guard tests.** `go test .
+./internal/testenv` takes a minute, and TestInitLeavesLazyTables,
+TestNoEagerPackageRegexps and TestNoAllocsCountedWithTheWarmUps live
+there, not in the package changed.
+- 01-02: efdc7a5ff2 made sendTools and agySendAllow at launch, and
+  HubToolName ran the router's name pattern with them; ccb2140d34
+  compiled codexVersionRe at launch. Both ran chosen gateway tests.
+  TestInitLeavesLazyTables (216,040 > 200,000 bytes on ubuntu) was red
+  on main under v0.1.8217 to v0.1.8232, TestNoEagerPackageRegexps under
+  v0.1.8228 to v0.1.8230. a93d398ddd ran the root package and the
+  gateway whole but not internal/testenv, so
+  TestNoAllocsCountedWithTheWarmUps was red under v0.1.8229 and
+  v0.1.8230. c9b6f89340 mended the last two and 0504fb95de the first
+  (#12175).
+- 11-11: 8b2fb6b08's package regexps skipped lazyre (d62220d43, above).
+- An init that runs a regexp reads differently from run to run. At
+  the red main mica read 173,944 bytes with GOMAXPROCS=1, three runs
+  out of three, and 175,608 to 217,696 over nine runs with its 12,
+  where CI read 212,576 on macOS and 212,632 on ubuntu, and Windows
+  221,128. Build tags, the environment and the Go version changed
+  nothing. Most likely it is the backtracker's 32 KB of match state,
+  which comes from a sync.Pool kept per processor and is made again
+  when the init runs on one whose pool is empty. Judge a budget by
+  CI's number, or by the highest of several runs at the machine's own
+  core count, never by one local run under the bar.
+- Seen 2× (2026-11-11, 2027-01-02).
 
 **A fix that adds an exception to a rule tests the rule still holds
 where the exception doesn't apply, and updates the doc that states it.**
@@ -2442,13 +2465,39 @@ standards since 10-18, widened to a worktree and its logs. See
 
 ## Moved to the code standards
 
+- **A security gap a doc names is an open bug, not a description**
+  (10-10, 12-30, 01-02). On 01-02 bbd110b361 (#12166) held a comment's
+  agent to its page, and wrote in docs/subsystems/artifacts.md that an
+  agent whose command only hands the work to a service already running
+  isn't told apart from that service's other work. Such a run isn't
+  held at all: `sentRunOf` gives nil when the connection's owner is no
+  run's process. Nothing was filed until the review's #12172. The 10-10
+  rebinding and 12-30 DeepSeek key evidence, with what to do about a
+  secret a doc says is exposed, is in the code standards' row.
+- **A restriction covers every route that reaches the thing it guards**
+  (10-05, 11-13, 01-01). On 01-01 efdc7a5ff2 wrote that deleting and
+  sharing a page stay out of what a comment's agent may use, and left
+  the allow list's first entry, `mcp__magpie-artifacts`, which allows
+  every tool of the server. 6b283576bf (v0.1.8218, Urgent) named the
+  five tools nine minutes later. A claim that something stays out is
+  checked against every entry that can allow it, the server-wide ones
+  too. The fix left publish_artifact allowed, and a publish takes any
+  capabilities, so the agent can give a page `reads` of another page's
+  data with nobody asked (#12166, from reading the code). Done right on
+  10-07: 6b6113aa moved managedKey onto access.Named, with a test that
+  fails on the old check, and c83c0d5f (#1112) checked that requests
+  behind Tailscale Serve still count as remote. The 10-05 and 11-13
+  evidence is in the code standards' row.
 - **When the whole suite can't run, the run picked covers every test of
   the path the change reaches** (12-06, 12-07, 01-01). On 01-01
   6bde2175f6 cut two Routing lines with `overflow: hidden`, said "Not
   run: the whole Go suite", and TestLabelsClipAtTheirSidesOnly in
   internal/gui was red under nine tags until 9f2777f6f9. The 12-06 and
   12-07 evidence (1dda50ce2a, 313cb0281d, 3c91ae8a74) is in the code
-  standards' "Run `./...`" criterion.
+  standards' "Run `./...`" criterion. Missed again on 01-02: three
+  gateway commits ran chosen tests and left the root package's and
+  internal/testenv's guards red under 16 tags (#12175; the lesson on
+  package-level values above).
 - **A byte or allocation count runs once under -race before it lands**
   (12-09, 12-10, 12-13). On 12-13 36f6f507ae added
   TestWriterStreamAllocates, a TotalAlloc budget of 10 times a 1 MB
@@ -2470,6 +2519,13 @@ standards since 10-18, widened to a worktree and its logs. See
   every-agent loops in the package's tests panicked on CI until
   768ac7b437. It fixed the non-test readers of that field and not the
   tests that read it the same way.
+  On 01-01 fbca660cf2 (#12153) had the gateway's TestMain unset
+  MAGPIE_ADDR and ran the package's isolation and serving tests.
+  TestReadingBesideServeAsksItsRestAgain starts the test binary again
+  and tells it its gateway's address in MAGPIE_ADDR, which the second
+  TestMain now cleared: red 40 of 40, on ubuntu and macOS CI at
+  5269ac9555, until 4b3428cdcf an hour later. TestMain is the start of
+  every test in its package, so a change to it runs the package whole.
 - **A test that counts days holds every clock it reads** (10-15,
   12-03, 12-12). On 12-12 TestGLM54UsageRowPriced stamped its calls a
   minute before the real now and summed Today; CI reached it at 00:01
@@ -2684,6 +2740,14 @@ each one.
   ARTIFACT_DIR, so nothing showed the 46 files left. When a fix is a
   line repeated across files, grep for the line and search the issues
   for it before committing, then fix every copy or name what is left.
+  On 12-31 ac3863be26 (#12015, gaudimla) read a tool written in Chat's
+  nested shape on /v1/responses. A client that writes its tools that way
+  writes its tool_choice that way too, and the translation still read
+  only the flat name, so the choice was dropped without a word and the
+  model picked freely; a nested name in allowed_tools left the list
+  empty. 70065bb8a1 read both the next day. When a fix reads a new shape
+  of one field, look for every field the same client writes in that
+  shape.
 - **A change re-derives everything built on what it changes** (10-05,
   10-06, 10-07). On 10-07: click-scroll red since 5d871723, four GUI tests
   left red by page-only test runs, and ee2588c2's test race (3e38bd76).

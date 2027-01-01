@@ -778,7 +778,11 @@ shape keeps `prompt_tokens`, cache read included, as `input_tokens`, while
 the gateway records the uncached part. Qoder and Qoder CN do (#7107:
 29,351 = 1,703 + 27,648), so every call they made through magpie was
 listed again under Not through magpie, at a ~50% cache hit (Toby5080 on
-X). The match must still be the only one both ways, and every agent's
+X). Since #12158 their own files are read with the cached input taken out
+of `input_tokens` (`ccAgentTokens` in
+[`sessions.go`](../../internal/sessions/sessions.go)), so a call that never
+went through magpie counts its cache once too; the pairing stays for any
+other agent that writes so. The match must still be the only one both ways, and every agent's
 calls are paired so. A call whose model, or the model it asked for, is a
 routing group's id (`group/<id>`, also after `magpie/`) is the gateway's
 however it pairs, as a call under one of magpie's alias ids is
@@ -2140,7 +2144,12 @@ no summary, and its `callerKey` is forced on the ledger whatever it names
 `usageapi.HitRate`, the same `Totals.HitRate` the Usage page and the CLI's
 `cache hit` read: cache_read over input + cache_read + cache_write less
 cache_unknown, and nil, left out, when nothing is left
-(`TestUsageCacheHitRate`).
+(`TestUsageCacheHitRate`). cache_unknown holds the prompt of calls with no
+cache to count: the vendor tells none (Kiro), or the call is of a kind no
+vendor caches, which `usage.Uncached` knows by its operation (embeddings,
+rerank, decisions, draws and videos, audio) or by a deciding model's name
+(Jev, Clef). Rows are judged when they are read, so those recorded before
+are left out too (#12099, `TestHitRateLeavesUncachedKindsOut`).
 `TestUsageSummaryIsGatewayOnlyAndRequestsIncludeSessions` fixes the two
 scopes over the real gateway handlers and `lanGuard` (#8311, zane668).
 A page of the ledger, the heatmap and a key's own page take a turn before
@@ -3380,6 +3389,14 @@ session of another Codex home (`~/.codex-work`, `CodexDirs`) is listed as
 while magpie runs with no `CODEX_HOME`, as a Claude Code session names its
 config folder ([`claude_folder.go`](../../internal/sessions/claude_folder.go),
 `TestCodexSessionResumedInItsHome`); `ResumeNow` keeps that prefix.
+With the Codex desktop app and no `codex` command, the line starts the
+app's own, `<the app's codex> resume --no-daemon <id>`
+([`codex_app.go`](../../internal/sessions/codex_app.go)): on Windows the
+newest `%LOCALAPPDATA%\OpenAI\Codex\bin\<hash>\codex.exe`, on macOS
+`codex-cli/bin/codex` in the app's bundle, on Linux `resources/codex` of its
+package (`codexAppCLI`, [`codex_app_cli.go`](../../internal/agent/codex_app_cli.go)).
+The app puts it nowhere a terminal looks, and without `--no-daemon` it stops
+at "no complete local package" (#11950). `TestCodexResumesWithTheAppsOwn`.
 
 The Sessions page draws only main sessions on top. A session's subagents are
 folded under its row ("2 subagents"); unfolded, each is a row of its task and

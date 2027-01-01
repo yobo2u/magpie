@@ -146,9 +146,13 @@ type Route struct {
 	// Masked: what masking swapped in the request before it went, nil
 	// for nothing (noteMasked)
 	Masked *Masked `json:"masked,omitempty"`
-	Done   bool    `json:"done"`
-	Status int     `json:"status,omitempty"`
-	Error  string  `json:"error,omitempty"`
+	// Unmasked: the project the user sends unmasked that the request is of,
+	// the last two levels of its folder, when it went as written for it
+	// (unmaskedProject)
+	Unmasked string `json:"unmasked,omitempty"`
+	Done     bool   `json:"done"`
+	Status   int    `json:"status,omitempty"`
+	Error    string `json:"error,omitempty"`
 	// CapHeld: the one account magpie's own 429 held at the usage cap
 	// set on it (Call.CapHeld), for the page to say in the reader's
 	// language which window, its use and the cap, and where to change it
@@ -509,9 +513,13 @@ type Weighed struct {
 	CapOwn    bool   `json:"capOwn,omitempty"`
 	CapSpends string `json:"capSpends,omitempty"`
 	// CapPace: held as CapWindow is kept to its pace and more of it is
-	// used than its time gone by (provider/cap_pace.go): Capped is then
-	// the share of its time gone by, CapBack when time has caught up
+	// used than is free so far (provider/cap_pace.go): Capped is then the
+	// share of it that is, CapBack when more is
 	CapPace bool `json:"capPace,omitempty"`
+	// CapSome: the cap that holds it stops the models the user chose, this
+	// one among them, and the account goes on for its others
+	// (provider/cap_models.go)
+	CapSome bool `json:"capSome,omitempty"`
 	// PastCap: at or past the usage cap set on it, and not held there as
 	// the request is one the caps don't hold, Claude Code's auto mode
 	// check (capsPass, maoye_eth on X)

@@ -755,6 +755,9 @@ type Server struct {
 	// videoHolds are the videos whose vendor asked to wait before their
 	// status is asked again (video_busy.go)
 	videoHolds videoHolds
+	// projects are the folders the conversations of this computer's own
+	// agents named, for the projects sent unmasked (project_mask.go)
+	projects projectMemory
 	// ending closes once the gateway stops serving, for a stream with no
 	// end of its own (routeEvents) to end before Shutdown, which would
 	// wait its whole drain for it (streamsEnding)
@@ -3406,6 +3409,11 @@ func (s *Server) countTokens(w http.ResponseWriter, r *http.Request) {
 	if countHeld(w, r, provider.Anthropic, id, askedName) {
 		return
 	}
+	// nor on a member of a routing group that is in one bound to other
+	// keys: on the first that isn't
+	if ok {
+		p, model = countedLead(r, id, p, model)
+	}
 	// a routing group held to some accounts counts on one of them, or
 	// the local estimate says the count, as for a key's (countOn)
 	r = heldByGroupAt(r, id)
@@ -3435,7 +3443,9 @@ func (s *Server) countTokens(w http.ResponseWriter, r *http.Request) {
 	// Count the same masked prompt that generation sends to the vendor,
 	// and the one as written where generation sends that, masked only
 	// then (#3973)
-	if _, ms, isGroup := provider.FindGroup(id); !ok || !unredactedRoute(p, model, isGroup, ms) {
+	_, ms, isGroup := provider.FindGroup(id)
+	if ms = openMembers(r, ms); !ok || !unredactedRoute(p, model, isGroup, ms) &&
+		s.unmaskedProject(agentTurn(r), true, provider.Anthropic, body, p, model, isGroup, ms) == "" {
 		if fp, before := maskedBefore(r); before {
 			// masked by the magpie that passed it on (serve)
 			r = withMaskedAs(r, fp)
@@ -3448,7 +3458,9 @@ func (s *Server) countTokens(w http.ResponseWriter, r *http.Request) {
 			// counted where generation goes: the model set for a request
 			// masking would change, as written (maskRouteFor)
 			if to := maskRouteFor(agentTurn(r), hits); to != "" {
-				p, model, ok = provider.Resolve(to)
+				if p, model, ok = provider.Resolve(to); ok {
+					p, model = countedLead(r, to, p, model)
+				}
 			} else {
 				w, body = rw, b
 				r = withMaskedAs(r, ownMaskedAs(r.Context()))
@@ -3893,7 +3905,7 @@ func estimate(req *Request) int {
 
 // serve routes one parsed-enough request to its provider.
 func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Protocol, body []byte) {
-	start := time.Now()
+	start, arrived := time.Now(), monoNow()
 	// the agent's request as it came, for the first serve alone: magpie's
 	// own asks in its name go as magpie makes them (plugin_as_sent.go)
 	r = takeAsSent(r)
@@ -3938,6 +3950,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 	plain := body
 	var maskedHits maskHits
 	maskDone, sentWhole := false, false
+	project := "" // the listed one it goes unmasked for (unmaskedProject)
 	unmask := func() {}
 	askedFor := modelOf(body) // as it reaches serve, which an error in its stream names (keptAlive)
 	// the reply's model the one asked for when it went out under another
@@ -4398,6 +4411,8 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 	g = g.Live() // a manual group's rules wait
 	// routed as the calling key says, where it says (justforlxz on X)
 	g = keyRouted(access.Caller(r.Context()), g)
+	// a group in it bound to other gateway keys is out of it for this one
+	ms = openMembers(r, ms)
 	// a model on this machine or the local network that the user set to
 	// go unmasked gets the request as written (lc on Discord), and it
 	// isn't masked on its way, the request archive on or not: the archive
@@ -4405,7 +4420,17 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 	// are, and an observer that wants the bodies is handed a copy masked
 	// when it is first handed one, after the try (maskIn, #3973)
 	added := &lateMask{}
-	if sentWhole = unredactedRoute(p, model, isGroup, ms); !sentWhole {
+	// and so does a request of a project the user sends unmasked, whatever
+	// the model (#10565)
+	project = s.unmaskedProject(r, isAgentSent(r), from, body, p, model, isGroup, ms)
+	if sentWhole = unredactedRoute(p, model, isGroup, ms); sentWhole {
+		project = ""
+	} else if project != "" {
+		sentWhole = true
+		// a value a vendor still holds as its placeholder, from before the
+		// project was listed, is put back in the reply all the same
+		capture.ResponseWriter, unmask = lateWriter(r.Context(), capture.ResponseWriter)
+	} else {
 		if fp, before := maskedBefore(r); before {
 			// masked by the magpie that passed it on, by the same
 			// settings: it goes on as it came, that magpie puts its
@@ -4433,6 +4458,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 				model, _ = provider.ResolveTo(&p, to)
 				g, ms, isGroup = provider.FindGroup(to)
 				g = keyRouted(access.Caller(r.Context()), g.Live())
+				ms = openMembers(r, ms)
 				sentWhole = true
 				move(to, movedPrivacy)
 			} else {
@@ -4486,7 +4512,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 			checked = g.Ref()
 		}
 		st, msg := keyModelRefusal(w, keyWho, checked)
-		if st == http.StatusForbidden && !(isGroup && groupBarred(keyWho, g)) && moved == nil && checked != call.Model {
+		if st == http.StatusForbidden && !(isGroup && groupShut(keyWho, g, ms)) && moved == nil && checked != call.Model {
 			// a model no stand-in moved is named as the client sent it,
 			// a bare id, an alias or auto/<model>: the provider magpie
 			// found it at is not the key's to learn (aiandcloud on X)
@@ -4828,8 +4854,15 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 	} else {
 		// a routing group among the fallbacks is routed as a request to it
 		// would be, its pause rules too (pausedOut's); no other rule of it
-		// is looked at, so none sends it a member kept for them
+		// is looked at, so none sends it a member kept for them. One bound
+		// to other gateway keys than the request's is passed over (#5827)
 		pausedIn := func(fg provider.Group, fms []provider.Member) []provider.Member {
+			if withGatewayKey(r) {
+				if groupBarred(access.Caller(r.Context()), fg) {
+					return nil
+				}
+				fms = keyMembers(access.Caller(r.Context()), fms)
+			}
 			folder := ""
 			if provider.PausesByFolder(fg, fms) {
 				folder = factsOf(from, body).dir
@@ -5430,7 +5463,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 	}
 	tierAsked := bodyTier(from, body)        // the service tier the client asked for (#1784)
 	effortAsked := requestEffort(from, body) // as the body asked it, for the route and its row
-	tr := s.trace.beginFor(r, Route{turn: turn, dirOf: dirOf(from, plain), tools: tools, imageTurn: drawingTurnID(metadata.Turn), imageCaller: codexTurnKey(r, call.Agent), TitleLink: link, Pinned: pinnedName(pin), Time: start, Agent: call.Agent, Session: sessionOf(r.Header), Conv: convOfBy(r.Header, call.Agent, plain, convID), LastConvs: dshLastConvs(call.Agent, body), ParentSession: titleParentSession(r.Header, metadata, call.Kind), Kind: call.Kind, For: call.For, Model: call.Model, Effort: effortAsked, Tier: tierAsked, Provider: p.ID, Group: group, Rule: hit, Dynamic: dyn.decision, Nested: nested, SealedTask: sealedTask, LeadAccount: leadAccount, Compaction: compactionWho(checkpoint), Subagent: subagent, Moved: moved, SubagentEffort: subagentEffort, Sub: subOf(r.Header), SubagentID: subagentID, Affinity: shown, Order: pl.order, Left: append(slices.Clip(pl.left), smallW...)})
+	tr := s.trace.beginFor(r, Route{turn: turn, dirOf: dirOf(from, plain), Unmasked: shortFolder(project), tools: tools, imageTurn: drawingTurnID(metadata.Turn), imageCaller: codexTurnKey(r, call.Agent), TitleLink: link, Pinned: pinnedName(pin), Time: start, Agent: call.Agent, Session: sessionOf(r.Header), Conv: convOfBy(r.Header, call.Agent, plain, convID), LastConvs: dshLastConvs(call.Agent, body), ParentSession: titleParentSession(r.Header, metadata, call.Kind), Kind: call.Kind, For: call.For, Model: call.Model, Effort: effortAsked, Tier: tierAsked, Provider: p.ID, Group: group, Rule: hit, Dynamic: dyn.decision, Nested: nested, SealedTask: sealedTask, LeadAccount: leadAccount, Compaction: compactionWho(checkpoint), Subagent: subagent, Moved: moved, SubagentEffort: subagentEffort, Sub: subOf(r.Header), SubagentID: subagentID, Affinity: shown, Order: pl.order, Left: append(slices.Clip(pl.left), smallW...)})
 	if watched != nil {
 		watched.routeID = tr.ID
 	}
@@ -7146,6 +7179,26 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 							letNoted()
 						}
 					})
+					if len(body) >= validMemoMin { // a shorter one is no load
+						hw.onceLast(func() {
+							if call.To == provider.Anthropic && !s.countsApart(c.p.ID, c.model) {
+								return // its input is counted from the body (cacheOnce)
+							}
+							// what is still asked of the body once the reply
+							// is through: its conversation's key and language
+							refusedKey()
+							hw.loopLang.letGo()
+							if stays != nil {
+								stays.written = nil
+							}
+							for _, b := range [][]byte{plain, refusedBody, sightBody, body} {
+								endHold(b)
+							}
+							n := len(body)
+							plain, refusedBody, sightBody, body = nil, nil, nil, nil
+							s.longLet(n, arrived)
+						})
+					}
 					call.Status, call.Error = s.attempt(hw, r.WithContext(ctx), from, c.p, c.model, attemptBody, &call)
 				}()
 			}
@@ -14644,7 +14697,7 @@ func (s *Server) translate(w http.ResponseWriter, r *http.Request, p provider.Pr
 	stream := request.Stream
 	request.Stream = true
 	if stream {
-		return s.streamTranslated(w, r, p, from, to, request, model, zen, u)
+		return s.streamTranslated(w, r, p, from, to, request, len(body), model, zen, u)
 	}
 	// asked whole of a provider the user added, as the client asked
 	// (wholeAsAsked), unless its backend turned that away for the model
@@ -15417,6 +15470,13 @@ func relayEvents(events <-chan Event, sw *sseWriter, enc streamEncoder, see func
 }
 
 func encoder(proto provider.Protocol, w *sseWriter, r *Request, usage ...*Usage) streamEncoder {
+	enc, _ := encoderLetting(proto, w, r, usage...)
+	return enc
+}
+
+// encoderLetting is encoder, and what lets go of r's conversation: a reply
+// that no longer needs it calls that, and its calls' ids are still known.
+func encoderLetting(proto provider.Protocol, w *sseWriter, r *Request, usage ...*Usage) (streamEncoder, func()) {
 	enc := makeEncoder(proto, w, r)
 	if len(usage) > 0 && usage[0] != nil {
 		enc = &usageEncoder{streamEncoder: enc, usage: usage[0]}
@@ -15441,10 +15501,13 @@ func encoder(proto provider.Protocol, w *sseWriter, r *Request, usage ...*Usage)
 	}
 	// a call whose id another has goes out under one of its own
 	// (distinct_call_ids.go, #11235)
-	enc = &distinctIDEncoder{streamEncoder: enc, ids: replyCallIDs{msgs: r.Messages}}
+	ids := &distinctIDEncoder{streamEncoder: enc, ids: replyCallIDs{msgs: r.Messages}}
 	// a call naming no function reaches no client, nor any encoder
 	// beneath (nameless_calls.go, #7565)
-	return &namelessEncoder{streamEncoder: enc}
+	return &namelessEncoder{streamEncoder: ids}, func() {
+		ids.ids.letTurns()
+		r.Messages = nil
+	}
 }
 
 func makeEncoder(proto provider.Protocol, w *sseWriter, r *Request) streamEncoder {
