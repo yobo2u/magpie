@@ -3726,7 +3726,8 @@ func (s *Server) handle(from provider.Protocol) http.HandlerFunc {
 			// a tool in MCP's, Anthropic's or Responses' shape, which
 			// no Chat API takes, in the Chat shape for every route (#2622)
 			body = shapeChatTools(body)
-			// and a tool_choice naming one flat (Cursor's)
+			// and a tool_choice naming one, or a list of them, flat
+			// (Cursor's)
 			body = shapeChatChoice(body)
 		}
 		// Claude Code's headers, for a test asked as Claude Code to ask
@@ -9486,7 +9487,7 @@ func (s *Server) attempt(w http.ResponseWriter, r *http.Request, from provider.P
 	// which reads that SSE and writes the JSON. Relaying it would hand the
 	// client the data: lines under a 200. Vertex AI answers generateContent
 	// whole, and a translation would drop what the client asked that magpie
-	// doesn't read (its safetySettings, topK, schema, thinkingBudget 0)
+	// doesn't read (its schema, thinkingBudget 0)
 	if relay && from == provider.Gemini && !streamOf(body) && !p.IsVertex() {
 		relay = false
 		// one asking an image's size or shape (imageConfig) is translated
@@ -10442,7 +10443,9 @@ func (s *Server) forwardOnce(ctx context.Context, p provider.Provider, to provid
 		res, err := p.Do(s.client, r)
 		return gotDown(ctx, res), err
 	}
-	res, err := p.Do(s.client, saidBody(p, req, body))
+	said, letGo := saidBody(p, req, body)
+	res, err := p.Do(s.client, said)
+	letGo()
 	// what comes back is counted as it is read, as what went is (#4456)
 	res = gotDown(ctx, res)
 	if dict != nil {
@@ -10739,6 +10742,11 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 	// the other models the request names, for a key held to some, and for
 	// those the user turned off (key_model_fields.go)
 	body = heldBody(r, p, proto, upstream, body)
+	if proto == provider.Chat || proto == provider.Responses {
+		// the tools the client held the model to, for an API that isn't
+		// known to read such a list (allowed_tools.go)
+		body = allowedAsTools(p, body)
+	}
 	var relModel func()
 	cuts := passthroughCuts(p, proto, model, upstream)
 	if proto == provider.Anthropic && !anthropicModel.MatchString(model) && !provider.Reasonless(p.ID, model) &&
@@ -13030,9 +13038,10 @@ func (s *Server) forwardTranslated(ctx context.Context, p provider.Provider, to 
 			req, _ = requiredFilledReq(req)
 		}
 		// only a provider that searches by itself is asked to
-		if want := web && searchesFor(p, to, model, req); want != req.WebSearch {
+		if want := web && searchesFor(p, to, model, req); want != req.WebSearch || want && req.WebSearchScoped {
 			r := *req
-			r.WebSearch, req = want, &r
+			r.WebSearch, r.siteShape = want, siteShapeOf(p, to, model)
+			req = &r
 		}
 		if ownKey != "" {
 			// only Chat and Responses carry it
@@ -13283,6 +13292,9 @@ func (s *Server) forwardTranslated(ctx context.Context, p provider.Provider, to 
 			// been tried with it
 			body = withoutLoneToolChoice(body)
 		}
+		if to == provider.Responses {
+			body = listedChoice(p, req, body)
+		}
 		if to == provider.Responses && validatesItemIDs(p) || !s.fits(p.ID, itemIDsRefused(model), to) {
 			// and the input items' ids go as an upstream that checks them
 			// takes them, as a relayed one's do: the built request replays
@@ -13294,7 +13306,7 @@ func (s *Server) forwardTranslated(ctx context.Context, p provider.Provider, to 
 			// opaque state in long call_ids, which must go back unchanged.
 			body = checkedIDs(to, body)
 		}
-		if to == provider.Chat && req.WebSearch && (p.IsRemoteMagpie() || chatPluginSearches(p)) {
+		if to == provider.Chat && req.hostedSearch() && (p.IsRemoteMagpie() || chatPluginSearches(p)) {
 			// the other magpie, or a chat plugin whose upstream searches, searches for it
 			body = withFields(body, map[string]any{"web_search_options": map[string]any{}})
 		}
@@ -14533,7 +14545,20 @@ func (s *Server) translate(w http.ResponseWriter, r *http.Request, p provider.Pr
 	if request.Advisor != "" {
 		request.Advisor = advisorNamed(r, request.Advisor)
 	}
+	if request.WebSearch {
+		if said := request.sitesRefused(); said != "" {
+			return writeError(w, from, 400, said), said
+		}
+	}
 	upstream := provider.UpstreamNameIn(wiresOf(r.Context()), p.ID, model)
+	if request.WebSearch && request.WebSearchScoped && searching(r.Context()) &&
+		!slices.ContainsFunc(s.usable(p, model), func(t provider.Protocol) bool { return searchesFor(p, t, model, request) }) {
+		// magpie's own searcher, whose pages are held to the sites once
+		// found (searchWith): asked without them where it can't be told
+		open := *request
+		open.openSearch()
+		request = &open
+	}
 	if request.WebSearch && !magpieSearches(r.Context(), p) {
 		// an API on which the provider searches by itself comes first;
 		// without one, its model is given magpie's search. A searcher
@@ -15103,11 +15128,9 @@ func afterParse(proto provider.Protocol, body []byte, req *Request) (*Request, e
 
 func requiredAllowlist(proto provider.Protocol, body []byte) bool {
 	switch proto {
-	case provider.Responses:
-		var q struct {
-			ToolChoice struct{ Type, Mode string } `json:"tool_choice"`
-		}
-		return decodeJSON(body, &q) == nil && q.ToolChoice.Type == "allowed_tools" && q.ToolChoice.Mode == "required"
+	case provider.Responses, provider.Chat:
+		a, listed, err := allowedToolsOf(json.RawMessage(topGet(body, "tool_choice").Raw))
+		return listed && err == nil && a.Mode == "required"
 	case provider.Gemini:
 		var q struct {
 			ToolConfig struct {
