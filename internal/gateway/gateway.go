@@ -119,6 +119,11 @@ func agentOf(r *http.Request) string {
 		}
 		return agentKept(usage.AgentOf(id))
 	}
+	if r.Header.Get("Origin") == ClaudeOfficeOrigin {
+		// Claude for Microsoft 365's page in an Office app, with the
+		// browser's User-Agent and a gateway key (#2692)
+		return ClaudeOfficeID
+	}
 	if isClaudeDesktop(r) {
 		return "claude-desktop"
 	}
@@ -3906,6 +3911,8 @@ func estimate(req *Request) int {
 // serve routes one parsed-enough request to its provider.
 func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Protocol, body []byte) {
 	start, arrived := time.Now(), monoNow()
+	spoke := s.longWaits(len(body)) // its memory is looked at after that
+	defer spoke()
 	// the agent's request as it came, for the first serve alone: magpie's
 	// own asks in its name go as magpie makes them (plugin_as_sent.go)
 	r = takeAsSent(r)
@@ -4446,6 +4453,15 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 				log.Printf("gateway: %v", err)
 				call.Status, call.Error = maskStatus(err), err.Error()
 				writeError(w, from, call.Status, err.Error())
+				if r.Context().Err() != nil {
+					// its agent gave up while its images were read
+					call.Status, call.Error = canceled(r.Context())
+				}
+				// on Routing and in Usage with why, its words in neither:
+				// they aren't masked, and masking them again is the wait
+				// that just failed
+				maskDone = true
+				turnedAway()
 				return
 			}
 			if to := maskRouteFor(r, hits); to != "" {
@@ -5478,6 +5494,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 	// failover may never have reached
 	noteChecked(r, sentWhole, maskedHits)
 	if !sentWhole {
+		maskedHits.kind = call.Kind
 		m, done := noteMaskedUntil(r, "chat", maskedHits, sentOf(maskedHits, body), tr.ID, p.ID, call.Model)
 		if m != nil {
 			s.trace.update(tr, func(t *Route) { t.Masked = m })
@@ -7170,6 +7187,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 				func() {
 					// the slot is the vendor's until the reply is read to
 					// its end or the agent has gone: attempt returns then
+					defer hw.tryOver()
 					defer release()
 					defer hw.watch()()
 					defer notePhase(ctx, "upstream")()
@@ -7181,6 +7199,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 					})
 					if len(body) >= validMemoMin { // a shorter one is no load
 						hw.onceLast(func() {
+							spoke()
 							if call.To == provider.Anthropic && !s.countsApart(c.p.ID, c.model) {
 								return // its input is counted from the body (cacheOnce)
 							}

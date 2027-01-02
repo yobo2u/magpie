@@ -105,6 +105,15 @@ again. The value is centred in the row and moves inside it as the field
 opens, so holding the value itself scrolled a Settings page that was
 already scrolled (#6739; `update-mirror.test.cjs`).
 
+### Busy models last keeps its strip in place
+
+`renderBusyLoad` in [`gateway/settings.js`](../../internal/gui/assets/plugins/gateway/settings.js)
+marks Off `data-unrolls`: the strip's thumb stands next to it, outlives the
+redraw and can go up a line to it, and the page went along with it. Its
+field takes the keys only after it is laid out (`focusBusyField`): WebKit
+brings a field not laid out yet that stands over the view's edge to the
+middle, in spite of `preventScroll`.
+
 ### Styles kept of pages shown before
 
 Every page stays in the document and is shown by its `hidden` attribute.
@@ -406,6 +415,17 @@ or zone (`usageFor`); its tab pressed again while it shows that read reads
 quietly (`refreshUsage`), so no card leaves and the scroll stays put, and
 the refresh beside the period turns while it reads. Its lists keep their
 logos too. See `usage-quiet-refresh.test.cjs` (jiabubu on Discord).
+
+The allowances last read are kept in the page's storage
+(`magpie.panelQuotas`, `quotasKeep` in app.js) and drawn at once when the
+page is made anew, each card's refresh turning until the read lands
+(`quotasKept`). The tray panel did this first (#3160); the window does too,
+because Lightweight mode lets its page go when it closes, and opened again
+it stood on skeletons until every vendor had answered (煮酒 on Discord). The
+window draws the kept cards only once a state, the last one included, says
+which are hidden. A browser's tab (`magpie web`) keeps none: the cards name
+accounts, and its storage isn't magpie's. See `panel-quota-kept.test.cjs`
+and `window-quota-kept.test.cjs`.
 The reply updates the reading immediately; the icon then finishes its
 current full turn before stopping (no rotation under reduced motion).
 A manual refresh whose HTTP reply succeeds but whose requested card has

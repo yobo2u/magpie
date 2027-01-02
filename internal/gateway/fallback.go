@@ -795,6 +795,7 @@ func (s *Server) planFor(p provider.Provider, model string, from provider.Protoc
 		}
 		return cs
 	}
+	askChain(&p, model, paused)
 	out := add(&p, model, false)
 	if p.CapStop && len(out) == 0 && len(pl.capped)+len(pl.held) > 0 {
 		// every account held at its cap: the user set the provider to end
@@ -926,6 +927,7 @@ func planFallbackGroup(g provider.Group, ms []provider.Member, from provider.Pro
 	at, leftAt, unlistedAt := len(pl.order), len(pl.left), len(pl.unlistedW)
 	var asides []candidate
 	var wAsides []Weighed
+	askTogether(ms)
 	out := planLevel(g, g, ms, 0, from, pl, &asides, &wAsides, []provider.Group{g})
 	if peaks(g.Routing) {
 		var order []Weighed
@@ -991,6 +993,7 @@ func planGroupFor(g provider.Group, ms []provider.Member, from provider.Protocol
 	if pl.dry && len(g.Accounts) > 0 {
 		hold = []provider.Group{g}
 	}
+	askTogether(ms)
 	out := planLevel(g, g, ms, 0, from, &pl, &asides, &wAsides, hold)
 	// a member never another's stand-in goes only where the group's
 	// first, or those before it, are so set too
@@ -4354,6 +4357,18 @@ func (h *holdWriter) onceLast(f func()) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.last = append(h.last, f)
+}
+
+// tryOver is the try's end: what onceKept and onceLast were still to call goes
+// uncalled, for a reply through in one write never got to either, and both
+// hold the request's body, as the loop guard's language does. h is reached
+// for longer than its try, through the context of the vendor's request
+// (withReplySink): the runtime keeps a stopped timer, a deadline's under it
+// included, until its time or a sweep (#12182).
+func (h *holdWriter) tryOver() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.kept, h.last, h.loopLang = nil, nil, nil
 }
 
 // lastAsked is whether the try under way is the request's last: a Chat

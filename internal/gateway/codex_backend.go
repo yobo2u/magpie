@@ -1298,6 +1298,9 @@ func (s *Server) codexUpstreamOn(w http.ResponseWriter, r *http.Request, rest st
 		defer unmask()
 		if err != nil {
 			writeError(w, provider.Responses, maskStatus(err), err.Error())
+			if rest == "/responses" || rest == "/responses/compact" {
+				s.codexUnmasked(r, base, on, modelOf(body0), start, err)
+			}
 			return
 		}
 	}
@@ -1418,6 +1421,7 @@ func (s *Server) codexUpstreamOn(w http.ResponseWriter, r *http.Request, rest st
 	var uu Usage
 	metadata := requestSessionMetadata(r.Header, body)
 	kind := requestCallKind(r.Header, metadata)
+	maskedHits.kind = kind
 	var titleReply capturedBody // bounded; ordinary streams incur no copy
 	captureTitle := false
 	effort := "" // the reasoning Codex asked for, which goes on as it is but for a key's levels

@@ -444,7 +444,12 @@ commit.**
   longer, and said "Not changed: the plugins repo's think-tags middleware"
   with the same rule. Nothing was filed until the review's plugins#176,
   fixed half an hour later.
-- Seen 1× (2026-10-17).
+- 86b10ce2e6 (#12178, 01-02) stopped the project-mask map dropping its
+  oldest by the clock, which can't order entries within one Windows
+  clock step, and said "Not changed: the gateway's other maps that drop
+  their oldest by time". There are 14, two of which can drop the entry
+  just stored; nothing was filed until the review's #12197.
+- Seen 2× (2026-10-17, 2027-01-02).
 
 **A fix that holds only for new data says what happens to the old, for
 every user.**
@@ -1324,6 +1329,14 @@ Two habits from them:
   margin over a 3s hook meant to show two accounts listed side by side
   (#8420); 8df38f7ee has the hooks wait for each other and write down
   whether they met, red with the listing made serial by hand.
+- 01-02: TestCleanVersionWhileNPMIsSilent (12-24) checked that npm was
+  asked for the version, but the ask goes out on its own goroutine and
+  is cancelled once the install returns, and the test's grace was 10ms.
+  On macOS CI at 288191aabd the branch's tarball came first and the ask
+  was never sent (job 164865977886). A 100ms sleep before the ask made
+  it red 3 of 3 with CI's message; 1785cae515 holds the tarball until
+  the fake npm has the ask. A check on what a goroutine does waits until
+  it has done it, not until the call that started it returns.
 
 **What a started process's reader goes by is set before the process
 starts, not after the call that started it returns.**
@@ -2029,6 +2042,12 @@ cause:
     days with no owner, and #3104 (usage-ledger) has had none since
     10-20. A filed red is still a test that checks nothing after its
     first failure.
+  - 01-02: #10692 (editor-hints, ja and de at 420) was filed on 12-19
+    with its cause found, and then only named as "open before this"
+    in later records, c363a2f551's among them, which changed that
+    very form. The fix was one line, the same one c687dbdc6 made on
+    11-18 for the same class (13ce3bd6b9). A run that meets a filed
+    red with its cause in the issue takes it, or says who has it.
 - A cancelled run tests nothing. On 10-14 nine pushes in ten minutes
   cancelled each other's runs, and 3c4b4dc97 never had a run of its own;
   its red showed first at 84f14e555.
@@ -2042,6 +2061,15 @@ cause:
     full suite greps the tests for the behaviour it changes (here
     "one-off") and reads its own commit's run, or the first finished
     run after it, to the end.
+  - 01-02: 86e51285c3 (the send guard, #12173) began reading
+    OPENCODE_CONFIG_CONTENT in internal/gateway and ran its own tests,
+    not the whole suite. internal/agent's TestFolderVarsAreListed
+    checks that every variable those packages read is in agentenv.Vars,
+    and it went red. 86e51285c3's own run was cancelled while it waited
+    behind a 48-minute race job, so the red first showed on
+    7e8ebbec2f's run; fixed in bfdb2c1b0e (#12188). A commit that reads
+    a new environment variable adds it to agentenv.Vars, or says why
+    not, whatever package it is in.
   - 11-15: main's colour is the Test workflow's. The review loop read
     the Docker workflow's green runs and called main green while Test
     was red at 923cc8747 (macOS step cap at 75m, nothing printed after
