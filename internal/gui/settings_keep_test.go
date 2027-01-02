@@ -267,6 +267,7 @@ func TestSettingsSaveKeepsWhatItDoesNotSend(t *testing.T) {
 		FullContext:             true,
 		DefaultWindow:           true, // Long conversations' Default window, settings/full-context
 		DesktopLongest:          true,
+		DesktopSessions:         true,
 		DesktopIsolated:         true,
 		GuideHidden:             true,
 		PanelArtHidden:          true,
@@ -282,6 +283,7 @@ func TestSettingsSaveKeepsWhatItDoesNotSend(t *testing.T) {
 		SearchCount:             9,
 		PageReader:              "crawl-search:crawl",
 		NoAccountDiscovery:      true,
+		EmptyMemberLimit:        2, // written in settings.json by hand (#11019)
 		AgentTelemetryOff:       true,
 		RedactModel:             true,
 		RedactModelName:         "astrlink-guard",

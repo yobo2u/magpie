@@ -104,6 +104,7 @@ line; agents connected to magpie lose it when it quits.
 | Codex        | `~/.codex/config.toml`            | provider, model, effort |
 | Gemini CLI   | `~/.gemini/settings.json`, `~/.gemini/.env` | auth, model |
 | OpenCode     | `~/.config/opencode/opencode.json(c)` (`$OPENCODE_CONFIG_DIR`) | model, small |
+| TeleAgent (one row per account, `teleagent#<uid>`; `teleagent` resolves only when it is the unique prefix) | `~/.config/TeleAgent/users/<uid>/TeleAgent.jsonc` | model, small (all accounts share the `teleagent` model list and `magpie-teleagent` key; original `provider.magpie` and `enabled_providers` are restored on Disconnect). Library: `AGENTS.md`, OpenCode-shaped MCP entries and `skills` beside the config; skills are copies by default, with an explicit per-account link setting taking precedence |
 | OpenChamber  | `~/.config/openchamber/preferences.json` (`$OPENCHAMBER_DATA_DIR`; magpie's provider in OpenCode's config) | model, small (its own defaults, over OpenCode's); its OpenCode lists the models picked for OpenChamber |
 | MiMo Code    | `~/.config/mimocode/mimocode.json(c)` | model, small |
 | DevEco Code  | `~/.config/deveco/deveco.json(c)` (`$DEVECO_CONFIG_DIR`; its key is `magpie-deveco`, as parts of it send OpenCode's User-Agent) | model, small |
@@ -195,7 +196,7 @@ line; agents connected to magpie lose it when it quits.
 | Shelley      | Shelley's local socket (`~/.config/shelley/shelley.sock`, `$XDG_CONFIG_HOME/shelley`, `$SHELLEY_SOCKET`; while `shelley serve` runs) | model (the default profile's; magpie's models as Shelley custom models of type `openai` at the gateway's `/v1` with Shelley's own key, one per model picked; the profile's model and thinking level are stashed and put back on Disconnect, and magpie's custom models go) |
 | Lody | Its own confirmation dialog (`lody://provider/import`); on a server with only the `lody` command, `lody agent-config import-magpie`, which asks nothing | adds selected Claude, Codex, Pi, DSH, Kimi Code, Grok and Bub Providers on the local machine; no settings edited by magpie |
 
-Provider-scoped agents (OpenCode, MiMo Code, DevEco Code, Pi, OmO, StepCode, MothX, PenguinHarness, Aside, Goose, Crush, omp, Hermes Agent) take `provider/model`.
+Provider-scoped agents (OpenCode, TeleAgent, MiMo Code, DevEco Code, Pi, OmO, StepCode, MothX, PenguinHarness, Aside, Goose, Crush, omp, Hermes Agent) take `provider/model`.
 Only agents that are installed or configured are shown.
 
 ### Notes on some agents
@@ -3012,11 +3013,11 @@ each of these groups ordered by the share used.
   model, else the model list's. The Routing page says why the first went
   first: "Composer 2.5's 200K context window is the smallest that holds
   this request".
-- **Dynamic** (routing groups only): as each new turn begins, the group's
-  classifier rates how hard it is (0 to 3) and what kind of task it is,
-  and the turn goes to the member that fits it best by speed, health,
-  quota pace and what the vendor has cached of the conversation, at a
-  reasoning effort picked for it. magpie sorts the members into three
+- **Smart routing** (`dynamic`, routing groups only): as each new turn
+  begins, the group's classifier rates how hard it is (0 to 3) and what
+  kind of task it is, and the turn goes to the member that fits it best by
+  speed, health, quota pace and what the vendor has cached of the
+  conversation, at a reasoning effort picked for it. magpie sorts the members into three
   tiers, Frontier, Workhorse and Fast, by how capable each one is: its
   score on Arena's public leaderboards, fetched once a day, with code and
   questions scored apart. A model with no score yet is placed by its
@@ -3031,11 +3032,11 @@ each of these groups ordered by the share used.
   then on is weighed by how fast it was. Only the start of a turn that is
   streamed, isn't a retry and has no cache to lose is used for it, and the
   Routing page says so on that turn.
-  The group needs a classifier; picking Dynamic in the editor picks a
+  The group needs a classifier; picking Smart routing in the editor picks a
   small one, which you can change. If the classifier fails or is slow,
   magpie judges the turn itself and the turn goes on. The agent's tool
   calls stay on the turn's model, which moves on when the conversation
-  outgrows its context window. Under **Dynamic policy** in the group's
+  outgrows its context window. Under **Smart routing policy** in the group's
   editor, or with `magpie group set`:
   - **Objective** (`goal=balanced|quality|saver|speed`): Balanced weighs
     fit, speed, quota and health alike; Quality first prefers the
@@ -3053,9 +3054,9 @@ each of these groups ordered by the share used.
   - **Side-call offload** (`offload=on|off`, on by default): compaction,
     titles and small subagents go to Fast without asking the classifier.
 
-  The group's rules wait while it is on Dynamic, and are kept for when it
+  The group's rules wait while it is on Smart routing, and are kept for when it
   isn't. A provider's own accounts and a gateway key's routing can't be
-  Dynamic. In the app, click **New group ▾ → Dynamic routing group** to create
+  Smart routing. In the app, click **New group ▾ → Smart routing group** to create
   one with **All models** pre-selected (no manual model picking required) and
   an optional **Model blocklist** (`exclude`) to keep specific models or entire
   providers (such as `ollama/*`) out of the pool — or switch to **Selected
@@ -3067,7 +3068,7 @@ each of these groups ordered by the share used.
   flow**: a task or a whole session as a timeline, a lane for each model,
   with where it changed and why.
 
-  **Dynamic routing configuration examples:**
+  **Smart routing configuration examples:**
 
   ```sh
   # 1. Zero-config pool of all chat models (no models= needed; auto-picks classifier)
@@ -3253,6 +3254,16 @@ vendor said it, `stop_reason` `refusal` with its category, which Claude Code
 answers by switching to its own fallback model, as it does on Anthropic's
 API. Codex and Chat clients get a 400 saying the model refused the request,
 which they don't ask again for. Any other 400 is never asked again.
+
+**When a model answers with nothing.** A reply that ends with no text and no
+tool call is asked of the routing group's next member, until one answers or
+none is left. In a group where many providers serve one model, each may end
+the same conversation the same way, and each reads it whole. Write
+`"emptyMemberLimit": 2` into magpie's `settings.json`
+(`~/.config/magpie/settings.json`) to stop after two providers in a row: the
+agent gets the second one's empty reply, and a later member that might have
+answered isn't asked. It counts providers, not their keys, holds for groups
+whose members all serve one model, and is off unless it is written (#11019).
 
 **How long an agent is told to wait.** When a limit has every account
 resting, the agent is told when to ask again, which can be hours away.
@@ -6428,10 +6439,10 @@ The gateway and usage:
   conversation (its rule, reasoning and who answered it), so a turn after a
   restart keeps the member and reasoning its cache is under
 - `dynamic-learned.json` — how your turns went with each model on each kind
-  of task, for Dynamic routing: numbers and model names, nothing of what was
+  of task, for Smart routing: numbers and model names, nothing of what was
   said, sent nowhere
 - `speeds.json` — how fast each model at each account answered lately, for
-  Dynamic and Speed first: account ids, model names and numbers, sent nowhere
+  Smart routing and Speed first: account ids, model names and numbers, sent nowhere
 - `vision-cache.jsonl` — successful inline-image descriptions reused after a
   restart (0600); `vision-cache.jsonl.lock` serializes writers during handover
 - `served.json` — when each account and key last answered

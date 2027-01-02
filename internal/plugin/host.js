@@ -2070,6 +2070,11 @@ function servers(mod) {
   return out
 }
 
+// GROWN is how much more memory the process holds, in bytes, before what the
+// plugins' loads left is collected. Loading a plugin takes ~1 MB; one that
+// reads the user's files meanwhile can leave tens.
+const GROWN = 4 << 20
+
 async function loadPlugins(list, ahead) {
   places = list.map(placeOf)
   await about()
@@ -2163,7 +2168,19 @@ async function loadPlugins(list, ahead) {
       await about(p.spec)
       results[list.indexOf(p)] = await load(p)
     }
-  } else results = await Promise.all(list.map(load))
+  } else {
+    // What a plugin read while it loaded is garbage once it has, and Bun
+    // collects it late: the next plugins' loads and the catalog's read went
+    // on top of it. So a load that grew the process is collected right away.
+    let held = process.memoryUsage().rss
+    results = await Promise.all(list.map((p) => load(p)?.then((r) => {
+      if (process.memoryUsage().rss - held >= GROWN) {
+        Bun.gc(true)
+        held = process.memoryUsage().rss
+      }
+      return r
+    })))
+  }
   for (const r of results) {
     if (!r) continue
     const { p, isPi } = r
@@ -2174,7 +2191,7 @@ async function loadPlugins(list, ahead) {
       continue
     }
     for (const x of r.got) hooks.push(x)
-    if (r.gateway) gatewayHooks.push({ spec: p.spec, options: p.options ?? {}, declared: declaredOptions(p.target), onRequest: r.gateway.onRequest,
+    if (r.gateway) gatewayHooks.push({ spec: p.spec, options: p.options ?? {}, declared: declaredOptions(p.target), last: readsLast(p.target), onRequest: r.gateway.onRequest,
       onResponse: r.gateway.onResponse, onSignIn: r.gateway.onSignIn,
       state: { calls: 0, failures: 0, totalMillis: 0, lastOutcome: "idle", lastBytes: 0 } })
     if (!isPi) loaded.push({ spec: p.spec })
@@ -2263,6 +2280,19 @@ function declaredOptions(target) {
   const o = readJSON(path.join(target, "package.json"))?.magpie?.options
   return o && typeof o === "object" && !Array.isArray(o) ? o : {}
 }
+// readsLast is whether a package says its request hooks read only the last
+// item of a request's conversation (magpie.hooksRead "last"). readsLast in
+// gateway.go mirrors it.
+function readsLast(target) {
+  return String(readJSON(path.join(target, "package.json"))?.magpie?.hooksRead ?? "").trim() === "last"
+}
+// lastOf is a request with only the last item of its conversation.
+function lastOf(body) {
+  const out = { ...body }
+  for (const key of ["messages", "input", "contents"])
+    if (Array.isArray(out[key])) out[key] = out[key].slice(-1)
+  return out
+}
 // The chain's budget: the hooks' timeouts summed within 2–10s, as before,
 // or the longest one's own timeout when that is longer, so a hook given
 // more than 10s gets it. gatewayBudget in gateway.go mirrors it.
@@ -2278,6 +2308,10 @@ function closeGateway(run) {
 }
 
 async function gatewayBegin(p, signal) {
+  // p.last: the body came with its conversation's last item only, as every
+  // hook said it reads no more. A hook this host runs that didn't say so
+  // (its package changed on the disk since) has the whole one asked for.
+  if (p.last && gatewayHooks.some((h) => typeof h.onRequest === "function" && !h.last)) return { whole: true }
   if (gatewayRuns.size >= GATEWAY_RUN_LIMIT) return null
   const run = { id: randomUUID(), token: randomUUID(), plugins: [], controller: new AbortController(), closed: false, finished: false }
   gatewayRuns.set(run.id, run)
@@ -2309,10 +2343,12 @@ async function gatewayBegin(p, signal) {
       // each hook its own copy: ctx.caller is an object, and one hook's
       // change to it reaches no other hook
       const ctx = { ...structuredClone(p.context), options: structuredClone(h.options), state: {}, signal: ownSignal, report }
-      const result = await bounded(Promise.resolve().then(() => h.onRequest(structuredClone(body), ctx)), ownSignal)
+      const given = h.last ? lastOf(body) : body
+      const result = await bounded(Promise.resolve().then(() => h.onRequest(structuredClone(given), ctx)), ownSignal)
       // A hook that returns undefined keeps the body it was given a copy
       // of, so there is nothing of it to check or take.
       if (result !== undefined) {
+        if (h.last) throw new Error("hook given only the last item returned a body")
         if (!result || typeof result !== "object" || Array.isArray(result)) throw new Error("invalid body")
         // Validate serialization before accepting a plugin's result.
         const next = JSON.parse(JSON.stringify(result))
@@ -2359,8 +2395,11 @@ async function gatewayBegin(p, signal) {
   // decodes the reply to send it here; it only closes the run when the
   // request ends, as a finish would
   const quiet = !run.plugins.some(({ h }) => typeof h.onResponse === "function")
-  if (!rewritten) return { id: run.id, token: run.token, unchanged: true, quiet }
-  return { id: run.id, token: run.token, body, quiet }
+  // forgets: none of them reads the request again either, so it isn't sent
+  // with the reply, and magpie doesn't hold it until then
+  const forgets = !run.plugins.some(({ h }) => typeof h.onResponse === "function" && !h.last)
+  if (!rewritten) return { id: run.id, token: run.token, unchanged: true, quiet, forgets }
+  return { id: run.id, token: run.token, body, quiet, forgets }
 }
 
 function lazyRequest(ctx, request) {
@@ -2387,7 +2426,7 @@ async function gatewayFinish(run, p, signal) {
       // each hook's own copy of the request, made when it reads it: a hook
       // that never does (most only read the reply) costs no clone of a
       // body that can be megabytes
-      if (p.request !== undefined) lazyRequest(ctx, p.request)
+      if (p.request !== undefined && !h.last) lazyRequest(ctx, p.request)
       try {
         await bounded(Promise.resolve().then(() => h.onResponse(structuredClone(p.reply), ctx)), ctx.signal)
       } catch {
@@ -2924,20 +2963,20 @@ function authOf(provider) {
 // modelsDev is the models.dev catalog's entry for each provider in mdevIds,
 // read from modelsDevPath again when the file changes. The rest of the
 // catalog (~330 providers and ~10,000 models, ~11 MB of the host's heap
-// parsed) isn't kept: info reads the entry of a provider a plugin signs in
-// to and no other.
+// parsed) isn't kept, nor parsed (readCatalog): info reads the entry of a
+// provider a plugin signs in to and no other.
 let modelsDev
 let modelsDevMtime = 0
-// modelsDevSize: the providers the whole catalog last read had
-let modelsDevSize = 0
+// modelsDevIds: the providers the whole catalog last read has
+let modelsDevIds = new Map()
 // mdevIds are the providers whose entries modelsDev keeps: every plugin's
 // own as the catalog was read, and any other info was asked of.
 const mdevIds = new Set()
-const mdevKept = (md) => {
+const mdevKept = (kept, file) => {
   for (const id of auths().keys()) mdevIds.add(id)
-  const kept = Object.create(null)
-  for (const id of mdevIds) if (Object.hasOwn(md, id)) kept[id] = md[id]
-  return kept
+  const catalog = readCatalog(file, [...mdevIds].filter((id) => !(id in kept)))
+  Object.assign(kept, catalog.entries)
+  return catalog.ids
 }
 // mdev is the catalog as kept, read again when its file changed; id is a
 // provider whose entry is wanted, read into the same catalog when it
@@ -2949,24 +2988,15 @@ function mdev(id) {
     try {
       const st = fs.statSync(modelsDevPath, { throwIfNoEntry: false })
       const mtime = st ? st.mtimeMs : 0
-      if (modelsDev === undefined || (mtime > 0 && mtime !== modelsDevMtime) || (modelsDevSize === 0 && mtime > 0)) {
+      if (modelsDev === undefined || (mtime > 0 && mtime !== modelsDevMtime) || (modelsDevIds.size === 0 && mtime > 0)) {
         // a file caught half written (an older magpie's catalog.Sync wrote
-        // it in place; it goes through a rename now)
-        // reads as unknown: keep what was read before, rather than list the
+        // it in place; it goes through a rename now) reads as unknown: keep what was read before, rather than list the
         // providers without models.dev, and read it again next time
-        const md = readJSON(modelsDevPath)
-        if (md && typeof md === "object") {
-          modelsDev = mdevKept(md)
-          modelsDevMtime = mtime
-          modelsDevSize = Object.keys(md).length
-        } else if (modelsDev === undefined) modelsDev = Object.create(null)
-      } else if (miss && modelsDevSize > 0) {
-        const md = readJSON(modelsDevPath)
-        if (md && typeof md === "object") {
-          const kept = mdevKept(md)
-          for (const k in kept) if (!(k in modelsDev)) modelsDev[k] = kept[k]
-        }
-      }
+        const kept = Object.create(null)
+        modelsDevIds = mdevKept(kept, modelsDevPath)
+        modelsDev = kept
+        modelsDevMtime = mtime
+      } else if (miss && modelsDevIds.has(id)) mdevKept(modelsDev, modelsDevPath)
     } catch {
       if (modelsDev === undefined) modelsDev = Object.create(null)
     }
@@ -2974,6 +3004,83 @@ function mdev(id) {
     modelsDev = Object.create(null)
   }
   return modelsDev
+}
+
+// readCatalog reads the catalog in file: ids has its providers, entries
+// what it says of those in want. Parsing all of its ~7 MB for the few
+// entries the host wants took ~15 ms and ~28 MB of its memory, and holding
+// its bytes to find them in 7 MB more at the start's highest point, so it is
+// gone through a piece at a time (catalogAt), and only those entries are
+// read whole and parsed. A catalog written any other way is parsed whole,
+// and one that isn't JSON (half written) throws.
+function readCatalog(file, want) {
+  const entries = Object.create(null)
+  const fd = fs.openSync(file)
+  try {
+    const at = catalogAt(fd)
+    if (at) {
+      for (const id of want) if (at.has(id)) entries[id] = JSON.parse(readAt(fd, ...at.get(id)).toString("utf8"))
+      return { ids: at, entries }
+    }
+  } catch {
+    // written again while it was read, or not as it looked
+  } finally {
+    fs.closeSync(fd)
+  }
+  const md = JSON.parse(fs.readFileSync(file, "utf8"))
+  for (const id of want) if (Object.hasOwn(md, id)) entries[id] = md[id]
+  return { ids: new Map(Object.keys(md).map((id) => [id])), entries }
+}
+
+// readAt reads the bytes from to to of fd's file, into b when it is given;
+// fewer when the file ends before.
+function readAt(fd, from, to, b = Buffer.allocUnsafeSlow(to - from)) {
+  let n = 0
+  for (let got = 1; got > 0 && from + n < to; n += got) got = fs.readSync(fd, b, n, to - from - n, from + n)
+  return b.subarray(0, n)
+}
+
+const CATALOG_ENV = Buffer.from('","env":[')
+const CATALOG_MODELS = Buffer.from('"models":{')
+// CATALOG_PIECE is how much of the catalog is looked through at a time, and
+// CATALOG_AGAIN how much of a piece comes again at the head of the next, for
+// what lies across the two: more than a provider's id takes, twice.
+const CATALOG_PIECE = 256 << 10
+const CATALOG_AGAIN = 1 << 10
+// catalogAt is where each provider's entry begins and ends in fd's file, a
+// catalog, or undefined when it isn't written as models.dev writes it:
+// compact, each provider "id":{"id":"id","env":[…],…,"models":{…}} and no
+// other object with an id then an env, or with models. A quote inside a JSON
+// string is escaped, so these bytes are never found in one. The last entry
+// has to end with the catalog, so one half written isn't taken either.
+function catalogAt(fd) {
+  const at = new Map()
+  const { size } = fs.fstatSync(fd)
+  const piece = Buffer.allocUnsafeSlow(Math.min(size, CATALOG_PIECE))
+  let last
+  let models = 0
+  for (let from = 0, again = 0; from + again < size; from += CATALOG_PIECE - CATALOG_AGAIN, again = CATALOG_AGAIN) {
+    const b = readAt(fd, from, Math.min(size, from + CATALOG_PIECE), piece)
+    // each is counted in the first piece that has all of it
+    const next = (what, i) => b.indexOf(what, i ?? Math.max(0, again - what.length + 1))
+    for (let i = next(CATALOG_ENV); i >= 0; i = next(CATALOG_ENV, i + CATALOG_ENV.length)) {
+      const id = b.toString("utf8", b.lastIndexOf(34, i - 1) + 1, i)
+      const head = Buffer.from(`"${id}":{"id":"${id}"`)
+      const start = i + 1 - head.length
+      if (id.includes("\\") || !b.subarray(start, i + 1).equals(head)) return
+      // the first opens the catalog, each later one follows an object
+      if (last ? b[start - 1] !== 44 || b[start - 2] !== 125 : from + start !== 1 || b[0] !== 123) return
+      if (last) last[1] = from + start - 1
+      last = [from + b.indexOf(123, start + head.indexOf('":{"id":"')), size - 1]
+      at.set(id, last)
+    }
+    for (let i = next(CATALOG_MODELS); i >= 0; i = next(CATALOG_MODELS, i + CATALOG_MODELS.length)) models++
+  }
+  if (at.size === 0 || models !== at.size) return
+  const end = readAt(fd, last[0], size)
+  if (end.at(-1) !== 125) return
+  JSON.parse(end.toString("utf8", 0, end.length - 1))
+  return at
 }
 
 function cost(c) {

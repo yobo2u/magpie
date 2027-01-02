@@ -1078,6 +1078,25 @@ skipped.**
   the project's minimums (testenv.MinBun, go.mod's go line).
 - Seen 1× (2027-01-01).
 
+**A new test is run by the runner CI runs it with, at that runner's
+defaults.**
+- e4134bcd7 (plugins, 01-02) added "a browser that will not leave is
+  killed", which takes over five seconds by design: the guard gives a
+  browser five after SIGINT. It had no timeout of its own, and CI runs
+  scripts/ under `bun test`, whose default is 5 s (`node --test` has
+  none). d2af71861's body named the red ("bun test 1.4.5 stops it at
+  5") and shipped past it unfiled. The test job gates dist and npm, so
+  publish runs 53244551283 and 53244945197 stopped at that one test,
+  and trae 0.2.126, inkstone, meoo and the guard's other bumps reached
+  neither npm nor dist until f86245c90 (#3242) gave it 60 s.
+- A fix outside packages/*/package.json doesn't start publish.yml. What
+  it held back goes out only with `gh workflow run publish.yml`
+  (53246161242 put all ten bumped plugins on dist and trae 0.2.126 on
+  npm).
+- Time a new test that waits, and give it a timeout past its own waits
+  when that is longer than the runner's default.
+- Seen 1× (2027-01-02).
+
 ## Concurrency and tests
 
 **A check that reads a value and then how much of the work that value
@@ -1224,8 +1243,9 @@ it lands.**
   channel closed at zero.
 - Seen 1× (2026-12-11).
 
-**A test made heavy to reach a limit is timed under -race, against the
-race step's 8 minutes, before it lands.**
+**A test that runs differently under -race is run under -race before
+it lands: one made heavy is timed against the race step's 8 minutes,
+and one that shrinks its input under raceOn still meets its floors.**
 - 2ce773d823 (12-31) gave each of TestDeepVendorReply's 120 cases a
   million levels of JSON. Its record ran them on macOS without -race.
   CI's race step runs internal/gateway in chunks with
@@ -1237,7 +1257,15 @@ race step's 8 minutes, before it lands.**
   out isn't a race. Size such a test to what proves the limit, or skip
   it under -race when its guarantee isn't about races, and time it with
   `go test -race -run` before pushing.
-- Seen 1× (2026-12-31).
+- d81eb8f53a (01-02, v0.1.8274) added the `https://<token>@host` rule
+  and left its matches to TestSpotsFindWhatTheTextHas's random texts:
+  150,000 of them without -race, 10,000 with it (`if raceOn`). Its
+  record ran internal/redact whole on macOS without -race. The seed is
+  fixed, so ubuntu's race job was red on every run with "rule 99 TOKEN:
+  only 6 matches looked at" (run 53285271144) until 8d949deda0 gave the
+  rule texts of its own. A rule added where a test counts matches gets
+  its own texts, not the random ones.
+- Seen 2× (2026-12-31, 2027-01-02).
 
 **A goroutine that outlives its request takes the swappable values it
 reads when it starts.**
@@ -1926,6 +1954,14 @@ cause:
     way in a whole internal/plugin run. f364d639f6 fixed all three,
     with a test red on the old answer. A red that only a whole-package
     run on a busy machine shows is still the patch scan's to find.
+  - 01-02: an eighth time, and longer again. joei4cm posted a fix
+    branch for #7628 (TestOrdinaryCallCancelTellsTheHost: admit() puts
+    a call in h.calls before enqueueLine queues it, so a cancel in
+    between owes the host no abort) on 11-24, 17 hours after it was
+    filed, with a hand-broken run red on the old test. It sat 39 days
+    with no reply, until macOS CI went red on it at 8f0933dd54 (run
+    53290296383), and landed as written in c3914920ee. The patch scan
+    reads every open red issue, the oldest too, not only the day's.
   - One test's subtests were filed three times: #2169, #2711 and #2737
     are all TestTranslatedStreamKeepsClientAlive. Search the test's name
     before filing, and file per test.
@@ -2158,7 +2194,17 @@ names every file and owns none.
   gateway's tests without it.
 - "Known" cites the issue that knows it. A red with no issue gets one,
   with its output and the host's environment, in the same commit.
-- Seen 1× (2027-01-01).
+- 01-02: 64fb5c0973 (#12126) ran `go test ./...` on its author's Mac and
+  left four reds "as red on the untouched base here", each with a guess
+  or nothing: TestPiInstallersFoundOffPath ("this Mac has a pi"),
+  TestAppUpdateTakesThePatch ("this Mac's files carry attributes"),
+  TestEveryAgentFollowsContextCap and TestSkydiveWindowGround. None has
+  an issue. At a736d4ea41 the first three pass on mote, and so does the
+  pi test with BUN_INSTALL, PNPM_HOME, VOLTA_HOME, the npm prefix or
+  MISE_DATA_DIR pointing at a pi. A test that goes red only on one
+  machine reads something of that machine's; its output was on that
+  machine alone, and now nobody can find it.
+- Seen 2× (2027-01-01, 2027-01-02).
 
 **An issue number or a URL a command prints is read back before
 anything cites it.**
@@ -2661,6 +2707,17 @@ standards since 10-18, widened to a worktree and its logs. See
   not finished at push", the third day (12-02, 12-04) a run left for
   after the push wrote no result anywhere. A new lesson is first
   checked against this list: the 12-02 entry restated this rule.
+  On 01-02 three security fixes, two marked Urgent, were pushed and
+  tagged with their own package "still going": a6fc2dade7
+  (internal/gateway), 2450dfc9f9 (internal/agent, library, provider)
+  and df0faa27b3 (internal/agent, v0.1.8267).
+  df0faa27b3 quoted the key in every launch line and ran the launch,
+  agy, Cursor and key tests by name. TestWSLAgyPick, in the same
+  package, pinned the unquoted line and was red on main until
+  931db161e4, when the author's whole run ended. An Urgent trailer
+  doesn't make a package's run optional: it is minutes, and a test
+  named for another thing (TestWSL*) that pins the changed text is
+  found by grepping the tests for that text, not by its name.
 - **One full suite runs on a machine at a time** (10-16, 10-17, 11-16).
   On 11-16 64c426158 ran the GUI suite on mica beside another session's
   full suite, was pushed with it still running, and named its 90 reds by
@@ -2913,7 +2970,12 @@ each one.
       before the push, again after a rebase (92e760f3d, 5a0e0378c);
     - GUI files picked by grepping the tests for the selectors and
       words the change touches, not by file name; a layout change runs
-      every file of its page (2bb201162, 57246b381);
+      every file of its page (2bb201162, 57246b381). A control taken
+      out is grepped for by each thing a test finds it by: 2108baf380
+      (01-02) took the add sheet's "More in Plugins" tile out of a
+      search and mended the three files that name `.more-plugins`,
+      while plugin-pick-sub found it as `.tile[data-pick="plugins"]`
+      and was red in 22 tests until 3df3d7c1ef;
     - a new API the page calls: menu-scroll.test.cjs, whose fixture
       throws on any path it doesn't list, and every test that counts
       the page's requests. 95c893afd's /api/groups/savings left
